@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="ml">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auto Digital Certificates - Arts Fest</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Playfair+Display:ital,wght@0,600;0,700;1,500&display=swap');
+    .font-cert-title { font-family: 'Cinzel', Georgia, serif; }
+    .font-cert-body { font-family: 'Playfair Display', Georgia, serif; }
+
+    .cert-sheet {
+      width: 297mm;
+      height: 210mm;
+      background: #fffdf7;
+      position: relative;
+      overflow: hidden;
+      margin: 0 auto 24px auto;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.18);
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+
+    @page {
+      size: A4 landscape;
+      margin: 0;
+    }
+
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #ffffff !important; margin: 0 !important; padding: 0 !important; }
+      #certContainer { padding: 0 !important; margin: 0 !important; }
+      .cert-sheet {
+        margin: 0 !important;
+        box-shadow: none !important;
+        page-break-after: always;
+        break-after: page;
+      }
+      .cert-sheet:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-200 text-slate-800 min-h-screen py-6 px-4">
+
+  <!-- Controls Toolbar -->
+  <div class="no-print max-w-6xl mx-auto bg-white p-5 rounded-2xl shadow-md border border-slate-300 mb-6 space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-xl font-bold text-indigo-800">🎓 Digital Certificate Generator</h1>
+        <p class="text-xs text-slate-500">വിജയികൾക്കും പങ്കെടുത്തവർക്കും ഒറ്റ ക്ലിക്കിൽ A4 Landscape സർട്ടിഫിക്കറ്റ് പ്രിന്റ് / PDF സേവ് ചെയ്യാം</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <a href="index.html" class="bg-slate-200 hover:bg-slate-300 text-slate-800 px-3 py-2 rounded-lg text-sm font-medium">← Portal</a>
+        <a href="admin.html" class="bg-slate-200 hover:bg-slate-300 text-slate-800 px-3 py-2 rounded-lg text-sm font-medium">Admin</a>
+        <button onclick="window.print()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-lg text-sm font-bold shadow">
+          🖨️ Print / Save PDF (<span id="certCount">0</span>)
+        </button>
+      </div>
+    </div>
+
+    <!-- Filters -->
+    <div class="grid sm:grid-cols-2 md:grid-cols-4 gap-3 pt-3 border-t">
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">സർട്ടിഫിക്കറ്റ് തരം</label>
+        <select id="certMode" onchange="renderCertificates()" class="w-full border rounded-lg px-3 py-2 text-sm bg-white font-semibold">
+          <option value="merit">🏆 Certificate of Merit (വിജയികൾ)</option>
+          <option value="participation">🎖️ Certificate of Participation</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">ചെസ്റ്റ് നമ്പർ / പേര് തിരയുക</label>
+        <input id="certSearch" type="text" oninput="renderCertificates()" placeholder="ഉദാ: 101 അല്ലെങ്കിൽ പേര്..." class="w-full border rounded-lg px-3 py-2 text-sm" />
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">ടീം ഫിൽട്ടർ</label>
+        <select id="certTeamFilter" onchange="renderCertificates()" class="w-full border rounded-lg px-3 py-2 text-sm bg-white">
+          <option value="">എല്ലാ ടീമുകളും</option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">മത്സര ഇനം ഫിൽട്ടർ</label>
+        <select id="certItemFilter" onchange="renderCertificates()" class="w-full border rounded-lg px-3 py-2 text-sm bg-white">
+          <option value="">എല്ലാ ഇനങ്ങളും</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Custom Signatories -->
+    <div class="grid sm:grid-cols-3 gap-3 pt-3 border-t">
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">ഇടതുവശത്തെ ഒപ്പ് (Signatory 1)</label>
+        <input id="sigLeft" type="text" value="Programme Convener" oninput="renderCertificates()" class="w-full border rounded-lg px-3 py-1.5 text-sm" />
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">വലതുവശത്തെ ഒപ്പ് (Signatory 2)</label>
+        <input id="sigRight" type="text" value="Principal / Chairman" oninput="renderCertificates()" class="w-full border rounded-lg px-3 py-1.5 text-sm" />
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">തീയതി (Issue Date)</label>
+        <input id="certDate" type="text" oninput="renderCertificates()" class="w-full border rounded-lg px-3 py-1.5 text-sm" />
+      </div>
+    </div>
+  </div>
+
+  <!-- Certificates Preview Container -->
+  <div id="certContainer" class="overflow-x-auto pb-8">
+    <p class="text-center text-slate-500 py-16 text-sm">സർട്ടിഫിക്കറ്റ് വിവരങ്ങൾ ലോഡ് ചെയ്യുന്നു...</p>
+  </div>
+
+  <script>
+    let festInfo = { name: 'ARTS FEST PORTAL', venue: '', year: '2026' };
+    let resultsData = [], regsData = [], teamsData = [], itemsData = [];
+
+    document.getElementById('certDate').value = new Date().toLocaleDateString('en-IN', {
+      day: '2-digit', month: 'long', year: 'numeric'
+    });
+
+    function esc(str) {
+      return String(str ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    async function loadCertData() {
+      const [festRes, teamRes, itemRes, resRes, regRes] = await Promise.all([
+        db.from('fest_settings').select('*').limit(1),
+        db.from('teams').select('*').order('id', { ascending: true }),
+        db.from('items').select('*, categories(name)').order('id', { ascending: true }),
+        db.from('results').select('*, items(id, name, item_type, categories(name)), participants(name, chest_no), teams(id, name, code)'),
+        db.from('registrations').select('*, items(id, name, item_type, categories(name)), participants(name, chest_no), teams(id, name, code)')
+      ]);
+
+      if (festRes.data && festRes.data.length > 0) festInfo = festRes.data[0];
+      teamsData = teamRes.data || [];
+      itemsData = itemRes.data || [];
+      resultsData = resRes.data || [];
+      regsData = regRes.data || [];
+
+      document.getElementById('certTeamFilter').innerHTML = '<option value="">എല്ലാ ടീമുകളും</option>' +
+        teamsData.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
+
+      document.getElementById('certItemFilter').innerHTML = '<option value="">എല്ലാ ഇനങ്ങളും</option>' +
+        itemsData.map(i => `<option value="${i.id}">${esc(i.name)} (${esc(i.categories?.name || '')})</option>`).join('');
+
+      renderCertificates();
+    }
+
+    function buildCertificateHTML(entry, mode) {
+      const sigLeft = document.getElementById('sigLeft').value.trim() || 'Programme Convener';
+      const sigRight = document.getElementById('sigRight').value.trim() || 'Principal / Chairman';
+      const issueDate = document.getElementById('certDate').value.trim();
+
+      const recipientName = entry.participants ? entry.participants.name : (entry.teams?.name + ' (Group Team)');
+      const chestText = entry.participants ? `Chest No: ${entry.participants.chest_no}  |  ` : '';
+      const teamName = entry.teams?.name || '-';
+      const itemName = entry.items?.name || '-';
+      const catName = entry.items?.categories?.name || '';
+
+      let achievementLine = '';
+      if (mode === 'merit') {
+        const parts = [];
+        if (entry.position && entry.position !== 'None') parts.push(`<strong class="text-amber-800">${esc(entry.position)} Place</strong>`);
+        if (entry.grade && entry.grade !== 'None') parts.push(`<strong class="text-indigo-900">${esc(entry.grade)} Grade</strong>`);
+        const achText = parts.length ? `secured ${parts.join(' with ')} in` : 'achieved distinction in';
+        achievementLine = `has ${achText} <strong class="text-slate-900">${esc(itemName)}</strong> ${catName ? `(${esc(catName)})` : ''}`;
+      } else {
+        achievementLine = `has actively participated in <strong class="text-slate-900">${esc(itemName)}</strong> ${catName ? `(${esc(catName)})` : ''}`;
+      }
+
+      const certTitle = mode === 'merit' ? 'CERTIFICATE OF MERIT' : 'CERTIFICATE OF PARTICIPATION';
+      const serialNo = `CERT-${festInfo.year || '2026'}-${String(entry.id).padStart(4, '0')}`;
+
+      return `
+        <div class="cert-sheet p-6 flex">
+          <!-- Outer Decorative Gold Border -->
+          <div class="w-full h-full border-[6px] border-double border-amber-600 p-2 flex">
+            <!-- Inner Royal Navy Border -->
+            <div class="w-full h-full border-2 border-indigo-900 px-12 py-8 flex flex-col justify-between relative">
+
+              <!-- Corner Ornaments -->
+              <div class="absolute top-2 left-2 w-8 h-8 border-t-4 border-l-4 border-amber-600"></div>
+              <div class="absolute top-2 right-2 w-8 h-8 border-t-4 border-r-4 border-amber-600"></div>
+              <div class="absolute bottom-2 left-2 w-8 h-8 border-b-4 border-l-4 border-amber-600"></div>
+              <div class="absolute bottom-2 right-2 w-8 h-8 border-b-4 border-r-4 border-amber-600"></div>
+
+              <!-- Top Header -->
+              <div class="text-center">
+                <p class="text-xs tracking-[0.3em] uppercase text-amber-700 font-bold">${esc(festInfo.venue || 'Official Cultural Festival')}</p>
+                <h2 class="font-cert-title text-3xl font-extrabold text-indigo-950 tracking-wider mt-1 uppercase">${esc(festInfo.name)} ${esc(festInfo.year)}</h2>
+                <div class="mt-4 inline-block px-8 py-1.5 bg-indigo-950 text-amber-300 font-cert-title text-lg tracking-[0.2em] font-bold rounded-sm">
+                  ${certTitle}
+                </div>
+              </div>
+
+              <!-- Body Content -->
+              <div class="text-center space-y-3 my-auto">
+                <p class="font-cert-body italic text-slate-600 text-lg">This is proudly presented to</p>
+                <h3 class="font-cert-body text-4xl font-bold text-indigo-950 border-b-2 border-amber-500/60 inline-block px-10 pb-1">
+                  ${esc(recipientName)}
+                </h3>
+                <p class="text-sm font-semibold text-slate-600 tracking-wide uppercase">
+                  ${esc(chestText)}Team: ${esc(teamName)}
+                </p>
+                <p class="font-cert-body text-xl text-slate-700 max-w-2xl mx-auto leading-relaxed pt-2">
+                  who ${achievementLine} held as part of <strong>${esc(festInfo.name)} ${esc(festInfo.year)}</strong>.
+                </p>
+              </div>
+
+              <!-- Footer / Signatures -->
+              <div class="grid grid-cols-3 items-end pt-4 text-center">
+                <div>
+                  <div class="w-48 mx-auto border-t border-slate-700 pt-1.5">
+                    <p class="font-bold text-sm text-indigo-950">${esc(sigLeft)}</p>
+                  </div>
+                </div>
+                <div class="flex flex-col items-center">
+                  <div class="w-16 h-16 rounded-full border-4 border-amber-500 bg-amber-50 flex items-center justify-center shadow-inner mb-1">
+                    <span class="text-amber-700 font-cert-title font-extrabold text-xs text-center leading-tight">OFFICIAL<br/>SEAL</span>
+                  </div>
+                  <p class="text-[11px] text-slate-500 font-semibold">${esc(issueDate)} • ${esc(serialNo)}</p>
+                </div>
+                <div>
+                  <div class="w-48 mx-auto border-t border-slate-700 pt-1.5">
+                    <p class="font-bold text-sm text-indigo-950">${esc(sigRight)}</p>
+                  </div>
+                </div>
+              </div>
+
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderCertificates() {
+      const mode = document.getElementById('certMode').value;
+      const q = document.getElementById('certSearch').value.trim().toLowerCase();
+      const teamF = document.getElementById('certTeamFilter').value;
+      const itemF = document.getElementById('certItemFilter').value;
+
+      const source = mode === 'merit' ? resultsData : regsData;
+      const filtered = source.filter(e => {
+        if (teamF && String(e.team_id) !== teamF) return false;
+        if (itemF && String(e.item_id) !== itemF) return false;
+        if (!q) return true;
+        return [e.participants?.name, e.participants?.chest_no, e.teams?.name, e.items?.name].join(' ').toLowerCase().includes(q);
+      });
+
+      document.getElementById('certCount').textContent = filtered.length;
+      const container = document.getElementById('certContainer');
+
+      if (!filtered.length) {
+        container.innerHTML = `
+          <div class="max-w-2xl mx-auto bg-white p-10 rounded-2xl text-center text-slate-500 border shadow-sm">
+            തിരഞ്ഞെടുത്ത ഫിൽട്ടർ പ്രകാരം സർട്ടിഫിക്കറ്റുകൾ ഒന്നും ലഭ്യമല്ല.
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = filtered.map(e => buildCertificateHTML(e, mode)).join('');
+    }
+
+    loadCertData();
+  </script>
+</body>
+</html>

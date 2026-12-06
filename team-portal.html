@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="ml">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Team Leader Portal - Arts Fest</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen">
+
+  <div id="toast" class="fixed top-4 right-4 z-50 hidden px-4 py-3 rounded-lg shadow-lg text-white text-sm font-medium"></div>
+
+  <!-- TEAM LEADER LOGIN -->
+  <section id="leaderLoginView" class="min-h-screen flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md p-8 rounded-2xl shadow-md border border-slate-200">
+      <div class="text-center mb-6">
+        <span class="inline-block bg-emerald-100 text-emerald-800 text-xs font-bold px-3 py-1 rounded-full mb-2">TEAM LEADER PORTAL</span>
+        <h1 class="text-2xl font-bold text-slate-800">ടീം ലീഡർ ലോഗിൻ</h1>
+        <p class="text-sm text-slate-500 mt-1">അഡ്മിൻ നൽകിയ ടീം കോഡും PIN-ഉം ഉപയോഗിച്ച് കയറുക</p>
+      </div>
+      <form id="leaderLoginForm" class="space-y-4">
+        <div>
+          <label class="block text-sm font-medium mb-1">ടീം കോഡ് (Team Code)</label>
+          <input id="loginTeamCode" type="text" required placeholder="ഉദാ: ALP"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2.5 uppercase font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium mb-1">ലീഡർ PIN</label>
+          <input id="loginTeamPin" type="password" required placeholder="••••"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        </div>
+        <button id="leaderLoginBtn" type="submit"
+          class="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-lg font-semibold transition">
+          ലോഗിൻ ചെയ്യുക
+        </button>
+      </form>
+      <div class="mt-5 text-center">
+        <a href="index.html" class="text-xs text-indigo-600 hover:underline">← പബ്ലിക് പോർട്ടലിലേക്ക് മടങ്ങുക</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- TEAM DASHBOARD -->
+  <div id="leaderDashView" class="hidden">
+    <header id="teamHeader" class="bg-emerald-700 text-white shadow-md">
+      <div class="max-w-5xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 id="dashTeamName" class="text-xl font-bold">Team Portal</h1>
+          <p id="dashTeamMeta" class="text-white/80 text-xs sm:text-sm"></p>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="regLockBadge" class="text-xs font-bold px-3 py-1 rounded-full bg-white/20"></span>
+          <a href="index.html" target="_blank" class="bg-white/20 hover:bg-white/30 px-3 py-1.5 rounded-lg text-xs font-semibold">Live Results ↗</a>
+          <button onclick="leaderLogout()" class="bg-red-500 hover:bg-red-600 px-3 py-1.5 rounded-lg text-xs font-semibold">Logout</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-5xl mx-auto px-4 py-6">
+      <!-- Stats -->
+      <div class="grid grid-cols-3 gap-4 mb-6">
+        <div class="bg-white p-4 rounded-xl shadow-sm border">
+          <p class="text-xs text-slate-500 uppercase font-semibold">My Participants</p>
+          <p id="tStatParts" class="text-2xl font-bold text-purple-700">0</p>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border">
+          <p class="text-xs text-slate-500 uppercase font-semibold">Item Entries</p>
+          <p id="tStatRegs" class="text-2xl font-bold text-cyan-700">0</p>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border">
+          <p class="text-xs text-slate-500 uppercase font-semibold">Team Points</p>
+          <p id="tStatPoints" class="text-2xl font-bold text-emerald-600">0</p>
+        </div>
+      </div>
+
+      <!-- Tabs -->
+      <div class="flex flex-wrap gap-2 mb-6 border-b pb-3">
+        <button onclick="switchLTab('participants')" id="ltab-participants" class="ltab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-600 text-white">1. മത്സരാർത്ഥികൾ</button>
+        <button onclick="switchLTab('registrations')" id="ltab-registrations" class="ltab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-white text-slate-700">2. പ്രോഗ്രാം രജിസ്ട്രേഷൻ</button>
+        <button onclick="switchLTab('results')" id="ltab-results" class="ltab-btn px-4 py-2 rounded-lg text-sm font-semibold bg-white text-slate-700">3. ഞങ്ങളുടെ റിസൾട്ടുകൾ</button>
+      </div>
+
+      <!-- TAB 1: MY PARTICIPANTS -->
+      <section id="lsec-participants" class="lsec bg-white p-6 rounded-xl shadow-sm border">
+        <h2 class="text-lg font-bold mb-4">ടീമിലെ മത്സരാർത്ഥികളെ ചേർക്കുക</h2>
+        <form id="lPartForm" class="grid md:grid-cols-4 gap-3 mb-6 bg-emerald-50 p-4 rounded-xl border border-emerald-100">
+          <input id="lpName" type="text" required placeholder="മത്സരാർത്ഥിയുടെ പേര്" class="md:col-span-2 border rounded-lg px-3 py-2 bg-white" />
+          <select id="lpCat" required class="border rounded-lg px-3 py-2 bg-white">
+            <option value="">കാറ്റഗറി തിരഞ്ഞെടുക്കുക</option>
+          </select>
+          <div class="flex gap-2">
+            <input id="lpChest" type="text" required placeholder="Chest No" class="w-full border rounded-lg px-3 py-2 bg-white uppercase font-bold" />
+            <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg font-semibold">+ Add</button>
+          </div>
+        </form>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-100 border-b">
+                <th class="p-2.5">Chest No</th>
+                <th class="p-2.5">പേര്</th>
+                <th class="p-2.5">കാറ്റഗറി</th>
+                <th class="p-2.5 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="lPartsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 2: ITEM REGISTRATIONS -->
+      <section id="lsec-registrations" class="lsec hidden bg-white p-6 rounded-xl shadow-sm border">
+        <h2 class="text-lg font-bold mb-4">മത്സര ഇനങ്ങളിലേക്ക് രജിസ്റ്റർ ചെയ്യുക</h2>
+        <form id="lRegForm" class="grid md:grid-cols-4 gap-3 items-end mb-6 bg-cyan-50 p-4 rounded-xl border border-cyan-100">
+          <div class="md:col-span-2">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">മത്സര ഇനം</label>
+            <select id="lrItem" required onchange="onLeaderRegItemChange()" class="w-full border rounded-lg px-3 py-2 bg-white">
+              <option value="">ഇനം തിരഞ്ഞെടുക്കുക</option>
+            </select>
+          </div>
+          <div id="lrPartWrap">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">മത്സരാർത്ഥി</label>
+            <select id="lrPart" class="w-full border rounded-lg px-3 py-2 bg-white">
+              <option value="">ആദ്യം ഇനം തിരഞ്ഞെടുക്കുക</option>
+            </select>
+          </div>
+          <button type="submit" class="w-full bg-cyan-600 hover:bg-cyan-700 text-white py-2 px-4 rounded-lg font-semibold">
+            + Register Entry
+          </button>
+        </form>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-100 border-b">
+                <th class="p-2.5">ഇനം</th>
+                <th class="p-2.5">കാറ്റഗറി</th>
+                <th class="p-2.5">മത്സരാർത്ഥി / വിഭാഗം</th>
+                <th class="p-2.5">Code</th>
+                <th class="p-2.5 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="lRegsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 3: TEAM RESULTS -->
+      <section id="lsec-results" class="lsec hidden bg-white p-6 rounded-xl shadow-sm border">
+        <h2 class="text-lg font-bold mb-4">ടീം നേടിയ സമ്മാനങ്ങളും പോയിന്റുകളും</h2>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-100 border-b">
+                <th class="p-2.5">ഇനം</th>
+                <th class="p-2.5">വിജയി</th>
+                <th class="p-2.5">സ്ഥാനം</th>
+                <th class="p-2.5">ഗ്രേഡ്</th>
+                <th class="p-2.5 text-right">പോയിന്റ്</th>
+              </tr>
+            </thead>
+            <tbody id="lResBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    let leaderAuth = null; // { code, pin, team }
+    let categories = [], items = [], myParticipants = [], myRegs = [], myResults = [];
+
+    function esc(str) {
+      return String(str ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    function showToast(msg, isError = false) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.className = `fixed top-4 right-4 z-50 px-4 py-3 rounded-lg shadow-lg text-white text-sm font-medium ${isError ? 'bg-red-600' : 'bg-emerald-600'}`;
+      t.classList.remove('hidden');
+      setTimeout(() => t.classList.add('hidden'), 3200);
+    }
+
+    function switchLTab(tab) {
+      document.querySelectorAll('.lsec').forEach(e => e.classList.add('hidden'));
+      document.querySelectorAll('.ltab-btn').forEach(b => {
+        b.classList.remove('bg-emerald-600', 'text-white');
+        b.classList.add('bg-white', 'text-slate-700');
+      });
+      document.getElementById(`lsec-${tab}`).classList.remove('hidden');
+      const active = document.getElementById(`ltab-${tab}`);
+      active.classList.remove('bg-white', 'text-slate-700');
+      active.classList.add('bg-emerald-600', 'text-white');
+    }
+
+    // Login handler
+    document.getElementById('leaderLoginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const code = document.getElementById('loginTeamCode').value.trim().toUpperCase();
+      const pin = document.getElementById('loginTeamPin').value.trim();
+      const btn = document.getElementById('leaderLoginBtn');
+      btn.disabled = true; btn.textContent = 'പരിശോധിക്കുന്നു...';
+
+      const { data, error } = await db.rpc('verify_team_leader', { p_team_code: code, p_pin: pin });
+      btn.disabled = false; btn.textContent = 'ലോഗിൻ ചെയ്യുക';
+
+      if (error) return showToast('പിശക്: ' + error.message, true);
+      if (!data || !data.ok) return showToast(data?.error || 'ലോഗിൻ പരാജയപ്പെട്ടു.', true);
+
+      leaderAuth = { code, pin, team: data.team };
+      sessionStorage.setItem('artsfest_leader', JSON.stringify(leaderAuth));
+      openDashboard();
+      showToast(`സ്വാഗതം, ${data.team.name}!`);
+    });
+
+    function leaderLogout() {
+      sessionStorage.removeItem('artsfest_leader');
+      leaderAuth = null;
+      document.getElementById('leaderDashView').classList.add('hidden');
+      document.getElementById('leaderLoginView').classList.remove('hidden');
+    }
+
+    function openDashboard() {
+      document.getElementById('leaderLoginView').classList.add('hidden');
+      document.getElementById('leaderDashView').classList.remove('hidden');
+      const t = leaderAuth.team;
+      document.getElementById('teamHeader').style.backgroundColor = t.color || '#047857';
+      document.getElementById('dashTeamName').textContent = `${t.name} (${t.code})`;
+      document.getElementById('dashTeamMeta').textContent = 'Team Leader Self-Registration Portal';
+      document.getElementById('regLockBadge').textContent = t.registration_open ? '🔓 Registration Open' : '🔒 Registration Locked';
+      loadLeaderData();
+    }
+
+    async function loadLeaderData() {
+      const tid = leaderAuth.team.id;
+      const [catRes, itemRes, allPartRes, regRes, resRes] = await Promise.all([
+        db.from('categories').select('*').order('id', { ascending: true }),
+        db.from('items').select('*, categories(name)').order('id', { ascending: true }),
+        db.from('participants').select('*, categories(name)').order('id', { ascending: false }),
+        db.from('registrations').select('*, items(name, item_type, categories(name)), participants(name, chest_no)').eq('team_id', tid).order('id', { ascending: false }),
+        db.from('results').select('*, items(name, categories(name)), participants(name, chest_no)').eq('team_id', tid).order('id', { ascending: false })
+      ]);
+
+      categories = catRes.data || [];
+      items = itemRes.data || [];
+      const allParts = allPartRes.data || [];
+      myParticipants = allParts.filter(p => p.team_id === tid);
+      myRegs = regRes.data || [];
+      myResults = resRes.data || [];
+
+      // Suggest next global chest no
+      const nums = allParts.map(p => parseInt(String(p.chest_no).replace(/\D/g, ''), 10)).filter(n => !isNaN(n));
+      document.getElementById('lpChest').value = String((nums.length ? Math.max(...nums) : 100) + 1);
+
+      // Stats
+      document.getElementById('tStatParts').textContent = myParticipants.length;
+      document.getElementById('tStatRegs').textContent = myRegs.length;
+      document.getElementById('tStatPoints').textContent = myResults.reduce((s, r) => s + (Number(r.points) || 0), 0);
+
+      // Dropdowns
+      const catSel = document.getElementById('lpCat');
+      const prevCat = catSel.value;
+      catSel.innerHTML = '<option value="">കാറ്റഗറി തിരഞ്ഞെടുക്കുക</option>' + categories.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+      catSel.value = prevCat;
+
+      const itemSel = document.getElementById('lrItem');
+      const prevItem = itemSel.value;
+      itemSel.innerHTML = '<option value="">ഇനം തിരഞ്ഞെടുക്കുക</option>' + items.map(i =>
+        `<option value="${i.id}">${esc(i.name)} — ${esc(i.categories?.name || '')} (${esc(i.item_type)} • Max ${i.max_per_team})</option>`
+      ).join('');
+      itemSel.value = prevItem;
+
+      renderLeaderTables();
+      onLeaderRegItemChange();
+    }
+
+    function renderLeaderTables() {
+      document.getElementById('lPartsBody').innerHTML = myParticipants.length
+        ? myParticipants.map(p => `
+          <tr class="border-b hover:bg-slate-50">
+            <td class="p-2.5"><span class="bg-purple-100 text-purple-800 font-bold px-2 py-0.5 rounded text-xs">${esc(p.chest_no)}</span></td>
+            <td class="p-2.5 font-medium">${esc(p.name)}</td>
+            <td class="p-2.5">${esc(p.categories?.name || '-')}</td>
+            <td class="p-2.5 text-right">
+              <button onclick="removeLeaderPart(${p.id})" class="text-red-500 hover:text-red-700 text-xs font-semibold">Delete</button>
+            </td>
+          </tr>
+        `).join('')
+        : '<tr><td colspan="4" class="p-4 text-center text-slate-400">മത്സരാർത്ഥികളെ ഇതുവരെ ചേർത്തിട്ടില്ല.</td></tr>';
+
+      document.getElementById('lRegsBody').innerHTML = myRegs.length
+        ? myRegs.map(r => `
+          <tr class="border-b hover:bg-slate-50">
+            <td class="p-2.5 font-semibold">${esc(r.items?.name || '-')}</td>
+            <td class="p-2.5">${esc(r.items?.categories?.name || '-')}</td>
+            <td class="p-2.5">${r.participants ? `[${esc(r.participants.chest_no)}] ${esc(r.participants.name)}` : 'Group Entry'}</td>
+            <td class="p-2.5">${r.code_letter ? `<span class="bg-cyan-600 text-white px-2 py-0.5 rounded font-bold text-xs">${esc(r.code_letter)}</span>` : '<span class="text-xs text-slate-400">-</span>'}</td>
+            <td class="p-2.5 text-right">
+              <button onclick="removeLeaderReg(${r.id})" class="text-red-500 hover:text-red-700 text-xs font-semibold">Remove</button>
+            </td>
+          </tr>
+        `).join('')
+        : '<tr><td colspan="5" class="p-4 text-center text-slate-400">ഇനങ്ങളിലേക്ക് രജിസ്ട്രേഷനുകൾ ഒന്നും ചേർത്തിട്ടില്ല.</td></tr>';
+
+      document.getElementById('lResBody').innerHTML = myResults.length
+        ? myResults.map(r => `
+          <tr class="border-b hover:bg-slate-50">
+            <td class="p-2.5 font-semibold">${esc(r.items?.name || '-')} <span class="text-xs text-slate-500">(${esc(r.items?.categories?.name || '')})</span></td>
+            <td class="p-2.5">${r.participants ? `[${esc(r.participants.chest_no)}] ${esc(r.participants.name)}` : 'Group'}</td>
+            <td class="p-2.5 font-bold">${esc(r.position)}</td>
+            <td class="p-2.5 font-bold text-emerald-700">${esc(r.grade)}</td>
+            <td class="p-2.5 text-right font-extrabold text-indigo-700">${esc(r.points)} pts</td>
+          </tr>
+        `).join('')
+        : '<tr><td colspan="5" class="p-4 text-center text-slate-400">റിസൾട്ടുകൾ ഇതുവരെ വന്നിട്ടില്ല.</td></tr>';
+    }
+
+    function onLeaderRegItemChange() {
+      const item = items.find(i => i.id === Number(document.getElementById('lrItem').value));
+      const wrap = document.getElementById('lrPartWrap');
+      const sel = document.getElementById('lrPart');
+      if (!item) {
+        wrap.classList.remove('hidden');
+        sel.innerHTML = '<option value="">ആദ്യം ഇനം തിരഞ്ഞെടുക്കുക</option>';
+        return;
+      }
+      if (item.item_type === 'Group') {
+        wrap.classList.add('hidden');
+      } else {
+        wrap.classList.remove('hidden');
+        const eligible = myParticipants.filter(p => p.category_id === item.category_id);
+        sel.innerHTML = eligible.length
+          ? '<option value="">മത്സരാർത്ഥിയെ തിരഞ്ഞെടുക്കുക</option>' +
+            eligible.map(p => `<option value="${p.id}">[${esc(p.chest_no)}] ${esc(p.name)}</option>`).join('')
+          : '<option value="">ഈ കാറ്റഗറിയിൽ നിങ്ങളുടെ ടീമിൽ ആരുമില്ല</option>';
+      }
+    }
+
+    // Add Participant via secure RPC
+    document.getElementById('lPartForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const { data, error } = await db.rpc('leader_add_participant', {
+        p_team_code: leaderAuth.code,
+        p_pin: leaderAuth.pin,
+        p_name: document.getElementById('lpName').value.trim(),
+        p_category_id: Number(document.getElementById('lpCat').value),
+        p_chest_no: document.getElementById('lpChest').value.trim().toUpperCase()
+      });
+      if (error || !data?.ok) return showToast(data?.error || error?.message || 'പിശക്', true);
+      document.getElementById('lpName').value = '';
+      showToast('മത്സരാർത്ഥിയെ ചേർത്തു!');
+      loadLeaderData();
+    });
+
+    async function removeLeaderPart(id) {
+      if (!confirm('ഈ മത്സരാർത്ഥിയെ ഡിലീറ്റ് ചെയ്യണോ?')) return;
+      const { data, error } = await db.rpc('leader_delete_participant', {
+        p_team_code: leaderAuth.code, p_pin: leaderAuth.pin, p_participant_id: id
+      });
+      if (error || !data?.ok) return showToast(data?.error || error?.message, true);
+      showToast('ഡിലീറ്റ് ചെയ്തു.');
+      loadLeaderData();
+    }
+
+    // Register Item via secure RPC
+    document.getElementById('lRegForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const itemId = Number(document.getElementById('lrItem').value);
+      const item = items.find(i => i.id === itemId);
+      if (!item) return;
+
+      const partId = item.item_type === 'Group' ? null : Number(document.getElementById('lrPart').value);
+      const { data, error } = await db.rpc('leader_register_item', {
+        p_team_code: leaderAuth.code, p_pin: leaderAuth.pin, p_item_id: itemId, p_participant_id: partId
+      });
+      if (error || !data?.ok) return showToast(data?.error || error?.message, true);
+      showToast('മത്സര ഇനത്തിൽ രജിസ്റ്റർ ചെയ്തു!');
+      loadLeaderData();
+    });
+
+    async function removeLeaderReg(id) {
+      if (!confirm('ഈ രജിസ്ട്രേഷൻ നീക്കം ചെയ്യണോ?')) return;
+      const { data, error } = await db.rpc('leader_delete_registration', {
+        p_team_code: leaderAuth.code, p_pin: leaderAuth.pin, p_reg_id: id
+      });
+      if (error || !data?.ok) return showToast(data?.error || error?.message, true);
+      showToast('രജിസ്ട്രേഷൻ നീക്കം ചെയ്തു.');
+      loadLeaderData();
+    }
+
+    // Auto-restore session
+    const saved = sessionStorage.getItem('artsfest_leader');
+    if (saved) {
+      try {
+        leaderAuth = JSON.parse(saved);
+        openDashboard();
+      } catch (_) {}
+    }
+  </script>
+</body>
+</html>

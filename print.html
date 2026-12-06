@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="ml">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Print Center - Arts Fest Portal</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <style>
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #ffffff !important; }
+      #printArea {
+        box-shadow: none !important;
+        border: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        max-width: 100% !important;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-200 text-slate-900 min-h-screen py-6 px-4">
+
+  <!-- Control Toolbar (Hidden while printing) -->
+  <div class="no-print max-w-4xl mx-auto bg-white p-4 rounded-xl shadow-md border border-slate-300 mb-6 space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h1 class="text-lg font-bold text-indigo-700">🖨️ Arts Fest Print Center</h1>
+        <p class="text-xs text-slate-500">ആവശ്യമുള്ള ഷീറ്റ് തിരഞ്ഞെടുത്ത് Print / Save as PDF അമർത്തുക</p>
+      </div>
+      <div class="flex gap-2">
+        <a href="admin.html" class="bg-slate-200 hover:bg-slate-300 text-slate-800 px-3 py-2 rounded-lg text-sm font-medium">
+          ← Admin
+        </a>
+        <button onclick="window.print()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-lg text-sm font-bold shadow">
+          🖨️ Print / Save PDF
+        </button>
+      </div>
+    </div>
+
+    <div class="grid sm:grid-cols-2 gap-3 pt-2 border-t">
+      <div>
+        <label class="block text-xs font-semibold text-slate-600 mb-1">ഷീറ്റിന്റെ തരം (Document Type)</label>
+        <select id="sheetType" onchange="renderSheet()" class="w-full border rounded-lg px-3 py-2 text-sm bg-white font-medium">
+          <option value="judge">1. Judge's Score Sheet (കോഡ് ലെറ്റർ മാത്രം)</option>
+          <option value="call">2. Stage Call Sheet (ചെസ്റ്റ് നമ്പർ & പേര് സഹിതം)</option>
+          <option value="results">3. Official Result & Point Summary</option>
+        </select>
+      </div>
+      <div id="itemSelectWrap">
+        <label class="block text-xs font-semibold text-slate-600 mb-1">മത്സര ഇനം (Item)</label>
+        <select id="printItemSelect" onchange="renderSheet()" class="w-full border rounded-lg px-3 py-2 text-sm bg-white">
+          <option value="">ഇനം തിരഞ്ഞെടുക്കുക</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <!-- A4 Printable Area -->
+  <div id="printArea" class="max-w-4xl mx-auto bg-white p-8 sm:p-10 rounded-xl shadow-md border border-slate-300 min-h-[700px]">
+    <div id="sheetHeader" class="text-center border-b-2 border-slate-800 pb-4 mb-6">
+      <h2 id="pFestName" class="text-2xl font-extrabold uppercase tracking-wide">Arts Fest Portal</h2>
+      <p id="pFestMeta" class="text-sm text-slate-600 mt-0.5"></p>
+      <p id="pSheetTitle" class="inline-block mt-3 px-4 py-1 bg-slate-900 text-white text-xs font-bold uppercase tracking-widest rounded"></p>
+    </div>
+
+    <div id="sheetContent">
+      <p class="text-center text-slate-400 py-16 text-sm">ഡാറ്റ ലോഡ് ചെയ്യുന്നു...</p>
+    </div>
+  </div>
+
+  <script>
+    let festInfo = { name: 'Arts Fest Portal', venue: '', year: '' };
+    let items = [];
+    let teams = [];
+    let registrations = [];
+    let results = [];
+
+    function esc(str) {
+      return String(str ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    async function initPrint() {
+      const [festRes, itemsRes, teamsRes, regRes, resRes] = await Promise.all([
+        db.from('fest_settings').select('*').limit(1),
+        db.from('items').select('*, categories(name)').order('id', { ascending: true }),
+        db.from('teams').select('*').order('id', { ascending: true }),
+        db.from('registrations').select('*, participants(name, chest_no), teams(name, code)').order('code_letter', { ascending: true }),
+        db.from('results').select('*, items(name, item_type, categories(name)), participants(name, chest_no), teams(name, code)')
+      ]);
+
+      if (festRes.data && festRes.data.length > 0) festInfo = festRes.data[0];
+      items = itemsRes.data || [];
+      teams = teamsRes.data || [];
+      registrations = regRes.data || [];
+      results = resRes.data || [];
+
+      document.getElementById('pFestName').textContent = festInfo.name || 'Arts Fest Portal';
+      document.getElementById('pFestMeta').textContent = [festInfo.venue, festInfo.year].filter(Boolean).join(' • ');
+
+      const sel = document.getElementById('printItemSelect');
+      sel.innerHTML = '<option value="">ഇനം തിരഞ്ഞെടുക്കുക</option>' +
+        items.map(i => `<option value="${i.id}">${esc(i.name)} — ${esc(i.categories?.name || '')} (${esc(i.item_type)})</option>`).join('');
+
+      // Check URL query param (?item=123)
+      const params = new URLSearchParams(window.location.search);
+      const preItem = params.get('item');
+      if (preItem) sel.value = preItem;
+      else if (items.length) sel.value = String(items[0].id);
+
+      renderSheet();
+    }
+
+    function renderSheet() {
+      const type = document.getElementById('sheetType').value;
+      const itemId = Number(document.getElementById('printItemSelect').value);
+      const itemWrap = document.getElementById('itemSelectWrap');
+      const titleEl = document.getElementById('pSheetTitle');
+      const content = document.getElementById('sheetContent');
+
+      if (type === 'results') {
+        itemWrap.classList.add('hidden');
+        titleEl.textContent = 'Official Result & Point Summary';
+        renderResultReport(content);
+        return;
+      }
+
+      itemWrap.classList.remove('hidden');
+      const item = items.find(i => i.id === itemId);
+      if (!item) {
+        titleEl.textContent = type === 'judge' ? "Judge's Evaluation Sheet" : 'Stage Call Sheet';
+        content.innerHTML = '<p class="text-center text-slate-400 py-16">മുകളിൽ നിന്ന് ഒരു മത്സര ഇനം തിരഞ്ഞെടുക്കുക.</p>';
+        return;
+      }
+
+      const entries = registrations.filter(r => r.item_id === item.id);
+      const itemHeaderHtml = `
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5 text-sm border border-slate-300 rounded-lg p-3 bg-slate-50">
+          <div><span class="text-slate-500 text-xs block">Item / ഇനം</span><strong>${esc(item.name)}</strong></div>
+          <div><span class="text-slate-500 text-xs block">Category</span><strong>${esc(item.categories?.name || '-')}</strong></div>
+          <div><span class="text-slate-500 text-xs block">Type</span><strong>${esc(item.item_type)} (${esc(item.stage_type)})</strong></div>
+          <div><span class="text-slate-500 text-xs block">Total Entries</span><strong>${entries.length}</strong></div>
+        </div>
+      `;
+
+      if (!entries.length) {
+        titleEl.textContent = type === 'judge' ? "Judge's Evaluation Sheet" : 'Stage Call Sheet';
+        content.innerHTML = itemHeaderHtml +
+          '<p class="text-center text-slate-500 py-12 border rounded-lg">ഈ ഇനത്തിൽ രജിസ്ട്രേഷനുകൾ ഒന്നും ചേർത്തിട്ടില്ല.</p>';
+        return;
+      }
+
+      if (type === 'judge') {
+        titleEl.textContent = "Judge's Evaluation Sheet (Confidential)";
+        content.innerHTML = itemHeaderHtml + `
+          <table class="w-full border-collapse border border-slate-800 text-sm mb-12">
+            <thead>
+              <tr class="bg-slate-100">
+                <th class="border border-slate-800 p-2.5 text-center w-24">Code Letter</th>
+                <th class="border border-slate-800 p-2.5 text-center">Criteria 1<br/><span class="text-[11px] font-normal">(25)</span></th>
+                <th class="border border-slate-800 p-2.5 text-center">Criteria 2<br/><span class="text-[11px] font-normal">(25)</span></th>
+                <th class="border border-slate-800 p-2.5 text-center">Criteria 3<br/><span class="text-[11px] font-normal">(25)</span></th>
+                <th class="border border-slate-800 p-2.5 text-center">Criteria 4<br/><span class="text-[11px] font-normal">(25)</span></th>
+                <th class="border border-slate-800 p-2.5 text-center w-24">Total<br/><span class="text-[11px] font-normal">(100)</span></th>
+                <th class="border border-slate-800 p-2.5 text-center w-20">Grade</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${entries.map((e, i) => `
+                <tr>
+                  <td class="border border-slate-800 p-3 text-center font-extrabold text-lg">${esc(e.code_letter || (i + 1))}</td>
+                  <td class="border border-slate-800 p-3"></td>
+                  <td class="border border-slate-800 p-3"></td>
+                  <td class="border border-slate-800 p-3"></td>
+                  <td class="border border-slate-800 p-3"></td>
+                  <td class="border border-slate-800 p-3"></td>
+                  <td class="border border-slate-800 p-3"></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+
+          <div class="grid grid-cols-2 gap-12 pt-8 text-sm">
+            <div class="border-t border-slate-700 pt-2">
+              <p class="font-bold">Name & Signature of Judge</p>
+              <p class="text-xs text-slate-500 mt-1">Date: ${new Date().toLocaleDateString('en-IN')}</p>
+            </div>
+            <div class="border-t border-slate-700 pt-2 text-right">
+              <p class="font-bold">Stage Manager / Convener</p>
+            </div>
+          </div>
+        `;
+      } else {
+        titleEl.textContent = 'Stage Call Sheet / Reporting List';
+        content.innerHTML = itemHeaderHtml + `
+          <table class="w-full border-collapse border border-slate-800 text-sm mb-10">
+            <thead>
+              <tr class="bg-slate-100">
+                <th class="border border-slate-800 p-2.5 text-center w-20">Code</th>
+                <th class="border border-slate-800 p-2.5 text-center w-28">Chest No</th>
+                <th class="border border-slate-800 p-2.5 text-left">Participant Name</th>
+                <th class="border border-slate-800 p-2.5 text-left">Team</th>
+                <th class="border border-slate-800 p-2.5 text-center w-28">Reported</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${entries.map(e => `
+                <tr>
+                  <td class="border border-slate-800 p-2.5 text-center font-extrabold text-base">${esc(e.code_letter || '-')}</td>
+                  <td class="border border-slate-800 p-2.5 text-center font-bold">${esc(e.participants?.chest_no || 'GROUP')}</td>
+                  <td class="border border-slate-800 p-2.5 font-medium">${esc(e.participants?.name || (e.teams?.name + ' (Group)'))}</td>
+                  <td class="border border-slate-800 p-2.5">${esc(e.teams?.name || '-')} (${esc(e.teams?.code || '')})</td>
+                  <td class="border border-slate-800 p-2.5 text-center text-lg">☐</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+      }
+    }
+
+    function renderResultReport(content) {
+      // Team totals
+      const scoreMap = {};
+      teams.forEach(t => scoreMap[t.id] = { name: t.name, code: t.code, points: 0, firsts: 0 });
+      results.forEach(r => {
+        if (scoreMap[r.team_id]) {
+          scoreMap[r.team_id].points += (Number(r.points) || 0);
+          if (r.position === '1st') scoreMap[r.team_id].firsts += 1;
+        }
+      });
+      const rankedTeams = Object.values(scoreMap).sort((a, b) => b.points - a.points || b.firsts - a.firsts);
+
+      // Group results by item
+      const grouped = {};
+      const posOrder = { '1st': 1, '2nd': 2, '3rd': 3, 'None': 4 };
+      results.forEach(r => {
+        if (!grouped[r.item_id]) grouped[r.item_id] = { item: r.items, list: [] };
+        grouped[r.item_id].list.push(r);
+      });
+
+      content.innerHTML = `
+        <h3 class="font-bold text-base mb-2 uppercase tracking-wide">1. Team Point Standings</h3>
+        <table class="w-full border-collapse border border-slate-800 text-sm mb-8">
+          <thead>
+            <tr class="bg-slate-100">
+              <th class="border border-slate-800 p-2 text-center w-16">Rank</th>
+              <th class="border border-slate-800 p-2 text-left">Team Name</th>
+              <th class="border border-slate-800 p-2 text-center">Code</th>
+              <th class="border border-slate-800 p-2 text-center">1st Prizes</th>
+              <th class="border border-slate-800 p-2 text-right">Total Points</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rankedTeams.length ? rankedTeams.map((t, i) => `
+              <tr>
+                <td class="border border-slate-800 p-2 text-center font-bold">${i + 1}</td>
+                <td class="border border-slate-800 p-2 font-semibold">${esc(t.name)}</td>
+                <td class="border border-slate-800 p-2 text-center">${esc(t.code)}</td>
+                <td class="border border-slate-800 p-2 text-center">${t.firsts}</td>
+                <td class="border border-slate-800 p-2 text-right font-extrabold">${t.points}</td>
+              </tr>
+            `).join('') : '<tr><td colspan="5" class="border border-slate-800 p-4 text-center text-slate-400">No data</td></tr>'}
+          </tbody>
+        </table>
+
+        <h3 class="font-bold text-base mb-2 uppercase tracking-wide">2. Published Item Results</h3>
+        <table class="w-full border-collapse border border-slate-800 text-sm">
+          <thead>
+            <tr class="bg-slate-100">
+              <th class="border border-slate-800 p-2 text-left">Item (Category)</th>
+              <th class="border border-slate-800 p-2 text-center">Pos</th>
+              <th class="border border-slate-800 p-2 text-left">Winner & Team</th>
+              <th class="border border-slate-800 p-2 text-center">Grade</th>
+              <th class="border border-slate-800 p-2 text-right">Pts</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${Object.values(grouped).length ? Object.values(grouped).flatMap(g => {
+              g.list.sort((a, b) => (posOrder[a.position] || 9) - (posOrder[b.position] || 9));
+              return g.list.map(r => `
+                <tr>
+                  <td class="border border-slate-800 p-2 font-medium">${esc(g.item?.name || '-')} <span class="text-xs text-slate-500">(${esc(g.item?.categories?.name || '')})</span></td>
+                  <td class="border border-slate-800 p-2 text-center font-bold">${esc(r.position)}</td>
+                  <td class="border border-slate-800 p-2">${r.participants ? `[${esc(r.participants.chest_no)}] ${esc(r.participants.name)} — ` : ''}${esc(r.teams?.name || '-')}</td>
+                  <td class="border border-slate-800 p-2 text-center font-semibold">${esc(r.grade)}</td>
+                  <td class="border border-slate-800 p-2 text-right font-bold">${esc(r.points)}</td>
+                </tr>
+              `);
+            }).join('') : '<tr><td colspan="5" class="border border-slate-800 p-4 text-center text-slate-400">റിസൾട്ടുകൾ ഒന്നും പ്രസിദ്ധീകരിച്ചിട്ടില്ല.</td></tr>'}
+          </tbody>
+        </table>
+      `;
+    }
+
+    initPrint();
+  </script>
+</body>
+</html>
