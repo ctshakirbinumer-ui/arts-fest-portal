@@ -1,0 +1,1242 @@
+<!DOCTYPE html>
+<html lang="ml">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Arts Fest Admin Panel</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen">
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed top-4 right-4 z-50 hidden px-4 py-3 rounded-lg shadow-lg text-white text-sm font-medium"></div>
+
+  <!-- Key Warning -->
+  <div id="configWarning" class="hidden bg-amber-100 border-b border-amber-300 text-amber-900 px-4 py-3 text-center text-sm font-medium">
+    ശ്രദ്ധിക്കുക: <code>config.js</code> ഫയലിൽ നിങ്ങളുടെ Supabase Publishable Key ചേർത്തിട്ടില്ല!
+  </div>
+
+  <!-- LOGIN SECTION -->
+  <section id="loginView" class="min-h-screen flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md p-8 rounded-2xl shadow-md border border-slate-200">
+      <div class="text-center mb-6">
+        <h1 class="text-2xl font-bold text-indigo-700">Arts Fest Admin</h1>
+        <p class="text-sm text-slate-500 mt-1">തുടരാൻ അഡ്മിൻ അക്കൗണ്ട് ഉപയോഗിച്ച് ലോഗിൻ ചെയ്യുക</p>
+      </div>
+      <form id="loginForm" class="space-y-4">
+        <div>
+          <label class="block text-sm font-medium mb-1">ഇമെയിൽ (Email)</label>
+          <input id="loginEmail" type="email" required placeholder="admin@example.com"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium mb-1">പാസ്‌വേഡ് (Password)</label>
+          <input id="loginPassword" type="password" required placeholder="••••••••"
+            class="w-full border border-slate-300 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <button id="loginBtn" type="submit"
+          class="w-full bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 rounded-lg font-semibold transition">
+          ലോഗിൻ ചെയ്യുക
+        </button>
+      </form>
+      <div class="mt-5 flex justify-between text-xs">
+        <a href="index.html" class="text-indigo-600 hover:underline">← Public Portal</a>
+        <a href="team-portal.html" class="text-emerald-600 hover:underline">Team Leader Login →</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- DASHBOARD SECTION -->
+  <div id="dashboardView" class="hidden">
+    <header class="bg-indigo-700 text-white shadow-md">
+      <div class="max-w-6xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 id="headerFestName" class="text-xl font-bold">Arts Fest Portal</h1>
+          <p id="headerFestMeta" class="text-indigo-200 text-sm">Admin Control Panel</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <a href="certificates.html" target="_blank" class="bg-purple-500 hover:bg-purple-600 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium">
+            🎓 Certificates
+          </a>
+          <a href="print.html" target="_blank" class="bg-amber-500 hover:bg-amber-600 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium">
+            🖨️ Print Center
+          </a>
+          <a href="team-portal.html" target="_blank" class="bg-cyan-500 hover:bg-cyan-600 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium">
+            👥 Team Portal
+          </a>
+          <a href="index.html" target="_blank" class="bg-emerald-500 hover:bg-emerald-600 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium">
+            Public View ↗
+          </a>
+          <button onclick="logout()" class="bg-red-500 hover:bg-red-600 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium">
+            Logout
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-6xl mx-auto px-4 py-6">
+      <!-- Quick Stats -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+          <p class="text-xs text-slate-500 uppercase font-semibold">Teams</p>
+          <p id="statTeams" class="text-2xl font-bold text-indigo-700">0</p>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+          <p class="text-xs text-slate-500 uppercase font-semibold">Categories</p>
+          <p id="statCategories" class="text-2xl font-bold text-emerald-600">0</p>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+          <p class="text-xs text-slate-500 uppercase font-semibold">Items</p>
+          <p id="statItems" class="text-2xl font-bold text-amber-600">0</p>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+          <p class="text-xs text-slate-500 uppercase font-semibold">Participants</p>
+          <p id="statParticipants" class="text-2xl font-bold text-purple-600">0</p>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+          <p class="text-xs text-slate-500 uppercase font-semibold">Registrations</p>
+          <p id="statRegistrations" class="text-2xl font-bold text-cyan-600">0</p>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+          <p class="text-xs text-slate-500 uppercase font-semibold">Results</p>
+          <p id="statResults" class="text-2xl font-bold text-rose-600">0</p>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <div class="flex flex-wrap gap-2 mb-6 border-b border-slate-300 pb-3">
+        <button onclick="switchTab('fest')" id="tab-fest" class="tab-btn px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-indigo-600 text-white">1. Fest Info</button>
+        <button onclick="switchTab('teams')" id="tab-teams" class="tab-btn px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-700">2. Teams & PIN</button>
+        <button onclick="switchTab('categories')" id="tab-categories" class="tab-btn px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-700">3. Categories</button>
+        <button onclick="switchTab('items')" id="tab-items" class="tab-btn px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-700">4. Items</button>
+        <button onclick="switchTab('participants')" id="tab-participants" class="tab-btn px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-700">5. Participants</button>
+        <button onclick="switchTab('registrations')" id="tab-registrations" class="tab-btn px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-700">6. Registrations & Codes</button>
+        <button onclick="switchTab('results')" id="tab-results" class="tab-btn px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-700">7. Results</button>
+        <button onclick="switchTab('schedule')" id="tab-schedule" class="tab-btn px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-700">8. Stage Schedule</button>
+      </div>
+
+      <!-- TAB 1: Fest Info -->
+      <section id="section-fest" class="tab-section bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+        <h2 class="text-lg font-bold mb-4">ഫെസ്റ്റ് അടിസ്ഥാന വിവരങ്ങൾ</h2>
+        <div class="grid md:grid-cols-3 gap-4">
+          <div>
+            <label class="block text-sm font-medium mb-1">ഫെസ്റ്റിന്റെ പേര്</label>
+            <input id="festName" type="text" placeholder="ഉദാ: കലോത്സവം 2026" class="w-full border rounded-lg px-3 py-2" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium mb-1">സ്ഥലം / സ്ഥാപനം</label>
+            <input id="festVenue" type="text" placeholder="ഉദാ: Nilambur Campus" class="w-full border rounded-lg px-3 py-2" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium mb-1">വർഷം</label>
+            <input id="festYear" type="text" placeholder="2026" class="w-full border rounded-lg px-3 py-2" />
+          </div>
+        </div>
+        <button onclick="saveFestInfo()" class="mt-4 bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-lg font-medium">
+          Save Details
+        </button>
+      </section>
+
+      <!-- TAB 2: Teams & Leader PIN -->
+      <section id="section-teams" class="tab-section hidden bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+        <div class="mb-4">
+          <h2 class="text-lg font-bold">ടീമുകളും ലീഡർ ലോഗിൻ PIN-ഉം (Teams & Leader Access)</h2>
+          <p class="text-xs text-slate-500">ഓരോ ടീമിനും ഒരു PIN നൽകിയാൽ ടീം ലീഡർക്ക് <code>team-portal.html</code> വഴി ലോഗിൻ ചെയ്ത് സ്വന്തം ടീമിലെ മത്സരാർത്ഥികളെ രജിസ്റ്റർ ചെയ്യാം.</p>
+        </div>
+        <div class="flex flex-wrap gap-3 mb-5 bg-indigo-50 p-4 rounded-xl border border-indigo-100">
+          <input id="teamName" type="text" placeholder="ടീമിന്റെ പേര് (ഉദാ: Team Alpha)" class="flex-1 min-w-[180px] border rounded-lg px-3 py-2 bg-white" />
+          <input id="teamCode" type="text" placeholder="കോഡ് (ALP)" class="w-28 border rounded-lg px-3 py-2 uppercase bg-white" />
+          <input id="teamPin" type="text" placeholder="Leader PIN (ഉദാ: 1234)" class="w-40 border rounded-lg px-3 py-2 bg-white" />
+          <input id="teamColor" type="color" value="#4f46e5" class="h-10 w-14 border rounded-lg p-1 cursor-pointer bg-white" title="Team Color" />
+          <button onclick="addTeam()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-lg font-medium">+ Add Team</button>
+        </div>
+        <div id="teamsList" class="grid md:grid-cols-2 gap-4"></div>
+      </section>
+
+      <!-- TAB 3: Categories -->
+      <section id="section-categories" class="tab-section hidden bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+        <h2 class="text-lg font-bold mb-4">കാറ്റഗറികൾ (Categories)</h2>
+        <div class="flex flex-wrap gap-3 mb-5">
+          <input id="catName" type="text" placeholder="കാറ്റഗറി (ഉദാ: Sub-Junior, Junior)" class="flex-1 min-w-[220px] border rounded-lg px-3 py-2" />
+          <input id="catCode" type="text" placeholder="കോഡ് (ഉദാ: SJ, JR)" class="w-36 border rounded-lg px-3 py-2 uppercase" />
+          <button onclick="addCategory()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 rounded-lg font-medium">+ Add Category</button>
+        </div>
+        <div id="categoriesList" class="flex flex-wrap gap-3"></div>
+      </section>
+
+      <!-- TAB 4: Items -->
+      <section id="section-items" class="tab-section hidden bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+        <h2 class="text-lg font-bold mb-4">മത്സര ഇനങ്ങൾ (Items / Programs)</h2>
+        <div class="grid md:grid-cols-5 gap-3 mb-4">
+          <input id="itemName" type="text" placeholder="ഇനത്തിന്റെ പേര്" class="border rounded-lg px-3 py-2" />
+          <select id="itemCategory" class="border rounded-lg px-3 py-2 bg-white">
+            <option value="">കാറ്റഗറി തിരഞ്ഞെടുക്കുക</option>
+          </select>
+          <select id="itemType" class="border rounded-lg px-3 py-2 bg-white">
+            <option value="Individual">Individual</option>
+            <option value="Group">Group</option>
+          </select>
+          <select id="itemStageType" class="border rounded-lg px-3 py-2 bg-white">
+            <option value="Stage">Stage</option>
+            <option value="Off-Stage">Off-Stage</option>
+          </select>
+          <input id="itemMaxPerTeam" type="number" min="1" value="2" placeholder="Max / Team" title="ഒരു ടീമിൽ നിന്ന് പരമാവധി" class="border rounded-lg px-3 py-2" />
+        </div>
+        <button onclick="addItem()" class="mb-5 bg-amber-600 hover:bg-amber-700 text-white px-5 py-2 rounded-lg font-medium">+ Add Item</button>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-100 border-b">
+                <th class="p-2.5">ഇനം</th>
+                <th class="p-2.5">കാറ്റഗറി</th>
+                <th class="p-2.5">വിഭാഗം</th>
+                <th class="p-2.5">സ്റ്റേജ്</th>
+                <th class="p-2.5">Max/Team</th>
+                <th class="p-2.5 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="itemsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 5: Participants -->
+      <section id="section-participants" class="tab-section hidden bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+        <h2 class="text-lg font-bold mb-4">മത്സരാർത്ഥികളുടെ രജിസ്ട്രേഷൻ (Participants & Chest No)</h2>
+
+        <form id="participantForm" class="grid md:grid-cols-5 gap-3 mb-6 bg-purple-50 p-4 rounded-xl border border-purple-100">
+          <input id="partName" type="text" required placeholder="മത്സരാർത്ഥിയുടെ പേര്" class="md:col-span-2 border rounded-lg px-3 py-2 bg-white" />
+          <select id="partTeam" required class="border rounded-lg px-3 py-2 bg-white">
+            <option value="">ടീം തിരഞ്ഞെടുക്കുക</option>
+          </select>
+          <select id="partCategory" required class="border rounded-lg px-3 py-2 bg-white">
+            <option value="">കാറ്റഗറി തിരഞ്ഞെടുക്കുക</option>
+          </select>
+          <div class="flex gap-2">
+            <input id="partChestNo" type="text" required placeholder="Chest No" class="w-full border rounded-lg px-3 py-2 bg-white font-semibold uppercase" />
+            <button type="submit" class="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg font-medium whitespace-nowrap">
+              + Add
+            </button>
+          </div>
+        </form>
+
+        <div class="flex flex-wrap gap-3 mb-4">
+          <input id="searchPart" type="text" oninput="renderParticipantsTable()" placeholder="പേര് അല്ലെങ്കിൽ ചെസ്റ്റ് നമ്പർ തിരയുക..."
+            class="flex-1 min-w-[200px] border rounded-lg px-3 py-2 text-sm" />
+          <select id="filterPartTeam" onchange="renderParticipantsTable()" class="border rounded-lg px-3 py-2 text-sm bg-white">
+            <option value="">എല്ലാ ടീമുകളും</option>
+          </select>
+          <select id="filterPartCategory" onchange="renderParticipantsTable()" class="border rounded-lg px-3 py-2 text-sm bg-white">
+            <option value="">എല്ലാ കാറ്റഗറികളും</option>
+          </select>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-100 border-b">
+                <th class="p-2.5">Chest No</th>
+                <th class="p-2.5">പേര്</th>
+                <th class="p-2.5">ടീം</th>
+                <th class="p-2.5">കാറ്റഗറി</th>
+                <th class="p-2.5 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="participantsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 6: Registrations & Code Letters -->
+      <section id="section-registrations" class="tab-section hidden bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 class="text-lg font-bold">പ്രോഗ്രാം രജിസ്ട്രേഷൻ & കോഡ് ലെറ്റർ</h2>
+            <p class="text-xs text-slate-500">ഇനം തിരഞ്ഞെടുത്ത് മത്സരാർത്ഥികളെ ചേർക്കുക, ശേഷം റാൻഡം കോഡ് ലെറ്റർ (A, B, C...) നൽകുക.</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="generateCodeLetters()" class="bg-cyan-600 hover:bg-cyan-700 text-white px-4 py-2 rounded-lg text-sm font-semibold">
+              🎲 Generate Code Letters
+            </button>
+            <a id="quickPrintLink" href="print.html" target="_blank" class="bg-slate-800 hover:bg-slate-900 text-white px-4 py-2 rounded-lg text-sm font-semibold">
+              🖨️ Print Sheet
+            </a>
+          </div>
+        </div>
+
+        <form id="registrationForm" class="bg-cyan-50 p-4 rounded-xl border border-cyan-100 grid md:grid-cols-4 gap-3 items-end mb-6">
+          <div class="md:col-span-2">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">1. മത്സര ഇനം തിരഞ്ഞെടുക്കുക</label>
+            <select id="regItem" required onchange="onRegItemChange()" class="w-full border rounded-lg px-3 py-2 bg-white">
+              <option value="">ഇനം തിരഞ്ഞെടുക്കുക</option>
+            </select>
+          </div>
+          <div id="regParticipantWrap">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">2. മത്സരാർത്ഥി (Chest No)</label>
+            <select id="regParticipant" class="w-full border rounded-lg px-3 py-2 bg-white">
+              <option value="">ആദ്യം ഇനം തിരഞ്ഞെടുക്കുക</option>
+            </select>
+          </div>
+          <div id="regTeamWrap" class="hidden">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">2. ടീം (Group Item)</label>
+            <select id="regTeam" class="w-full border rounded-lg px-3 py-2 bg-white">
+              <option value="">ടീം തിരഞ്ഞെടുക്കുക</option>
+            </select>
+          </div>
+          <button type="submit" class="w-full bg-cyan-600 hover:bg-cyan-700 text-white py-2 px-4 rounded-lg font-semibold">
+            + Register
+          </button>
+        </form>
+
+        <div id="regItemInfoBar" class="hidden mb-4 flex flex-wrap items-center justify-between gap-2 bg-slate-50 border rounded-lg px-4 py-2.5 text-sm">
+          <span id="regItemInfoText" class="font-semibold text-slate-700"></span>
+          <span id="regCountBadge" class="text-xs font-bold px-2.5 py-1 rounded-full bg-cyan-100 text-cyan-800"></span>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-100 border-b">
+                <th class="p-2.5">Code Letter</th>
+                <th class="p-2.5">ഇനം</th>
+                <th class="p-2.5">മത്സരാർത്ഥി / ചെസ്റ്റ് നമ്പർ</th>
+                <th class="p-2.5">ടീം</th>
+                <th class="p-2.5 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="registrationsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 7: Results Entry -->
+      <section id="section-results" class="tab-section hidden bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <h2 class="text-lg font-bold">റിസൾട്ട് എൻട്രി (Publish Results)</h2>
+          <span id="resItemBadge" class="text-xs font-semibold px-3 py-1 rounded-full bg-slate-100 text-slate-600 hidden"></span>
+        </div>
+
+        <form id="resultForm" class="bg-rose-50 p-4 rounded-xl border border-rose-100 space-y-4 mb-6">
+          <div class="grid md:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">1. മത്സര ഇനം (Item)</label>
+              <select id="resItem" required onchange="onResultItemChange()" class="w-full border rounded-lg px-3 py-2 bg-white">
+                <option value="">ഇനം തിരഞ്ഞെടുക്കുക</option>
+              </select>
+            </div>
+            <div id="resParticipantWrap">
+              <label class="block text-xs font-semibold text-slate-600 mb-1">2. മത്സരാർത്ഥി (Code Letter / Chest No)</label>
+              <select id="resParticipant" onchange="onResultParticipantChange()" class="w-full border rounded-lg px-3 py-2 bg-white">
+                <option value="">ആദ്യം ഇനം തിരഞ്ഞെടുക്കുക</option>
+              </select>
+            </div>
+            <div id="resTeamWrap" class="hidden">
+              <label class="block text-xs font-semibold text-slate-600 mb-1">2. വിജയിച്ച ടീം (Code Letter / Team)</label>
+              <select id="resTeam" class="w-full border rounded-lg px-3 py-2 bg-white">
+                <option value="">ടീം തിരഞ്ഞെടുക്കുക</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-3 items-end">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">സ്ഥാനം (Position)</label>
+              <select id="resPosition" onchange="calculateAutoPoints()" class="w-full border rounded-lg px-3 py-2 bg-white">
+                <option value="1st">1st Prize</option>
+                <option value="2nd">2nd Prize</option>
+                <option value="3rd">3rd Prize</option>
+                <option value="None">No Prize (Grade Only)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">ഗ്രേഡ് (Grade)</label>
+              <select id="resGrade" onchange="calculateAutoPoints()" class="w-full border rounded-lg px-3 py-2 bg-white">
+                <option value="A">A Grade</option>
+                <option value="B">B Grade</option>
+                <option value="C">C Grade</option>
+                <option value="None">No Grade</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">പോയിന്റ് (Auto / Edit)</label>
+              <input id="resPoints" type="number" min="0" required value="10" class="w-full border rounded-lg px-3 py-2 bg-white font-bold text-rose-700" />
+            </div>
+            <button type="submit" class="w-full bg-rose-600 hover:bg-rose-700 text-white py-2 px-4 rounded-lg font-semibold">
+              + Publish Result
+            </button>
+          </div>
+        </form>
+
+        <div class="flex flex-wrap gap-3 mb-4">
+          <select id="filterResItem" onchange="renderResultsTable()" class="flex-1 min-w-[200px] border rounded-lg px-3 py-2 text-sm bg-white">
+            <option value="">എല്ലാ ഇനങ്ങളുടെയും റിസൾട്ടുകൾ</option>
+          </select>
+          <select id="filterResTeam" onchange="renderResultsTable()" class="border rounded-lg px-3 py-2 text-sm bg-white">
+            <option value="">എല്ലാ ടീമുകളും</option>
+          </select>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-100 border-b">
+                <th class="p-2.5">ഇനം (കാറ്റഗറി)</th>
+                <th class="p-2.5">മത്സരാർത്ഥി / ടീം</th>
+                <th class="p-2.5">സ്ഥാനം</th>
+                <th class="p-2.5">ഗ്രേഡ്</th>
+                <th class="p-2.5">പോയിന്റ്</th>
+                <th class="p-2.5 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="resultsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 8: Stage Schedule -->
+      <section id="section-schedule" class="tab-section hidden bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+        <div class="mb-4">
+          <h2 class="text-lg font-bold">സ്റ്റേജ് ഷെഡ്യൂൾ (Stage Schedule & Live Status)</h2>
+          <p class="text-xs text-slate-500">ഇവിടെ ചേർക്കുന്ന ഷെഡ്യൂളും സ്റ്റാറ്റസും (Upcoming / Ongoing / Completed) പബ്ലിക് പോർട്ടലിൽ തത്സമയം കാണിക്കും.</p>
+        </div>
+
+        <form id="scheduleForm" class="bg-teal-50 p-4 rounded-xl border border-teal-100 grid md:grid-cols-6 gap-3 items-end mb-6">
+          <div class="md:col-span-2">
+            <label class="block text-xs font-semibold text-slate-600 mb-1">മത്സര ഇനം</label>
+            <select id="schItem" required class="w-full border rounded-lg px-3 py-2 bg-white">
+              <option value="">ഇനം തിരഞ്ഞെടുക്കുക</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">സ്റ്റേജ് / ഹാൾ</label>
+            <input id="schStage" type="text" required placeholder="ഉദാ: Stage 1" class="w-full border rounded-lg px-3 py-2 bg-white" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">തീയതി (Date)</label>
+            <input id="schDate" type="text" placeholder="ഉദാ: Day 1 / Dec 15" class="w-full border rounded-lg px-3 py-2 bg-white" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">സമയം (Time)</label>
+            <input id="schTime" type="text" required placeholder="ഉദാ: 10:00 AM" class="w-full border rounded-lg px-3 py-2 bg-white" />
+          </div>
+          <button type="submit" class="w-full bg-teal-600 hover:bg-teal-700 text-white py-2 px-4 rounded-lg font-semibold">
+            + Add Slot
+          </button>
+        </form>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-100 border-b">
+                <th class="p-2.5">സ്റ്റേജ് & സമയം</th>
+                <th class="p-2.5">മത്സര ഇനം</th>
+                <th class="p-2.5">ലൈവ് സ്റ്റാറ്റസ് (മാറ്റാം)</th>
+                <th class="p-2.5 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="scheduleTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    if (typeof SUPABASE_KEY === 'undefined' || SUPABASE_KEY === 'PASTE_YOUR_KEY_HERE') {
+      document.getElementById('configWarning').classList.remove('hidden');
+    }
+
+    const POINT_RULES = {
+      Individual: { '1st': 5, '2nd': 3, '3rd': 1, 'None': 0, A: 5, B: 3, C: 1 },
+      Group:      { '1st': 10, '2nd': 6, '3rd': 2, 'None': 0, A: 5, B: 3, C: 1 }
+    };
+
+    let festSettingsId = null;
+    let allTeams = [];
+    let allCategories = [];
+    let allItems = [];
+    let allParticipants = [];
+    let allRegistrations = [];
+    let allResults = [];
+    let allSchedules = [];
+
+    function esc(str) {
+      return String(str ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    function showToast(msg, isError = false) {
+      const toast = document.getElementById('toast');
+      toast.textContent = msg;
+      toast.className = `fixed top-4 right-4 z-50 px-4 py-3 rounded-lg shadow-lg text-white text-sm font-medium ${isError ? 'bg-red-600' : 'bg-emerald-600'}`;
+      toast.classList.remove('hidden');
+      setTimeout(() => toast.classList.add('hidden'), 3200);
+    }
+
+    function switchTab(tabName) {
+      document.querySelectorAll('.tab-section').forEach(el => el.classList.add('hidden'));
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.classList.remove('bg-indigo-600', 'text-white');
+        btn.classList.add('bg-white', 'text-slate-700');
+      });
+      document.getElementById(`section-${tabName}`).classList.remove('hidden');
+      const activeBtn = document.getElementById(`tab-${tabName}`);
+      activeBtn.classList.remove('bg-white', 'text-slate-700');
+      activeBtn.classList.add('bg-indigo-600', 'text-white');
+    }
+
+    // AUTHENTICATION
+    async function checkSession() {
+      const { data: { session } } = await db.auth.getSession();
+      handleAuthState(session);
+    }
+    db.auth.onAuthStateChange((_event, session) => handleAuthState(session));
+
+    function handleAuthState(session) {
+      if (session) {
+        document.getElementById('loginView').classList.add('hidden');
+        document.getElementById('dashboardView').classList.remove('hidden');
+        loadAllData();
+      } else {
+        document.getElementById('loginView').classList.remove('hidden');
+        document.getElementById('dashboardView').classList.add('hidden');
+      }
+    }
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('loginEmail').value.trim();
+      const password = document.getElementById('loginPassword').value;
+      const btn = document.getElementById('loginBtn');
+      btn.disabled = true; btn.textContent = 'ലോഗിൻ ചെയ്യുന്നു...';
+      const { error } = await db.auth.signInWithPassword({ email, password });
+      btn.disabled = false; btn.textContent = 'ലോഗിൻ ചെയ്യുക';
+      if (error) showToast('ലോഗിൻ പരാജയപ്പെട്ടു: ' + error.message, true);
+      else showToast('വിജയകരമായി ലോഗിൻ ചെയ്തു!');
+    });
+
+    async function logout() {
+      await db.auth.signOut();
+      showToast('ലോഗൗട്ട് ചെയ്തു.');
+    }
+
+    async function loadAllData() {
+      await Promise.all([loadFestInfo(), loadTeams(), loadCategories(), loadItems(), loadParticipants()]);
+      await Promise.all([loadRegistrations(), loadResults(), loadSchedules()]);
+    }
+
+    // 1. FEST SETTINGS
+    async function loadFestInfo() {
+      const { data, error } = await db.from('fest_settings').select('*').limit(1);
+      if (error) return showToast(error.message, true);
+      if (data && data.length > 0) {
+        const info = data[0];
+        festSettingsId = info.id;
+        document.getElementById('festName').value = info.name || '';
+        document.getElementById('festVenue').value = info.venue || '';
+        document.getElementById('festYear').value = info.year || '';
+        document.getElementById('headerFestName').textContent = info.name || 'Arts Fest Portal';
+        document.getElementById('headerFestMeta').textContent =
+          [info.venue, info.year].filter(Boolean).join(' • ') || 'Admin Control Panel';
+      }
+    }
+
+    async function saveFestInfo() {
+      const payload = {
+        name: document.getElementById('festName').value.trim() || 'Arts Fest Portal',
+        venue: document.getElementById('festVenue').value.trim(),
+        year: document.getElementById('festYear').value.trim(),
+        updated_at: new Date().toISOString()
+      };
+      const res = festSettingsId
+        ? await db.from('fest_settings').update(payload).eq('id', festSettingsId)
+        : await db.from('fest_settings').insert(payload);
+      if (res.error) return showToast(res.error.message, true);
+      showToast('ഫെസ്റ്റ് വിവരങ്ങൾ സേവ് ചെയ്തു!');
+      loadFestInfo();
+    }
+
+    // 2. TEAMS & LEADER CREDENTIALS
+    async function loadTeams() {
+      const { data, error } = await db.from('teams').select('*').order('id', { ascending: true });
+      if (error) return showToast(error.message, true);
+      allTeams = data || [];
+      document.getElementById('statTeams').textContent = allTeams.length;
+
+      // Load credentials separately so UI still works even before SQL runs
+      const credMap = {};
+      const credRes = await db.from('team_credentials').select('*');
+      if (!credRes.error && credRes.data) {
+        credRes.data.forEach(c => { credMap[c.team_id] = c; });
+      }
+
+      document.getElementById('teamsList').innerHTML = allTeams.length
+        ? allTeams.map(t => {
+          const cred = credMap[t.id];
+          const pin = cred ? cred.access_pin : '';
+          const isOpen = cred ? cred.registration_open : true;
+          return `
+            <div class="p-4 rounded-xl border bg-slate-50 space-y-3">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                  <span class="w-4 h-4 rounded-full" style="background:${esc(t.color)}"></span>
+                  <div>
+                    <p class="font-bold text-sm">${esc(t.name)}</p>
+                    <p class="text-xs text-slate-500">Team Code: <strong>${esc(t.code)}</strong></p>
+                  </div>
+                </div>
+                <button onclick="deleteTeam(${t.id})" class="text-red-500 hover:text-red-700 text-xs font-semibold">Delete</button>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200">
+                <input id="pin-${t.id}" type="text" value="${esc(pin)}" placeholder="Set Leader PIN"
+                  class="flex-1 min-w-[110px] border rounded-lg px-2.5 py-1.5 text-xs bg-white font-mono" />
+                <button onclick="saveTeamPin(${t.id}, ${isOpen})"
+                  class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-xs font-semibold">
+                  Save PIN
+                </button>
+                <button onclick="toggleTeamReg(${t.id}, ${!isOpen})"
+                  class="px-2.5 py-1.5 rounded-lg text-xs font-semibold ${isOpen ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'}">
+                  ${isOpen ? '🔓 Reg Open' : '🔒 Locked'}
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('')
+        : '<p class="text-slate-400 text-sm">ടീമുകൾ ഇതുവരെ ചേർത്തിട്ടില്ല.</p>';
+
+      const options = allTeams.map(t => `<option value="${t.id}">${esc(t.name)} (${esc(t.code)})</option>`).join('');
+      [
+        { id: 'partTeam', def: 'ടീം തിരഞ്ഞെടുക്കുക' },
+        { id: 'filterPartTeam', def: 'എല്ലാ ടീമുകളും' },
+        { id: 'regTeam', def: 'ടീം തിരഞ്ഞെടുക്കുക' },
+        { id: 'resTeam', def: 'ടീം തിരഞ്ഞെടുക്കുക' },
+        { id: 'filterResTeam', def: 'എല്ലാ ടീമുകളും' }
+      ].forEach(s => {
+        const el = document.getElementById(s.id);
+        const prev = el.value;
+        el.innerHTML = `<option value="">${s.def}</option>` + options;
+        el.value = prev;
+      });
+    }
+
+    async function addTeam() {
+      const name = document.getElementById('teamName').value.trim();
+      const code = document.getElementById('teamCode').value.trim().toUpperCase();
+      const pin = document.getElementById('teamPin').value.trim();
+      const color = document.getElementById('teamColor').value;
+      if (!name || !code) return showToast('ടീമിന്റെ പേരും കോഡും നൽകുക.', true);
+
+      const { data, error } = await db.from('teams').insert({ name, code, color }).select().single();
+      if (error) return showToast('പിശക്: ' + error.message, true);
+
+      if (pin && data) {
+        await db.from('team_credentials').upsert({ team_id: data.id, access_pin: pin, registration_open: true });
+      }
+
+      document.getElementById('teamName').value = '';
+      document.getElementById('teamCode').value = '';
+      document.getElementById('teamPin').value = '';
+      showToast('ടീം ചേർത്തു!');
+      loadTeams();
+    }
+
+    async function saveTeamPin(teamId, currentOpen) {
+      const pin = document.getElementById(`pin-${teamId}`).value.trim();
+      if (!pin) return showToast('ഒരു PIN നൽകുക (ഉദാ: 1234).', true);
+      const { error } = await db.from('team_credentials').upsert({
+        team_id: teamId,
+        access_pin: pin,
+        registration_open: currentOpen,
+        updated_at: new Date().toISOString()
+      });
+      if (error) return showToast('പിശക്: ' + error.message, true);
+      showToast('ടീം ലീഡർ PIN സേവ് ചെയ്തു!');
+      loadTeams();
+    }
+
+    async function toggleTeamReg(teamId, newOpen) {
+      const pin = document.getElementById(`pin-${teamId}`).value.trim();
+      if (!pin) return showToast('ആദ്യം ഈ ടീമിന് ഒരു PIN സേവ് ചെയ്യുക.', true);
+      const { error } = await db.from('team_credentials').upsert({
+        team_id: teamId,
+        access_pin: pin,
+        registration_open: newOpen,
+        updated_at: new Date().toISOString()
+      });
+      if (error) return showToast('പിശക്: ' + error.message, true);
+      showToast(newOpen ? 'ടീം രജിസ്ട്രേഷൻ തുറന്നു.' : 'ടീം രജിസ്ട്രേഷൻ ലോക്ക് ചെയ്തു.');
+      loadTeams();
+    }
+
+    async function deleteTeam(id) {
+      if (!confirm('ഈ ടീമിനെ ഡിലീറ്റ് ചെയ്യണോ?')) return;
+      const { error } = await db.from('teams').delete().eq('id', id);
+      if (error) return showToast(error.message, true);
+      showToast('ടീം ഡിലീറ്റ് ചെയ്തു.');
+      loadTeams(); loadParticipants(); loadRegistrations(); loadResults();
+    }
+
+    // 3. CATEGORIES
+    async function loadCategories() {
+      const { data, error } = await db.from('categories').select('*').order('id', { ascending: true });
+      if (error) return showToast(error.message, true);
+      allCategories = data || [];
+      document.getElementById('statCategories').textContent = allCategories.length;
+
+      document.getElementById('categoriesList').innerHTML = allCategories.length
+        ? allCategories.map(c => `
+          <div class="flex items-center gap-3 px-3 py-2 rounded-lg border bg-emerald-50 border-emerald-200">
+            <span class="font-semibold text-sm text-emerald-900">${esc(c.name)} (${esc(c.code)})</span>
+            <button onclick="deleteCategory(${c.id})" class="text-red-500 hover:text-red-700 text-xs font-bold">✕</button>
+          </div>
+        `).join('')
+        : '<p class="text-slate-400 text-sm">കാറ്റഗറികൾ ഇതുവരെ ചേർത്തിട്ടില്ല.</p>';
+
+      const options = allCategories.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+      [
+        { id: 'itemCategory', def: 'കാറ്റഗറി തിരഞ്ഞെടുക്കുക' },
+        { id: 'partCategory', def: 'കാറ്റഗറി തിരഞ്ഞെടുക്കുക' },
+        { id: 'filterPartCategory', def: 'എല്ലാ കാറ്റഗറികളും' }
+      ].forEach(s => {
+        const el = document.getElementById(s.id);
+        const prev = el.value;
+        el.innerHTML = `<option value="">${s.def}</option>` + options;
+        el.value = prev;
+      });
+    }
+
+    async function addCategory() {
+      const name = document.getElementById('catName').value.trim();
+      const code = document.getElementById('catCode').value.trim().toUpperCase();
+      if (!name || !code) return showToast('കാറ്റഗറിയുടെ പേരും കോഡും നൽകുക.', true);
+      const { error } = await db.from('categories').insert({ name, code });
+      if (error) return showToast('പിശക്: ' + error.message, true);
+      document.getElementById('catName').value = '';
+      document.getElementById('catCode').value = '';
+      showToast('കാറ്റഗറി ചേർത്തു!');
+      loadCategories();
+    }
+
+    async function deleteCategory(id) {
+      if (!confirm('ഈ കാറ്റഗറി ഡിലീറ്റ് ചെയ്യണോ?')) return;
+      const { error } = await db.from('categories').delete().eq('id', id);
+      if (error) return showToast(error.message, true);
+      showToast('കാറ്റഗറി ഡിലീറ്റ് ചെയ്തു.');
+      loadCategories(); loadItems(); loadParticipants(); loadRegistrations(); loadResults(); loadSchedules();
+    }
+
+    // 4. ITEMS
+    async function loadItems() {
+      const { data, error } = await db.from('items').select('*, categories(name)').order('id', { ascending: true });
+      if (error) return showToast(error.message, true);
+      allItems = data || [];
+      document.getElementById('statItems').textContent = allItems.length;
+
+      document.getElementById('itemsTableBody').innerHTML = allItems.length
+        ? allItems.map(i => `
+          <tr class="border-b hover:bg-slate-50">
+            <td class="p-2.5 font-medium">${esc(i.name)}</td>
+            <td class="p-2.5">${esc(i.categories?.name || '-')}</td>
+            <td class="p-2.5">${esc(i.item_type)}</td>
+            <td class="p-2.5">${esc(i.stage_type)}</td>
+            <td class="p-2.5">${esc(i.max_per_team)}</td>
+            <td class="p-2.5 text-right">
+              <button onclick="deleteItem(${i.id})" class="text-red-500 hover:text-red-700 text-xs font-semibold">Delete</button>
+            </td>
+          </tr>
+        `).join('')
+        : '<tr><td colspan="6" class="p-4 text-center text-slate-400">മത്സര ഇനങ്ങൾ ഇതുവരെ ചേർത്തിട്ടില്ല.</td></tr>';
+
+      const options = allItems.map(i =>
+        `<option value="${i.id}">${esc(i.name)} — ${esc(i.categories?.name || '')} (${esc(i.item_type)})</option>`
+      ).join('');
+
+      [
+        { id: 'regItem', def: 'ഇനം തിരഞ്ഞെടുക്കുക' },
+        { id: 'resItem', def: 'ഇനം തിരഞ്ഞെടുക്കുക' },
+        { id: 'filterResItem', def: 'എല്ലാ ഇനങ്ങളുടെയും റിസൾട്ടുകൾ' },
+        { id: 'schItem', def: 'ഇനം തിരഞ്ഞെടുക്കുക' }
+      ].forEach(s => {
+        const el = document.getElementById(s.id);
+        const prev = el.value;
+        el.innerHTML = `<option value="">${s.def}</option>` + options;
+        el.value = prev;
+      });
+    }
+
+    async function addItem() {
+      const name = document.getElementById('itemName').value.trim();
+      const category_id = Number(document.getElementById('itemCategory').value);
+      const item_type = document.getElementById('itemType').value;
+      const stage_type = document.getElementById('itemStageType').value;
+      const max_per_team = Number(document.getElementById('itemMaxPerTeam').value) || 2;
+      if (!name || !category_id) return showToast('ഇനത്തിന്റെ പേരും കാറ്റഗറിയും തിരഞ്ഞെടുക്കുക.', true);
+      const { error } = await db.from('items').insert({ name, category_id, item_type, stage_type, max_per_team });
+      if (error) return showToast('പിശക്: ' + error.message, true);
+      document.getElementById('itemName').value = '';
+      showToast('മത്സര ഇനം ചേർത്തു!');
+      loadItems();
+    }
+
+    async function deleteItem(id) {
+      if (!confirm('ഈ ഇനം ഡിലീറ്റ് ചെയ്യണോ?')) return;
+      const { error } = await db.from('items').delete().eq('id', id);
+      if (error) return showToast(error.message, true);
+      showToast('ഇനം ഡിലീറ്റ് ചെയ്തു.');
+      loadItems(); loadRegistrations(); loadResults(); loadSchedules();
+    }
+
+    // 5. PARTICIPANTS
+    function suggestNextChestNo() {
+      if (!allParticipants.length) return '101';
+      const nums = allParticipants.map(p => parseInt(String(p.chest_no).replace(/\D/g, ''), 10)).filter(n => !isNaN(n));
+      return String((nums.length ? Math.max(...nums) : 100) + 1);
+    }
+
+    async function loadParticipants() {
+      const { data, error } = await db.from('participants').select('*, teams(name, code, color), categories(name)').order('id', { ascending: false });
+      if (error) return showToast(error.message, true);
+      allParticipants = data || [];
+      document.getElementById('statParticipants').textContent = allParticipants.length;
+      document.getElementById('partChestNo').value = suggestNextChestNo();
+      renderParticipantsTable();
+      onRegItemChange();
+      onResultItemChange();
+    }
+
+    function renderParticipantsTable() {
+      const q = document.getElementById('searchPart').value.trim().toLowerCase();
+      const teamFilter = document.getElementById('filterPartTeam').value;
+      const catFilter = document.getElementById('filterPartCategory').value;
+
+      const filtered = allParticipants.filter(p => {
+        const matchesSearch = !q || p.name.toLowerCase().includes(q) || String(p.chest_no).toLowerCase().includes(q);
+        const matchesTeam = !teamFilter || String(p.team_id) === teamFilter;
+        const matchesCat = !catFilter || String(p.category_id) === catFilter;
+        return matchesSearch && matchesTeam && matchesCat;
+      });
+
+      document.getElementById('participantsTableBody').innerHTML = filtered.length
+        ? filtered.map(p => `
+          <tr class="border-b hover:bg-slate-50">
+            <td class="p-2.5"><span class="bg-purple-100 text-purple-800 font-bold px-2.5 py-1 rounded-md text-xs">${esc(p.chest_no)}</span></td>
+            <td class="p-2.5 font-medium">${esc(p.name)}</td>
+            <td class="p-2.5">
+              <span class="inline-flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full" style="background:${esc(p.teams?.color || '#64748b')}"></span>
+                ${esc(p.teams?.name || '-')}
+              </span>
+            </td>
+            <td class="p-2.5">${esc(p.categories?.name || '-')}</td>
+            <td class="p-2.5 text-right">
+              <button onclick="deleteParticipant(${p.id})" class="text-red-500 hover:text-red-700 text-xs font-semibold">Delete</button>
+            </td>
+          </tr>
+        `).join('')
+        : '<tr><td colspan="5" class="p-4 text-center text-slate-400">മത്സരാർത്ഥികളെ കണ്ടെത്തിയില്ല.</td></tr>';
+    }
+
+    document.getElementById('participantForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = document.getElementById('partName').value.trim();
+      const team_id = Number(document.getElementById('partTeam').value);
+      const category_id = Number(document.getElementById('partCategory').value);
+      const chest_no = document.getElementById('partChestNo').value.trim().toUpperCase();
+      if (!name || !team_id || !category_id || !chest_no) return showToast('എല്ലാ വിവരങ്ങളും നൽകുക.', true);
+
+      const { error } = await db.from('participants').insert({ name, team_id, category_id, chest_no });
+      if (error) {
+        if (error.code === '23505') return showToast('ഈ ചെസ്റ്റ് നമ്പർ ഇതിനകം ഉപയോഗിച്ചിട്ടുണ്ട്!', true);
+        return showToast('പിശക്: ' + error.message, true);
+      }
+      document.getElementById('partName').value = '';
+      document.getElementById('partName').focus();
+      showToast(`മത്സരാർത്ഥിയെ ചേർത്തു (Chest No: ${chest_no})`);
+      loadParticipants();
+    });
+
+    async function deleteParticipant(id) {
+      if (!confirm('ഈ മത്സരാർത്ഥിയെ ഡിലീറ്റ് ചെയ്യണോ?')) return;
+      const { error } = await db.from('participants').delete().eq('id', id);
+      if (error) return showToast(error.message, true);
+      showToast('മത്സരാർത്ഥിയെ ഡിലീറ്റ് ചെയ്തു.');
+      loadParticipants(); loadRegistrations(); loadResults();
+    }
+
+    // 6. REGISTRATIONS & CODE LETTERS
+    function indexToCodeLetter(idx) {
+      let s = '', n = idx;
+      while (n >= 0) { s = String.fromCharCode((n % 26) + 65) + s; n = Math.floor(n / 26) - 1; }
+      return s;
+    }
+
+    async function loadRegistrations() {
+      const { data, error } = await db
+        .from('registrations')
+        .select('*, items(name, item_type, max_per_team, categories(name)), participants(name, chest_no), teams(name, code, color)')
+        .order('code_letter', { ascending: true, nullsFirst: false })
+        .order('id', { ascending: true });
+
+      if (error) return showToast(error.message, true);
+      allRegistrations = data || [];
+      document.getElementById('statRegistrations').textContent = allRegistrations.length;
+      renderRegistrationsTable();
+      onResultItemChange();
+    }
+
+    function onRegItemChange() {
+      const itemId = Number(document.getElementById('regItem').value);
+      const item = allItems.find(i => i.id === itemId);
+      const partWrap = document.getElementById('regParticipantWrap');
+      const teamWrap = document.getElementById('regTeamWrap');
+      const partSelect = document.getElementById('regParticipant');
+      const infoBar = document.getElementById('regItemInfoBar');
+      const printLink = document.getElementById('quickPrintLink');
+
+      if (!item) {
+        infoBar.classList.add('hidden');
+        partWrap.classList.remove('hidden');
+        teamWrap.classList.add('hidden');
+        partSelect.innerHTML = '<option value="">ആദ്യം ഇനം തിരഞ്ഞെടുക്കുക</option>';
+        printLink.href = 'print.html';
+        renderRegistrationsTable();
+        return;
+      }
+
+      printLink.href = `print.html?item=${item.id}`;
+      infoBar.classList.remove('hidden');
+      document.getElementById('regItemInfoText').textContent =
+        `${item.name} (${item.categories?.name || ''}) — ${item.item_type} • Max/Team: ${item.max_per_team}`;
+
+      if (item.item_type === 'Group') {
+        partWrap.classList.add('hidden');
+        teamWrap.classList.remove('hidden');
+      } else {
+        partWrap.classList.remove('hidden');
+        teamWrap.classList.add('hidden');
+        const eligible = allParticipants.filter(p => p.category_id === item.category_id);
+        partSelect.innerHTML = eligible.length
+          ? '<option value="">മത്സരാർത്ഥിയെ തിരഞ്ഞെടുക്കുക</option>' +
+            eligible.map(p => `<option value="${p.id}">[${esc(p.chest_no)}] ${esc(p.name)} — ${esc(p.teams?.code || '')}</option>`).join('')
+          : '<option value="">ഈ കാറ്റഗറിയിൽ മത്സരാർത്ഥികളില്ല</option>';
+      }
+      renderRegistrationsTable();
+    }
+
+    function renderRegistrationsTable() {
+      const itemId = Number(document.getElementById('regItem').value);
+      const filtered = itemId ? allRegistrations.filter(r => r.item_id === itemId) : allRegistrations;
+      if (itemId) document.getElementById('regCountBadge').textContent = `ആകെ എൻട്രികൾ: ${filtered.length}`;
+
+      document.getElementById('registrationsTableBody').innerHTML = filtered.length
+        ? filtered.map(r => `
+          <tr class="border-b hover:bg-slate-50">
+            <td class="p-2.5">
+              ${r.code_letter
+                ? `<span class="inline-block w-9 text-center bg-cyan-600 text-white font-extrabold py-1 rounded-lg text-sm">${esc(r.code_letter)}</span>`
+                : `<span class="text-xs text-slate-400 italic">Not assigned</span>`}
+            </td>
+            <td class="p-2.5">
+              <p class="font-medium">${esc(r.items?.name || '-')}</p>
+              <p class="text-xs text-slate-500">${esc(r.items?.categories?.name || '')}</p>
+            </td>
+            <td class="p-2.5">
+              ${r.participants
+                ? `<span class="font-bold text-purple-700 mr-1">[${esc(r.participants.chest_no)}]</span> ${esc(r.participants.name)}`
+                : `<span class="text-indigo-700 font-semibold">Group Entry</span>`}
+            </td>
+            <td class="p-2.5">
+              <span class="inline-flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full" style="background:${esc(r.teams?.color || '#64748b')}"></span>
+                ${esc(r.teams?.name || '-')}
+              </span>
+            </td>
+            <td class="p-2.5 text-right">
+              <button onclick="deleteRegistration(${r.id})" class="text-red-500 hover:text-red-700 text-xs font-semibold">Remove</button>
+            </td>
+          </tr>
+        `).join('')
+        : '<tr><td colspan="5" class="p-4 text-center text-slate-400">രജിസ്ട്രേഷനുകൾ ഒന്നും കണ്ടെത്തിയില്ല.</td></tr>';
+    }
+
+    document.getElementById('registrationForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const itemId = Number(document.getElementById('regItem').value);
+      const item = allItems.find(i => i.id === itemId);
+      if (!item) return showToast('ആദ്യം മത്സര ഇനം തിരഞ്ഞെടുക്കുക.', true);
+
+      let participant_id = null, team_id = null;
+      if (item.item_type === 'Group') {
+        team_id = Number(document.getElementById('regTeam').value);
+        if (!team_id) return showToast('ടീം തിരഞ്ഞെടുക്കുക.', true);
+      } else {
+        participant_id = Number(document.getElementById('regParticipant').value);
+        if (!participant_id) return showToast('മത്സരാർത്ഥിയെ തിരഞ്ഞെടുക്കുക.', true);
+        const p = allParticipants.find(x => x.id === participant_id);
+        team_id = p ? p.team_id : null;
+      }
+
+      const teamCount = allRegistrations.filter(r => r.item_id === item.id && r.team_id === team_id).length;
+      if (teamCount >= (item.max_per_team || 2)) {
+        return showToast(`ഈ ടീമിന് "${item.name}" ഇനത്തിൽ പരമാവധി ${item.max_per_team} എൻട്രികൾ മാത്രമേ അനുവദിക്കൂ!`, true);
+      }
+
+      const { error } = await db.from('registrations').insert({ item_id: item.id, participant_id, team_id });
+      if (error) {
+        if (error.code === '23505') return showToast('ഈ മത്സരാർത്ഥി ഇതിനകം ഈ ഇനത്തിൽ രജിസ്റ്റർ ചെയ്തിട്ടുണ്ട്!', true);
+        return showToast('പിശക്: ' + error.message, true);
+      }
+      showToast('രജിസ്റ്റർ ചെയ്തു!');
+      document.getElementById('regParticipant').value = '';
+      loadRegistrations();
+    });
+
+    async function generateCodeLetters() {
+      const itemId = Number(document.getElementById('regItem').value);
+      if (!itemId) return showToast('കോഡ് ലെറ്റർ നൽകാൻ ആദ്യം ഒരു മത്സര ഇനം തിരഞ്ഞെടുക്കുക.', true);
+      const entries = allRegistrations.filter(r => r.item_id === itemId);
+      if (!entries.length) return showToast('ഈ ഇനത്തിൽ ആരും രജിസ്റ്റർ ചെയ്തിട്ടില്ല.', true);
+      if (entries.some(r => r.code_letter) && !confirm('പുതിയ റാൻഡം കോഡ് ലെറ്ററുകൾ നൽകണോ?')) return;
+
+      const shuffled = [...entries];
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      }
+      const res = await Promise.all(shuffled.map((e, idx) =>
+        db.from('registrations').update({ code_letter: indexToCodeLetter(idx) }).eq('id', e.id)
+      ));
+      if (res.find(r => r.error)) return showToast('കോഡ് ലെറ്റർ അപ്‌ഡേറ്റ് ചെയ്യുന്നതിൽ പിശക്.', true);
+      showToast(`റാൻഡം കോഡ് ലെറ്ററുകൾ (A - ${indexToCodeLetter(entries.length - 1)}) നൽകി!`);
+      loadRegistrations();
+    }
+
+    async function deleteRegistration(id) {
+      if (!confirm('ഈ രജിസ്ട്രേഷൻ നീക്കം ചെയ്യണോ?')) return;
+      const { error } = await db.from('registrations').delete().eq('id', id);
+      if (error) return showToast(error.message, true);
+      showToast('രജിസ്ട്രേഷൻ നീക്കം ചെയ്തു.');
+      loadRegistrations();
+    }
+
+    // 7. RESULTS ENTRY
+    function getSelectedResultItem() {
+      return allItems.find(i => i.id === Number(document.getElementById('resItem').value)) || null;
+    }
+
+    function onResultItemChange() {
+      const item = getSelectedResultItem();
+      const badge = document.getElementById('resItemBadge');
+      const partWrap = document.getElementById('resParticipantWrap');
+      const teamWrap = document.getElementById('resTeamWrap');
+      const partSelect = document.getElementById('resParticipant');
+      const teamSelect = document.getElementById('resTeam');
+
+      if (!item) {
+        badge.classList.add('hidden');
+        partWrap.classList.remove('hidden');
+        teamWrap.classList.add('hidden');
+        partSelect.innerHTML = '<option value="">ആദ്യം ഇനം തിരഞ്ഞെടുക്കുക</option>';
+        return;
+      }
+
+      badge.textContent = `${item.categories?.name || ''} • ${item.item_type} • ${item.stage_type}`;
+      badge.classList.remove('hidden');
+      const itemRegs = allRegistrations.filter(r => r.item_id === item.id);
+
+      if (item.item_type === 'Group') {
+        partWrap.classList.add('hidden');
+        teamWrap.classList.remove('hidden');
+        teamSelect.innerHTML = itemRegs.length
+          ? '<option value="">രജിസ്റ്റർ ചെയ്ത ടീം തിരഞ്ഞെടുക്കുക</option>' +
+            itemRegs.map(r => `<option value="${r.team_id}">${r.code_letter ? `[Code: ${esc(r.code_letter)}] ` : ''}${esc(r.teams?.name || '-')} (${esc(r.teams?.code || '')})</option>`).join('')
+          : '<option value="">ടീം തിരഞ്ഞെടുക്കുക</option>' + allTeams.map(t => `<option value="${t.id}">${esc(t.name)} (${esc(t.code)})</option>`).join('');
+      } else {
+        partWrap.classList.remove('hidden');
+        teamWrap.classList.add('hidden');
+        if (itemRegs.length) {
+          partSelect.innerHTML = '<option value="">രജിസ്റ്റർ ചെയ്ത മത്സരാർത്ഥിയെ തിരഞ്ഞെടുക്കുക</option>' +
+            itemRegs.map(r => `<option value="${r.participant_id}" data-team="${r.team_id}">${r.code_letter ? `[Code: ${esc(r.code_letter)}] ` : ''}[${esc(r.participants?.chest_no)}] ${esc(r.participants?.name)} — ${esc(r.teams?.code || '')}</option>`).join('');
+        } else {
+          const eligible = allParticipants.filter(p => p.category_id === item.category_id);
+          partSelect.innerHTML = eligible.length
+            ? '<option value="">മത്സരാർത്ഥിയെ തിരഞ്ഞെടുക്കുക</option>' +
+              eligible.map(p => `<option value="${p.id}" data-team="${p.team_id}">[${esc(p.chest_no)}] ${esc(p.name)} — ${esc(p.teams?.code || '')}</option>`).join('')
+            : '<option value="">ഈ കാറ്റഗറിയിൽ മത്സരാർത്ഥികളില്ല</option>';
+        }
+      }
+      calculateAutoPoints();
+    }
+
+    function onResultParticipantChange() {
+      const sel = document.getElementById('resParticipant');
+      const opt = sel.options[sel.selectedIndex];
+      if (opt && opt.dataset.team) document.getElementById('resTeam').value = opt.dataset.team;
+    }
+
+    function calculateAutoPoints() {
+      const item = getSelectedResultItem();
+      const rules = POINT_RULES[item ? item.item_type : 'Individual'] || POINT_RULES.Individual;
+      const pos = document.getElementById('resPosition').value;
+      const grade = document.getElementById('resGrade').value;
+      document.getElementById('resPoints').value = (rules[pos] || 0) + (grade === 'None' ? 0 : (rules[grade] || 0));
+    }
+
+    document.getElementById('resultForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const item = getSelectedResultItem();
+      if (!item) return showToast('മത്സര ഇനം തിരഞ്ഞെടുക്കുക.', true);
+
+      let participant_id = null, team_id = null;
+      if (item.item_type === 'Group') {
+        team_id = Number(document.getElementById('resTeam').value);
+        if (!team_id) return showToast('വിജയിച്ച ടീമിനെ തിരഞ്ഞെടുക്കുക.', true);
+      } else {
+        participant_id = Number(document.getElementById('resParticipant').value);
+        if (!participant_id) return showToast('മത്സരാർത്ഥിയെ തിരഞ്ഞെടുക്കുക.', true);
+        const part = allParticipants.find(p => p.id === participant_id);
+        team_id = part ? part.team_id : null;
+      }
+
+      const position = document.getElementById('resPosition').value;
+      const grade = document.getElementById('resGrade').value;
+      const points = Number(document.getElementById('resPoints').value) || 0;
+
+      const { error } = await db.from('results').insert({ item_id: item.id, participant_id, team_id, position, grade, points });
+      if (error) return showToast('പിശക്: ' + error.message, true);
+      showToast('റിസൾട്ട് പബ്ലിഷ് ചെയ്തു!');
+      document.getElementById('resParticipant').value = '';
+      loadResults();
+    });
+
+    async function loadResults() {
+      const { data, error } = await db
+        .from('results')
+        .select('*, items(name, item_type, categories(name)), participants(name, chest_no), teams(name, code, color)')
+        .order('id', { ascending: false });
+      if (error) return showToast(error.message, true);
+      allResults = data || [];
+      document.getElementById('statResults').textContent = allResults.length;
+      renderResultsTable();
+    }
+
+    function renderResultsTable() {
+      const itemFilter = document.getElementById('filterResItem').value;
+      const teamFilter = document.getElementById('filterResTeam').value;
+      const filtered = allResults.filter(r =>
+        (!itemFilter || String(r.item_id) === itemFilter) && (!teamFilter || String(r.team_id) === teamFilter)
+      );
+
+      document.getElementById('resultsTableBody').innerHTML = filtered.length
+        ? filtered.map(r => `
+          <tr class="border-b hover:bg-slate-50">
+            <td class="p-2.5">
+              <p class="font-semibold">${esc(r.items?.name || '-')}</p>
+              <p class="text-xs text-slate-500">${esc(r.items?.categories?.name || '')} • ${esc(r.items?.item_type || '')}</p>
+            </td>
+            <td class="p-2.5">
+              ${r.participants ? `<p class="font-medium">[${esc(r.participants.chest_no)}] ${esc(r.participants.name)}</p>` : `<p class="font-medium text-indigo-700">Group Entry</p>`}
+              <p class="text-xs text-slate-500 inline-flex items-center gap-1">
+                <span class="w-2 h-2 rounded-full" style="background:${esc(r.teams?.color || '#64748b')}"></span>
+                ${esc(r.teams?.name || '-')}
+              </p>
+            </td>
+            <td class="p-2.5">${r.position !== 'None' ? `<span class="px-2 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-xs">${esc(r.position)}</span>` : '-'}</td>
+            <td class="p-2.5">${r.grade !== 'None' ? `<span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-xs">${esc(r.grade)}</span>` : '-'}</td>
+            <td class="p-2.5 font-bold text-rose-700">${esc(r.points)} pts</td>
+            <td class="p-2.5 text-right">
+              <button onclick="deleteResult(${r.id})" class="text-red-500 hover:text-red-700 text-xs font-semibold">Delete</button>
+            </td>
+          </tr>
+        `).join('')
+        : '<tr><td colspan="6" class="p-4 text-center text-slate-400">റിസൾട്ടുകൾ ഇതുവരെ പബ്ലിഷ് ചെയ്തിട്ടില്ല.</td></tr>';
+    }
+
+    async function deleteResult(id) {
+      if (!confirm('ഈ റിസൾട്ട് ഡിലീറ്റ് ചെയ്യണോ?')) return;
+      const { error } = await db.from('results').delete().eq('id', id);
+      if (error) return showToast(error.message, true);
+      showToast('റിസൾട്ട് ഡിലീറ്റ് ചെയ്തു.');
+      loadResults();
+    }
+
+    // 8. STAGE SCHEDULE
+    async function loadSchedules() {
+      const { data, error } = await db
+        .from('stage_schedules')
+        .select('*, items(name, item_type, categories(name))')
+        .order('id', { ascending: true });
+      if (error) return;
+      allSchedules = data || [];
+      renderScheduleTable();
+    }
+
+    function renderScheduleTable() {
+      document.getElementById('scheduleTableBody').innerHTML = allSchedules.length
+        ? allSchedules.map(s => `
+          <tr class="border-b hover:bg-slate-50">
+            <td class="p-2.5">
+              <p class="font-bold text-teal-800">${esc(s.stage_name)}</p>
+              <p class="text-xs text-slate-500">${esc([s.event_date, s.start_time].filter(Boolean).join(' • '))}</p>
+            </td>
+            <td class="p-2.5">
+              <p class="font-semibold">${esc(s.items?.name || '-')}</p>
+              <p class="text-xs text-slate-500">${esc(s.items?.categories?.name || '')} • ${esc(s.items?.item_type || '')}</p>
+            </td>
+            <td class="p-2.5">
+              <select onchange="updateScheduleStatus(${s.id}, this.value)"
+                class="border rounded-lg px-2.5 py-1 text-xs font-bold ${
+                  s.status === 'Ongoing' ? 'bg-emerald-100 text-emerald-800 border-emerald-300' :
+                  s.status === 'Completed' ? 'bg-slate-200 text-slate-700' : 'bg-amber-100 text-amber-800 border-amber-300'
+                }">
+                <option value="Upcoming" ${s.status === 'Upcoming' ? 'selected' : ''}>⏳ Upcoming</option>
+                <option value="Ongoing" ${s.status === 'Ongoing' ? 'selected' : ''}>🔴 Ongoing (Live)</option>
+                <option value="Completed" ${s.status === 'Completed' ? 'selected' : ''}>✅ Completed</option>
+              </select>
+            </td>
+            <td class="p-2.5 text-right">
+              <button onclick="deleteSchedule(${s.id})" class="text-red-500 hover:text-red-700 text-xs font-semibold">Delete</button>
+            </td>
+          </tr>
+        `).join('')
+        : '<tr><td colspan="4" class="p-4 text-center text-slate-400">സ്റ്റേജ് ഷെഡ്യൂൾ ഇതുവരെ ചേർത്തിട്ടില്ല.</td></tr>';
+    }
+
+    document.getElementById('scheduleForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const item_id = Number(document.getElementById('schItem').value);
+      const stage_name = document.getElementById('schStage').value.trim();
+      const event_date = document.getElementById('schDate').value.trim();
+      const start_time = document.getElementById('schTime').value.trim();
+      if (!item_id || !stage_name || !start_time) return showToast('ഇനം, സ്റ്റേജ്, സമയം എന്നിവ നൽകുക.', true);
+
+      const { error } = await db.from('stage_schedules').insert({ item_id, stage_name, event_date, start_time, status: 'Upcoming' });
+      if (error) return showToast('പിശക്: ' + error.message, true);
+      document.getElementById('schTime').value = '';
+      showToast('ഷെഡ്യൂൾ ചേർത്തു!');
+      loadSchedules();
+    });
+
+    async function updateScheduleStatus(id, status) {
+      const { error } = await db.from('stage_schedules').update({ status }).eq('id', id);
+      if (error) return showToast(error.message, true);
+      showToast(`സ്റ്റാറ്റസ് "${status}" ആക്കി മാറ്റി.`);
+      loadSchedules();
+    }
+
+    async function deleteSchedule(id) {
+      if (!confirm('ഈ ഷെഡ്യൂൾ ഡിലീറ്റ് ചെയ്യണോ?')) return;
+      const { error } = await db.from('stage_schedules').delete().eq('id', id);
+      if (error) return showToast(error.message, true);
+      showToast('ഷെഡ്യൂൾ ഡിലീറ്റ് ചെയ്തു.');
+      loadSchedules();
+    }
+
+    checkSession();
+  </script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script src="bulk-import.js"></script>
+</body>
+</html>
