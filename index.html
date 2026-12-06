@@ -21,7 +21,7 @@
       <p id="publicFestMeta" class="text-indigo-100 mt-1 text-sm sm:text-base"></p>
 
       <div class="mt-5 flex flex-wrap justify-center gap-2.5">
-        <button onclick="loadPublicData()" class="bg-white/20 hover:bg-white/30 px-4 py-1.5 rounded-lg text-xs font-semibold transition">
+        <button id="refreshBtn" onclick="manualRefresh()" class="bg-white/20 hover:bg-white/30 px-4 py-1.5 rounded-lg text-xs font-semibold transition">
           ↻ Refresh Live Data
         </button>
         <a href="certificates.html" class="bg-amber-400 hover:bg-amber-300 text-slate-900 px-4 py-1.5 rounded-lg text-xs font-bold transition">
@@ -31,6 +31,7 @@
           👥 Team Leader Login
         </a>
       </div>
+      <p id="syncStatus" class="text-[11px] text-indigo-200 mt-3"></p>
     </div>
   </header>
 
@@ -133,6 +134,7 @@
   <script>
     let teamsData = [], categoriesData = [], resultsData = [], schedulesData = [];
     let currentView = 'leaderboard';
+    let lastRefreshTime = 0;
 
     function esc(str) {
       return String(str ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -149,31 +151,71 @@
         'view-btn px-4 py-2.5 rounded-xl text-sm font-bold bg-indigo-600 text-white shadow-sm';
     }
 
+    function manualRefresh() {
+      const now = Date.now();
+      const waitSec = Math.ceil((15000 - (now - lastRefreshTime)) / 1000);
+      if (now - lastRefreshTime < 15000) {
+        const btn = document.getElementById('refreshBtn');
+        btn.textContent = `⏳ ${waitSec}s കാത്തിരിക്കൂ...`;
+        setTimeout(() => { btn.textContent = '↻ Refresh Live Data'; }, 1500);
+        return;
+      }
+      loadPublicData();
+    }
+
     async function loadPublicData() {
+      lastRefreshTime = Date.now();
       document.getElementById('loadingBox').classList.remove('hidden');
 
-      const [festRes, teamRes, catRes, resRes, schRes] = await Promise.all([
-        db.from('fest_settings').select('*').limit(1),
-        db.from('teams').select('*').order('id', { ascending: true }),
-        db.from('categories').select('*').order('id', { ascending: true }),
-        db.from('results').select('*, items(id, name, item_type, category_id, categories(name)), participants(id, name, chest_no), teams(id, name, code, color)'),
-        db.from('stage_schedules').select('*, items(name, item_type, categories(name))').order('id', { ascending: true })
-      ]);
+      let festInfo = null;
+      let usedCache = false;
+
+      // 1. Vercel Edge Cached API (/api/live) വഴി ഡാറ്റ എടുക്കുന്നു
+      try {
+        const apiRes = await fetch('/api/live');
+        const cType = apiRes.headers.get('content-type') || '';
+        if (apiRes.ok && cType.includes('application/json')) {
+          const payload = await apiRes.json();
+          if (!payload.error) {
+            festInfo = payload.fest;
+            teamsData = payload.teams || [];
+            categoriesData = payload.categories || [];
+            resultsData = payload.results || [];
+            schedulesData = payload.schedules || [];
+            usedCache = true;
+          }
+        }
+      } catch (_) {}
+
+      // 2. ലോക്കൽ ടെസ്റ്റിംഗിൽ (VS Code Live Server) നേരിട്ട് Supabase-ൽ നിന്ന് എടുക്കുന്നു
+      if (!usedCache) {
+        const [festRes, teamRes, catRes, resRes, schRes] = await Promise.all([
+          db.from('fest_settings').select('*').limit(1),
+          db.from('teams').select('*').order('id', { ascending: true }),
+          db.from('categories').select('*').order('id', { ascending: true }),
+          db.from('results').select('*, items(id, name, item_type, category_id, categories(name)), participants(id, name, chest_no), teams(id, name, code, color)'),
+          db.from('stage_schedules').select('*, items(name, item_type, categories(name))').order('id', { ascending: true })
+        ]);
+        festInfo = festRes.data && festRes.data.length > 0 ? festRes.data[0] : null;
+        teamsData = teamRes.data || [];
+        categoriesData = catRes.data || [];
+        resultsData = resRes.data || [];
+        schedulesData = schRes.data || [];
+      }
 
       document.getElementById('loadingBox').classList.add('hidden');
 
-      if (festRes.data && festRes.data.length > 0) {
-        const info = festRes.data[0];
-        document.getElementById('publicFestName').textContent = info.name || 'Arts Fest Portal';
-        document.getElementById('publicFestMeta').textContent = [info.venue, info.year].filter(Boolean).join(' • ');
-        document.getElementById('footerText').textContent = `${info.name || 'Arts Fest Portal'} ${info.year || ''}`;
-        document.title = info.name || 'Arts Fest Live Portal';
+      if (festInfo) {
+        document.getElementById('publicFestName').textContent = festInfo.name || 'Arts Fest Portal';
+        document.getElementById('publicFestMeta').textContent = [festInfo.venue, festInfo.year].filter(Boolean).join(' • ');
+        document.getElementById('footerText').textContent = `${festInfo.name || 'Arts Fest Portal'} ${festInfo.year || ''}`;
+        document.title = festInfo.name || 'Arts Fest Live Portal';
       }
 
-      teamsData = teamRes.data || [];
-      categoriesData = catRes.data || [];
-      resultsData = resRes.data || [];
-      schedulesData = schRes.data || [];
+      const timeStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      document.getElementById('syncStatus').textContent = usedCache
+        ? `⚡ High-Traffic CDN Active • Updated: ${timeStr}`
+        : `Live Connected • Updated: ${timeStr}`;
 
       const catOptions = '<option value="">എല്ലാ കാറ്റഗറികളും</option>' +
         categoriesData.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
