@@ -1,6 +1,26 @@
-// admin-account.js - Allows Admin to update Password, Login Email (Username) & Display Name securely
+// admin-account.js - Supports simple Usernames (e.g. "admin") OR Emails + Password/Username updates
 (function () {
-  if (!window.location.pathname.toLowerCase().includes('admin')) return;
+  const path = window.location.pathname.toLowerCase();
+  const isAdminPage = path.includes('admin');
+  const isPortalPage = path.includes('portal');
+  if (!isAdminPage && !isPortalPage) return;
+
+  const VIRTUAL_DOMAIN = '@fest.app';
+
+  function toAuthEmail(input) {
+    const clean = String(input || '').trim().toLowerCase();
+    if (!clean) return '';
+    if (clean.includes('@')) return clean;
+    return clean.replace(/\s+/g, '') + VIRTUAL_DOMAIN;
+  }
+
+  function toDisplayId(email) {
+    const clean = String(email || '').trim();
+    if (clean.toLowerCase().endsWith(VIRTUAL_DOMAIN)) {
+      return clean.slice(0, -VIRTUAL_DOMAIN.length);
+    }
+    return clean;
+  }
 
   function esc(v) {
     return String(v ?? '').replace(/[&<>"']/g, m => ({
@@ -11,6 +31,33 @@
   function notify(msg, isError = false) {
     if (typeof showToast === 'function') showToast(msg, isError);
     else alert(msg);
+  }
+
+  // Upgrade login inputs on admin.html & portal.html so plain usernames work without "@"
+  function upgradeLoginInputs() {
+    document.querySelectorAll('input[type="email"]').forEach(inp => {
+      if (inp.id === 'aaNewEmail') return;
+      inp.type = 'text';
+      inp.setAttribute('autocapitalize', 'none');
+      inp.setAttribute('spellcheck', 'false');
+      if (inp.placeholder && inp.placeholder.includes('@')) {
+        inp.placeholder = 'Username or Email (e.g. admin)';
+      }
+    });
+  }
+
+  // Intercept Supabase signInWithPassword so plain usernames automatically work everywhere
+  let authPatched = false;
+  function patchSupabaseAuth() {
+    if (authPatched || typeof db === 'undefined' || !db.auth) return;
+    authPatched = true;
+    const origSignIn = db.auth.signInWithPassword.bind(db.auth);
+    db.auth.signInWithPassword = function (creds) {
+      if (creds && typeof creds.email === 'string') {
+        creds = Object.assign({}, creds, { email: toAuthEmail(creds.email) });
+      }
+      return origSignIn(creds);
+    };
   }
 
   function injectStyles() {
@@ -132,6 +179,7 @@
         font-size: 12px;
         font-weight: 700;
         display: none;
+        line-height: 1.45;
       }
       .aa-msg.ok {
         display: block;
@@ -202,7 +250,7 @@
     const existing = document.getElementById('aaModalWrap');
     if (existing) existing.remove();
 
-    const currentEmail = user.email || '';
+    const currentLoginId = toDisplayId(user.email || '');
     const currentName = (user.user_metadata && (user.user_metadata.username || user.user_metadata.full_name)) || 'Admin';
 
     const wrap = document.createElement('div');
@@ -214,7 +262,7 @@
           <div>
             <h3 style="margin:0;font-size:18px;font-weight:900;">🔐 Admin Account & Security</h3>
             <p style="margin:3px 0 0;font-size:12px;opacity:0.75;">
-              Logged in as: <strong>${esc(currentEmail)}</strong>
+              Current Login Username: <strong>${esc(currentLoginId)}</strong>
             </p>
           </div>
           <button type="button" onclick="document.getElementById('aaModalWrap').remove()"
@@ -223,7 +271,7 @@
 
         <div class="aa-tabs">
           <button id="aaTabPwd" type="button" class="aa-tab-btn active" onclick="aaSwitchTab('pwd')">🔑 Change Password</button>
-          <button id="aaTabUser" type="button" class="aa-tab-btn" onclick="aaSwitchTab('user')">📧 Change Login ID / Name</button>
+          <button id="aaTabUser" type="button" class="aa-tab-btn" onclick="aaSwitchTab('user')">👤 Change Username</button>
         </div>
 
         <!-- TAB 1: CHANGE PASSWORD -->
@@ -256,31 +304,29 @@
           <div id="aaPwdMsg" class="aa-msg"></div>
         </form>
 
-        <!-- TAB 2: CHANGE LOGIN EMAIL (USERNAME) & DISPLAY NAME -->
+        <!-- TAB 2: CHANGE USERNAME (NO EMAIL NEEDED) -->
         <form id="aaPanelUser" style="display:none;" onsubmit="aaHandleProfileUpdate(event)">
           <div class="aa-field">
+            <label class="aa-label">New Login Username (e.g. admin, shakir, fest2026)</label>
+            <input id="aaNewEmail" class="aa-input" style="padding-right:12px;" type="text" required autocapitalize="none" spellcheck="false"
+              value="${esc(currentLoginId)}" placeholder="e.g. admin" />
+          </div>
+
+          <div class="aa-field">
             <label class="aa-label">Admin Display Name</label>
-            <input id="aaDisplayName" class="aa-input" style="padding-right:12px;" type="text" required value="${esc(currentName)}" placeholder="e.g. Fest Convener" />
+            <input id="aaDisplayName" class="aa-input" style="padding-right:12px;" type="text" required
+              value="${esc(currentName)}" placeholder="e.g. Fest Convener" />
           </div>
 
           <div class="aa-field">
-            <label class="aa-label">Admin Login Email (Username)</label>
-            <input id="aaNewEmail" class="aa-input" style="padding-right:12px;" type="email" required value="${esc(currentEmail)}" placeholder="new-admin@gmail.com" />
-          </div>
-
-          <div class="aa-field">
-            <label class="aa-label">Confirm Current Password (Required for security)</label>
+            <label class="aa-label">Confirm Current Password</label>
             <div class="aa-input-wrap">
               <input id="aaCurPwd2" class="aa-input" type="password" required placeholder="Enter your current password" />
               <button type="button" class="aa-eye" onclick="aaToggleEye('aaCurPwd2', this)">👁️</button>
             </div>
           </div>
 
-          <p style="font-size:11px;opacity:0.75;margin:0 0 12px;line-height:1.45;">
-            ℹ️ When you change your Login Email, a verification link will be sent to confirm the new email address before it becomes active.
-          </p>
-
-          <button id="aaSaveUserBtn" type="submit" class="aa-btn" style="background:#059669;">💾 Save Login Email & Name</button>
+          <button id="aaSaveUserBtn" type="submit" class="aa-btn" style="background:#059669;">💾 Save New Username</button>
           <div id="aaUserMsg" class="aa-msg"></div>
         </form>
       </div>
@@ -318,11 +364,9 @@
       const email = userData && userData.user && userData.user.email;
       if (!email) throw new Error('Active admin session not found.');
 
-      // 1. Verify current password first
       const { error: verifyErr } = await db.auth.signInWithPassword({ email, password: curPwd });
       if (verifyErr) throw new Error('Current password is incorrect.');
 
-      // 2. Update password
       const { error: updErr } = await db.auth.updateUser({ password: newPwd });
       if (updErr) throw updErr;
 
@@ -344,13 +388,21 @@
     e.preventDefault();
     clearMsg('aaUserMsg');
 
+    const rawNewId = document.getElementById('aaNewEmail').value.trim();
     const newName = document.getElementById('aaDisplayName').value.trim();
-    const newEmail = document.getElementById('aaNewEmail').value.trim().toLowerCase();
     const curPwd = document.getElementById('aaCurPwd2').value;
     const btn = document.getElementById('aaSaveUserBtn');
 
+    if (!rawNewId || rawNewId.length < 3) {
+      showMsg('aaUserMsg', 'Please enter a username with at least 3 characters.', true);
+      return;
+    }
+
+    const targetEmail = toAuthEmail(rawNewId);
+    const displayUsername = toDisplayId(targetEmail);
+
     btn.disabled = true;
-    btn.textContent = 'Saving Changes...';
+    btn.textContent = 'Saving Username...';
 
     try {
       const { data: userData } = await db.auth.getUser();
@@ -361,36 +413,40 @@
       const { error: verifyErr } = await db.auth.signInWithPassword({ email: currentEmail, password: curPwd });
       if (verifyErr) throw new Error('Current password is incorrect.');
 
-      // 2. Prepare update payload
-      const payload = { data: { username: newName, full_name: newName } };
-      const emailChanged = newEmail && newEmail !== currentEmail;
-      if (emailChanged) payload.email = newEmail;
+      // 2. Update username / login ID
+      const payload = { data: { username: displayUsername, full_name: newName } };
+      const idChanged = targetEmail !== currentEmail;
+      if (idChanged) payload.email = targetEmail;
 
-      const { error: updErr } = await db.auth.updateUser(payload);
+      const { data: updData, error: updErr } = await db.auth.updateUser(payload);
       if (updErr) throw updErr;
 
       document.getElementById('aaCurPwd2').value = '';
 
-      if (emailChanged) {
+      if (idChanged && updData && updData.user && updData.user.new_email) {
         showMsg(
           'aaUserMsg',
-          '✅ Confirmation link sent! Please check your email inbox and click the confirmation link to activate your new Login Email (' + newEmail + ').',
+          '⚠️ Supabase-ൽ "Confirm email" ഓൺ ആയി കിടക്കുന്നതിനാൽ പുതിയ യൂസർനെയിം പെൻഡിംഗിലാണ്. Supabase Dashboard → Authentication → Providers → Email എന്നതിൽ "Confirm email" ഓഫ് ചെയ്ത് Save അമർത്തുക.',
+          true
+        );
+      } else {
+        showMsg(
+          'aaUserMsg',
+          '✅ Username updated successfully! Next time log in using Username: "' + displayUsername + '"',
           false
         );
-        notify('Confirmation link sent to verify new Admin Email!');
-      } else {
-        showMsg('aaUserMsg', '✅ Admin Display Name updated successfully!', false);
-        notify('Admin profile updated!');
+        notify('Admin username updated to "' + displayUsername + '"!');
       }
     } catch (err) {
       showMsg('aaUserMsg', 'Error: ' + err.message, true);
     } finally {
       btn.disabled = false;
-      btn.textContent = '💾 Save Login Email & Name';
+      btn.textContent = '💾 Save New Username';
     }
   };
 
   function renderButton(visible) {
+    if (!isAdminPage) return;
     const existingBtn = document.getElementById('aaSecurityBtn');
     if (!visible) {
       if (existingBtn) existingBtn.remove();
@@ -413,7 +469,6 @@
       return;
     }
 
-    // Fallback bar if modern-suite.js bar hasn't mounted yet
     let fb = document.getElementById('aaFallbackBar');
     if (!fb) {
       fb = document.createElement('div');
@@ -430,7 +485,7 @@
   }
 
   async function syncAuthButton() {
-    if (typeof db === 'undefined' || !db.auth) return;
+    if (!isAdminPage || typeof db === 'undefined' || !db.auth) return;
     try {
       const { data } = await db.auth.getSession();
       renderButton(Boolean(data && data.session));
@@ -439,8 +494,15 @@
 
   function boot() {
     injectStyles();
-    // Small delay so msAdminPowerBar mounts first and button sits neatly beside other tools
-    setTimeout(syncAuthButton, 250);
+    upgradeLoginInputs();
+    patchSupabaseAuth();
+
+    setTimeout(() => {
+      upgradeLoginInputs();
+      patchSupabaseAuth();
+      syncAuthButton();
+    }, 250);
+
     if (typeof db !== 'undefined' && db.auth) {
       db.auth.onAuthStateChange((_e, session) => {
         setTimeout(() => renderButton(Boolean(session)), 150);
