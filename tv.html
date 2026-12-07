@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live TV Scoreboard — Arts & Sports Fest</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #020617;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    }
+    @keyframes tickerMove {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
+    }
+    .ticker-track {
+      display: inline-flex;
+      white-space: nowrap;
+      animation: tickerMove 38s linear infinite;
+    }
+    .ticker-track:hover { animation-play-state: paused; }
+    .slide-fade {
+      animation: fadeInSlide 0.45s ease;
+    }
+    @keyframes fadeInSlide {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .controls-hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body class="flex flex-col h-screen bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-950 select-none">
+
+  <!-- Slide Timer Progress Bar -->
+  <div class="w-full h-1.5 bg-white/10 overflow-hidden">
+    <div id="slideProgressBar" class="h-full bg-gradient-to-r from-amber-400 via-pink-500 to-indigo-400 w-0"></div>
+  </div>
+
+  <!-- TV Broadcast Header -->
+  <header class="px-6 py-4 flex items-center justify-between border-b border-white/10 bg-slate-950/60 backdrop-blur">
+    <div class="flex items-center gap-4 min-w-0">
+      <div id="tvModeIcon" class="w-14 h-14 rounded-2xl bg-indigo-600/30 border border-indigo-400/40 flex items-center justify-center text-3xl shrink-0">
+        🏆
+      </div>
+      <div class="min-w-0">
+        <div class="flex items-center gap-2.5">
+          <span class="inline-flex items-center gap-1.5 bg-rose-600 text-white text-xs font-extrabold px-2.5 py-0.5 rounded-full tracking-wider">
+            <span class="w-2 h-2 rounded-full bg-white animate-pulse"></span> LIVE
+          </span>
+          <span id="tvSlideTag" class="text-xs font-bold uppercase tracking-widest text-amber-300">SCOREBOARD</span>
+        </div>
+        <h1 id="tvFestTitle" class="text-2xl sm:text-3xl font-extrabold tracking-tight text-white truncate mt-0.5">
+          Arts & Sports Fest
+        </h1>
+        <p id="tvFestSub" class="text-xs sm:text-sm text-slate-300 truncate"></p>
+      </div>
+    </div>
+
+    <div class="text-right shrink-0 pl-4">
+      <div id="tvClock" class="text-2xl sm:text-3xl font-black tracking-tight text-white tabular-nums">--:--</div>
+      <div id="tvDate" class="text-xs text-slate-400 font-semibold"></div>
+      <div id="tvUpdated" class="text-[11px] text-emerald-400 font-semibold mt-0.5">Connecting...</div>
+    </div>
+  </header>
+
+  <!-- Main Slide Content Area -->
+  <main id="tvStage" class="flex-1 p-6 overflow-hidden flex flex-col justify-center">
+    <div class="text-center text-slate-300 text-xl font-semibold">Loading live scores...</div>
+  </main>
+
+  <!-- Floating Remote Controls (Auto-hides when mouse is idle) -->
+  <div id="tvControls" class="fixed bottom-14 right-5 z-50 flex flex-wrap items-center gap-2 bg-slate-900/90 border border-white/15 backdrop-blur px-3 py-2 rounded-2xl shadow-2xl transition-opacity duration-300">
+    <div class="flex bg-white/10 rounded-xl p-0.5 text-xs font-bold">
+      <button id="fltAuto" onclick="setWingFilter('auto')" class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white">Auto</button>
+      <button id="fltArts" onclick="setWingFilter('arts')" class="px-2.5 py-1 rounded-lg text-slate-300 hover:text-white">🎨 Arts</button>
+      <button id="fltSports" onclick="setWingFilter('sports')" class="px-2.5 py-1 rounded-lg text-slate-300 hover:text-white">⚽ Sports</button>
+    </div>
+    <button onclick="prevSlide()" title="Previous (Left Arrow)" class="px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold">◀</button>
+    <button id="pauseBtn" onclick="togglePause()" title="Pause/Play (Space)" class="px-3 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold">⏸ Pause</button>
+    <button onclick="nextSlide()" title="Next (Right Arrow)" class="px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold">▶</button>
+    <button onclick="toggleFullscreen()" title="Fullscreen (F)" class="px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white">⛶ Fullscreen</button>
+  </div>
+
+  <!-- Bottom Live Ticker -->
+  <footer class="h-11 bg-slate-950 border-t border-white/10 flex items-center overflow-hidden shrink-0">
+    <div class="bg-amber-500 text-slate-950 font-black text-xs uppercase tracking-wider px-4 h-full flex items-center shrink-0 z-10">
+      ⚡ LIVE UPDATES
+    </div>
+    <div class="flex-1 overflow-hidden">
+      <div id="tvTicker" class="ticker-track text-sm font-semibold text-slate-200">
+        <span class="mx-8">Welcome to the Live Arts & Sports Fest Broadcast</span>
+        <span class="mx-8">Welcome to the Live Arts & Sports Fest Broadcast</span>
+      </div>
+    </div>
+    <div id="slideDots" class="px-4 flex items-center gap-1.5 shrink-0 bg-slate-950 h-full z-10"></div>
+  </footer>
+
+  <script>
+    const SLIDE_DURATION_MS = 12000;
+    const DATA_REFRESH_MS = 30000;
+
+    let state = {
+      fest: null,
+      teams: [],
+      categories: [],
+      results: [],
+      schedules: [],
+      itemsMap: {},
+      participantsMap: {}
+    };
+
+    let wingFilter = (new URLSearchParams(window.location.search).get('mode') || 'auto').toLowerCase();
+    if (!['auto', 'arts', 'sports'].includes(wingFilter)) wingFilter = 'auto';
+
+    let slides = [];
+    let currentSlideIdx = 0;
+    let isPaused = false;
+    let slideTimer = null;
+    let progressStart = Date.now();
+    let rafId = null;
+
+    function esc(v) {
+      return String(v ?? '').replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    function updateClock() {
+      const now = new Date();
+      document.getElementById('tvClock').textContent = now.toLocaleTimeString('en-IN', {
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true
+      });
+      document.getElementById('tvDate').textContent = now.toLocaleDateString('en-IN', {
+        weekday: 'short', day: '2-digit', month: 'short', year: 'numeric'
+      });
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    function getItemInfo(row) {
+      const embedded = row.items || row.item || null;
+      const id = row.item_id || (embedded && embedded.id);
+      const fromMap = id ? state.itemsMap[id] : null;
+      const catId = (embedded && embedded.category_id) || (fromMap && fromMap.category_id);
+      const catObj = (embedded && embedded.categories) || state.categories.find(c => c.id === catId);
+
+      return {
+        id,
+        name: (embedded && embedded.name) || (fromMap && fromMap.name) || row.item_name || 'Competition Item',
+        type: (embedded && embedded.type) || (fromMap && fromMap.type) || 'Individual',
+        wing: row.wing || (embedded && embedded.wing) || (fromMap && fromMap.wing) || 'Arts',
+        category: (catObj && (catObj.name || catObj.code)) || ''
+      };
+    }
+
+    function getParticipantInfo(row) {
+      const embedded = row.participants || row.participant || null;
+      const id = row.participant_id || (embedded && embedded.id);
+      const fromMap = id ? state.participantsMap[id] : null;
+      return {
+        id,
+        name: (embedded && embedded.name) || (fromMap && fromMap.name) || row.participant_name || '',
+        chest_no: (embedded && embedded.chest_no) || (fromMap && fromMap.chest_no) || row.chest_no || '',
+        team_id: (embedded && embedded.team_id) || (fromMap && fromMap.team_id) || null
+      };
+    }
+
+    function getTeamInfo(row) {
+      const embedded = row.teams || row.team || null;
+      const part = getParticipantInfo(row);
+      const id = row.team_id || (embedded && embedded.id) || part.team_id;
+      const found = state.teams.find(t => t.id === id) || embedded;
+      return {
+        id,
+        name: (found && found.name) || 'Team',
+        code: (found && found.code) || '',
+        color: (found && found.color) || ''
+      };
+    }
+
+    function computeStandings(wing) {
+      const wingResults = state.results.filter(r => getItemInfo(r).wing === wing);
+      const publishedItems = new Set();
+      const map = {};
+
+      state.teams.forEach(t => {
+        map[t.id] = { id: t.id, name: t.name, code: t.code || '', points: 0, gold: 0, silver: 0, bronze: 0 };
+      });
+
+      wingResults.forEach(r => {
+        const item = getItemInfo(r);
+        if (item.id) publishedItems.add(item.id);
+        const team = getTeamInfo(r);
+        if (!team.id) return;
+        if (!map[team.id]) {
+          map[team.id] = { id: team.id, name: team.name, code: team.code, points: 0, gold: 0, silver: 0, bronze: 0 };
+        }
+        map[team.id].points += Number(r.points) || 0;
+        const pos = String(r.position || '').toLowerCase();
+        if (pos.startsWith('1')) map[team.id].gold++;
+        else if (pos.startsWith('2')) map[team.id].silver++;
+        else if (pos.startsWith('3')) map[team.id].bronze++;
+      });
+
+      const list = Object.values(map).sort((a, b) =>
+        b.points - a.points || b.gold - a.gold || a.name.localeCompare(b.name)
+      );
+
+      return { list, publishedCount: publishedItems.size, resultCount: wingResults.length };
+    }
+
+    function computeTopScorers(wing) {
+      const wingResults = state.results.filter(r => {
+        const item = getItemInfo(r);
+        return item.wing === wing && String(item.type).toLowerCase() !== 'group';
+      });
+
+      const map = {};
+      wingResults.forEach(r => {
+        const part = getParticipantInfo(r);
+        if (!part.id && !part.name) return;
+        const key = part.id || (part.name + '_' + part.chest_no);
+        const team = getTeamInfo(r);
+        if (!map[key]) {
+          map[key] = {
+            name: part.name || 'Participant',
+            chest_no: part.chest_no || '-',
+            team: team.code || team.name,
+            points: 0,
+            wins: 0
+          };
+        }
+        map[key].points += Number(r.points) || 0;
+        map[key].wins++;
+      });
+
+      return Object.values(map).sort((a, b) => b.points - a.points || b.wins - a.wins).slice(0, 8);
+    }
+
+    async function fetchMetaMaps() {
+      const baseUrl = typeof SUPABASE_URL !== 'undefined' ? SUPABASE_URL : (window.db && window.db.supabaseUrl);
+      const apiKey = typeof SUPABASE_KEY !== 'undefined' ? SUPABASE_KEY : (window.db && window.db.supabaseKey);
+      if (!baseUrl || !apiKey) return;
+
+      const headers = { apikey: apiKey, Authorization: 'Bearer ' + apiKey };
+      try {
+        const [itemsRes, partsRes] = await Promise.all([
+          fetch(baseUrl + '/rest/v1/items?select=id,name,wing,type,category_id', { headers }),
+          fetch(baseUrl + '/rest/v1/participants?select=id,name,chest_no,team_id', { headers })
+        ]);
+        if (itemsRes.ok) {
+          const items = await itemsRes.json();
+          const map = {};
+          if (Array.isArray(items)) items.forEach(it => { map[it.id] = it; });
+          state.itemsMap = map;
+        }
+        if (partsRes.ok) {
+          const parts = await partsRes.json();
+          const pmap = {};
+          if (Array.isArray(parts)) parts.forEach(p => { pmap[p.id] = p; });
+          state.participantsMap = pmap;
+        }
+      } catch (_) {}
+    }
+
+    async function loadLiveData() {
+      try {
+        await fetchMetaMaps();
+        const res = await fetch('/api/live');
+        if (!res.ok) throw new Error('API unavailable');
+        const data = await res.json();
+
+        state.fest = data.fest || null;
+        state.teams = Array.isArray(data.teams) ? data.teams : [];
+        state.categories = Array.isArray(data.categories) ? data.categories : [];
+        state.results = Array.isArray(data.results) ? data.results : [];
+        state.schedules = Array.isArray(data.schedules) ? data.schedules : [];
+
+        if (state.fest) {
+          document.getElementById('tvFestTitle').textContent = state.fest.name || 'Arts & Sports Fest';
+          const sub = [state.fest.venue, state.fest.year].filter(Boolean).join(' • ');
+          document.getElementById('tvFestSub').textContent = sub;
+        }
+
+        document.getElementById('tvUpdated').textContent = '🟢 Synced ' + new Date().toLocaleTimeString('en-IN', {
+          hour: '2-digit', minute: '2-digit', hour12: true
+        });
+
+        buildSlides();
+        buildTicker();
+        renderSlide(false);
+      } catch (err) {
+        document.getElementById('tvUpdated').textContent = '🟠 Retrying live feed...';
+      }
+    }
+
+    function buildSlides() {
+      const nextSlides = [];
+      const showArts = wingFilter === 'auto' || wingFilter === 'arts';
+      const showSports = wingFilter === 'auto' || wingFilter === 'sports';
+
+      const artsStandings = computeStandings('Arts');
+      const sportsStandings = computeStandings('Sports');
+      const artsTop = computeTopScorers('Arts');
+      const sportsTop = computeTopScorers('Sports');
+
+      const artsResults = state.results.filter(r => getItemInfo(r).wing === 'Arts');
+      const sportsResults = state.results.filter(r => getItemInfo(r).wing === 'Sports');
+
+      const activeSchedules = state.schedules.filter(s => {
+        const w = getItemInfo(s).wing;
+        if (wingFilter === 'arts' && w !== 'Arts') return false;
+        if (wingFilter === 'sports' && w !== 'Sports') return false;
+        return String(s.status || '').toLowerCase() !== 'completed';
+      });
+
+      if (showArts) {
+        nextSlides.push({ type: 'standings', wing: 'Arts', data: artsStandings });
+        if (artsResults.length > 0) nextSlides.push({ type: 'results', wing: 'Arts', data: artsResults });
+        if (artsTop.length > 0) nextSlides.push({ type: 'top', wing: 'Arts', data: artsTop });
+      }
+
+      if (showSports) {
+        // In Auto mode, show Sports scoreboard if sports items/results exist or always show so audience sees both
+        nextSlides.push({ type: 'standings', wing: 'Sports', data: sportsStandings });
+        if (sportsResults.length > 0) nextSlides.push({ type: 'results', wing: 'Sports', data: sportsResults });
+        if (sportsTop.length > 0) nextSlides.push({ type: 'top', wing: 'Sports', data: sportsTop });
+      }
+
+      if (activeSchedules.length > 0) {
+        nextSlides.push({ type: 'schedule', wing: wingFilter, data: activeSchedules });
+      }
+
+      slides = nextSlides.length > 0 ? nextSlides : [{ type: 'standings', wing: 'Arts', data: artsStandings }];
+      if (currentSlideIdx >= slides.length) currentSlideIdx = 0;
+      renderDots();
+    }
+
+    function renderDots() {
+      const wrap = document.getElementById('slideDots');
+      wrap.innerHTML = slides.map((_, i) => `
+        <button onclick="goToSlide(${i})" class="w-2.5 h-2.5 rounded-full transition ${
+          i === currentSlideIdx ? 'bg-amber-400 scale-125' : 'bg-white/25 hover:bg-white/50'
+        }"></button>
+      `).join('');
+    }
+
+    function buildTicker() {
+      const items = [];
+      const ongoing = state.schedules.filter(s => String(s.status || '').toLowerCase() === 'ongoing');
+      ongoing.forEach(s => {
+        const info = getItemInfo(s);
+        items.push(`🔴 NOW ON ${esc(s.stage || 'STAGE')}: ${esc(info.name)} (${esc(info.wing)})`);
+      });
+
+      const recent = [...state.results].slice(0, 10);
+      recent.forEach(r => {
+        const item = getItemInfo(r);
+        const part = getParticipantInfo(r);
+        const team = getTeamInfo(r);
+        const winner = part.name ? `${part.name} (${team.code || team.name})` : team.name;
+        const badge = item.wing === 'Sports' ? '⚽' : '🎨';
+        items.push(`${badge} ${esc(item.name)}: ${esc(r.position || '')} ${esc(winner)} — ${Number(r.points) || 0} pts`);
+      });
+
+      if (items.length === 0) {
+        items.push('🎨 Arts Fest & ⚽ Sports Meet Live Scoreboard • Points update automatically every 30 seconds');
+      }
+
+      const chunk = items.map(t => `<span class="mx-8">${t}</span>`).join('•');
+      document.getElementById('tvTicker').innerHTML = chunk + chunk;
+    }
+
+    function renderSlide(animate = true) {
+      if (!slides.length) return;
+      const slide = slides[currentSlideIdx];
+      const stage = document.getElementById('tvStage');
+      const tag = document.getElementById('tvSlideTag');
+      const iconBox = document.getElementById('tvModeIcon');
+      renderDots();
+
+      const isSports = slide.wing === 'Sports';
+      const accentBorder = isSports ? 'border-emerald-400/40' : 'border-indigo-400/40';
+      const barGrad = isSports ? 'from-emerald-400 to-teal-300' : 'from-indigo-400 to-amber-300';
+      const wingIcon = isSports ? '⚽' : '🎨';
+
+      if (slide.type === 'standings') {
+        tag.textContent = isSports ? '⚽ SPORTS MEET — TEAM STANDINGS' : '🎨 ARTS FEST — TEAM STANDINGS';
+        iconBox.textContent = wingIcon;
+        const { list, publishedCount } = slide.data;
+        const maxPts = Math.max(1, ...list.map(t => t.points));
+
+        if (!list.length) {
+          stage.innerHTML = `
+            <div class="text-center ${animate ? 'slide-fade' : ''}">
+              <div class="text-6xl mb-4">${wingIcon}</div>
+              <h2 class="text-3xl font-extrabold text-white">${isSports ? 'Sports Meet' : 'Arts Fest'} Point Table</h2>
+              <p class="text-slate-400 text-lg mt-2">Teams will appear here once configured in the Admin Panel.</p>
+            </div>`;
+          return;
+        }
+
+        const medals = ['🥇', '🥈', '🥉'];
+        stage.innerHTML = `
+          <div class="w-full max-w-6xl mx-auto ${animate ? 'slide-fade' : ''}">
+            <div class="flex items-end justify-between mb-6">
+              <div>
+                <h2 class="text-3xl sm:text-4xl font-black text-white flex items-center gap-3">
+                  <span>${wingIcon}</span> ${isSports ? 'Sports Meet' : 'Arts Fest'} — Overall Standings
+                </h2>
+                <p class="text-slate-400 text-sm mt-1">Separate ${isSports ? 'Sports' : 'Arts'} Points Leaderboard</p>
+              </div>
+              <div class="bg-white/10 border ${accentBorder} px-4 py-2 rounded-2xl text-right">
+                <div class="text-[11px] uppercase tracking-wider text-slate-300 font-bold">Published Items</div>
+                <div class="text-2xl font-black text-amber-300">${publishedCount}</div>
+              </div>
+            </div>
+
+            <div class="grid gap-3.5">
+              ${list.slice(0, 6).map((t, idx) => {
+                const pct = Math.max(4, Math.round((t.points / maxPts) * 100));
+                const isFirst = idx === 0 && t.points > 0;
+                return `
+                  <div class="relative rounded-2xl p-4 sm:p-5 border ${
+                    isFirst ? 'bg-amber-500/15 border-amber-400/50 shadow-lg shadow-amber-500/10' : 'bg-white/5 border-white/10'
+                  }">
+                    <div class="flex items-center justify-between gap-4 mb-2.5">
+                      <div class="flex items-center gap-4 min-w-0">
+                        <div class="w-12 h-12 rounded-xl bg-white/10 flex items-center justify-center text-2xl font-black shrink-0">
+                          ${medals[idx] || (idx + 1)}
+                        </div>
+                        <div class="min-w-0">
+                          <div class="text-xl sm:text-2xl font-extrabold text-white truncate">
+                            ${esc(t.name)}
+                            ${t.code ? `<span class="ml-2 text-xs font-bold px-2 py-0.5 rounded-md bg-white/10 text-slate-300 align-middle">${esc(t.code)}</span>` : ''}
+                          </div>
+                          <div class="text-xs text-slate-400 font-semibold mt-0.5">
+                            🥇 ${t.gold} &nbsp;•&nbsp; 🥈 ${t.silver} &nbsp;•&nbsp; 🥉 ${t.bronze}
+                          </div>
+                        </div>
+                      </div>
+                      <div class="text-right shrink-0">
+                        <div class="text-3xl sm:text-4xl font-black ${isFirst ? 'text-amber-300' : 'text-white'} tabular-nums">
+                          ${t.points}
+                        </div>
+                        <div class="text-[10px] uppercase tracking-widest text-slate-400 font-bold">Points</div>
+                      </div>
+                    </div>
+                    <div class="w-full h-2.5 bg-white/10 rounded-full overflow-hidden">
+                      <div class="h-full rounded-full bg-gradient-to-r ${barGrad}" style="width:${pct}%"></div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>`;
+      } else if (slide.type === 'results') {
+        tag.textContent = isSports ? '🏅 LATEST SPORTS RESULTS' : '🏆 LATEST ARTS RESULTS';
+        iconBox.textContent = isSports ? '🏅' : '🏆';
+        const recent = slide.data.slice(0, 6);
+
+        stage.innerHTML = `
+          <div class="w-full max-w-6xl mx-auto ${animate ? 'slide-fade' : ''}">
+            <h2 class="text-3xl sm:text-4xl font-black text-white mb-6 flex items-center gap-3">
+              <span>${wingIcon}</span> Latest ${isSports ? 'Sports' : 'Arts'} Results
+            </h2>
+            <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+              ${recent.map(r => {
+                const item = getItemInfo(r);
+                const part = getParticipantInfo(r);
+                const team = getTeamInfo(r);
+                const isGroup = String(item.type).toLowerCase() === 'group';
+                return `
+                  <div class="rounded-2xl bg-white/5 border ${accentBorder} p-5 flex flex-col justify-between">
+                    <div>
+                      <div class="flex items-center justify-between gap-2 mb-2">
+                        <span class="text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
+                          isSports ? 'bg-emerald-500/20 text-emerald-300' : 'bg-indigo-500/20 text-indigo-300'
+                        }">${esc(item.category || item.wing)}</span>
+                        <span class="text-xs font-black text-amber-300 bg-amber-500/20 px-2.5 py-0.5 rounded-full">
+                          +${Number(r.points) || 0} PTS
+                        </span>
+                      </div>
+                      <h3 class="text-xl font-extrabold text-white leading-snug">${esc(item.name)}</h3>
+                    </div>
+                    <div class="mt-4 pt-3 border-t border-white/10 flex items-center justify-between gap-2">
+                      <div class="min-w-0">
+                        <div class="text-base font-bold text-white truncate">
+                          ${isGroup ? esc(team.name) : esc(part.name || team.name)}
+                        </div>
+                        <div class="text-xs text-slate-400 truncate">
+                          ${!isGroup && part.chest_no ? `Chest #${esc(part.chest_no)} • ` : ''}${esc(team.name)}
+                        </div>
+                      </div>
+                      <div class="text-right shrink-0">
+                        <span class="inline-block bg-white/15 text-white font-black text-xs px-2.5 py-1 rounded-lg">
+                          ${esc(r.position || '')} ${r.grade && r.grade !== 'None' ? '• ' + esc(r.grade) : ''}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>`;
+      } else if (slide.type === 'top') {
+        tag.textContent = isSports ? '⭐ SPORTS INDIVIDUAL CHAMPIONS' : '⭐ ARTS INDIVIDUAL CHAMPIONS';
+        iconBox.textContent = '⭐';
+        const medals = ['🥇', '🥈', '🥉'];
+
+        stage.innerHTML = `
+          <div class="w-full max-w-5xl mx-auto ${animate ? 'slide-fade' : ''}">
+            <h2 class="text-3xl sm:text-4xl font-black text-white mb-6 flex items-center gap-3">
+              <span>⭐</span> ${isSports ? 'Sports' : 'Arts'} Top Individual Scorers
+            </h2>
+            <div class="grid md:grid-cols-2 gap-3.5">
+              ${slide.data.map((p, idx) => `
+                <div class="flex items-center justify-between gap-4 rounded-2xl p-4 bg-white/5 border ${
+                  idx === 0 ? 'border-amber-400/50 bg-amber-500/10' : 'border-white/10'
+                }">
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <div class="w-11 h-11 rounded-xl bg-white/10 flex items-center justify-center text-xl font-black shrink-0">
+                      ${medals[idx] || (idx + 1)}
+                    </div>
+                    <div class="min-w-0">
+                      <div class="text-lg font-extrabold text-white truncate">${esc(p.name)}</div>
+                      <div class="text-xs text-slate-400 font-semibold">Chest #${esc(p.chest_no)} • ${esc(p.team)}</div>
+                    </div>
+                  </div>
+                  <div class="text-right shrink-0">
+                    <div class="text-2xl font-black text-amber-300 tabular-nums">${p.points}</div>
+                    <div class="text-[10px] uppercase text-slate-400 font-bold">Points</div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>`;
+      } else if (slide.type === 'schedule') {
+        tag.textContent = '📅 LIVE STAGE & GROUND SCHEDULE';
+        iconBox.textContent = '📅';
+        const sorted = [...slide.data].sort((a, b) => {
+          const ao = String(a.status).toLowerCase() === 'ongoing' ? 0 : 1;
+          const bo = String(b.status).toLowerCase() === 'ongoing' ? 0 : 1;
+          return ao - bo;
+        }).slice(0, 6);
+
+        stage.innerHTML = `
+          <div class="w-full max-w-6xl mx-auto ${animate ? 'slide-fade' : ''}">
+            <h2 class="text-3xl sm:text-4xl font-black text-white mb-6">📅 Live Stage & Ground Schedule</h2>
+            <div class="grid md:grid-cols-2 gap-4">
+              ${sorted.map(s => {
+                const info = getItemInfo(s);
+                const ongoing = String(s.status || '').toLowerCase() === 'ongoing';
+                return `
+                  <div class="rounded-2xl p-5 border ${
+                    ongoing ? 'bg-rose-500/15 border-rose-400/50' : 'bg-white/5 border-white/10'
+                  } flex items-center justify-between gap-4">
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-2 mb-1.5">
+                        ${ongoing
+                          ? `<span class="inline-flex items-center gap-1 bg-rose-600 text-white text-[11px] font-black px-2.5 py-0.5 rounded-full"><span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span> ONGOING</span>`
+                          : `<span class="bg-sky-500/20 text-sky-300 text-[11px] font-bold px-2.5 py-0.5 rounded-full">UPCOMING</span>`
+                        }
+                        <span class="text-xs font-bold text-slate-300">${info.wing === 'Sports' ? '⚽ Sports' : '🎨 Arts'}</span>
+                      </div>
+                      <h3 class="text-xl font-extrabold text-white truncate">${esc(info.name)}</h3>
+                      <p class="text-xs text-slate-300 mt-1">${esc(info.category)}</p>
+                    </div>
+                    <div class="text-right shrink-0">
+                      <div class="text-lg font-black text-amber-300">${esc(s.stage || 'Main Stage')}</div>
+                      <div class="text-xs font-semibold text-slate-300">${esc(s.time || '')}</div>
+                      <div class="text-[11px] text-slate-400">${esc(s.date || '')}</div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>`;
+      }
+    }
+
+    function restartProgress() {
+      progressStart = Date.now();
+      cancelAnimationFrame(rafId);
+      const bar = document.getElementById('slideProgressBar');
+      function tick() {
+        if (isPaused) return;
+        const pct = Math.min(100, ((Date.now() - progressStart) / SLIDE_DURATION_MS) * 100);
+        bar.style.width = pct + '%';
+        if (pct < 100) rafId = requestAnimationFrame(tick);
+      }
+      tick();
+    }
+
+    function scheduleNextSlide() {
+      clearTimeout(slideTimer);
+      if (isPaused) return;
+      restartProgress();
+      slideTimer = setTimeout(() => {
+        currentSlideIdx = (currentSlideIdx + 1) % Math.max(1, slides.length);
+        renderSlide(true);
+        scheduleNextSlide();
+      }, SLIDE_DURATION_MS);
+    }
+
+    function nextSlide() {
+      if (!slides.length) return;
+      currentSlideIdx = (currentSlideIdx + 1) % slides.length;
+      renderSlide(true);
+      scheduleNextSlide();
+    }
+
+    function prevSlide() {
+      if (!slides.length) return;
+      currentSlideIdx = (currentSlideIdx - 1 + slides.length) % slides.length;
+      renderSlide(true);
+      scheduleNextSlide();
+    }
+
+    function goToSlide(idx) {
+      currentSlideIdx = idx;
+      renderSlide(true);
+      scheduleNextSlide();
+    }
+
+    function togglePause() {
+      isPaused = !isPaused;
+      document.getElementById('pauseBtn').textContent = isPaused ? '▶ Play' : '⏸ Pause';
+      if (isPaused) {
+        clearTimeout(slideTimer);
+        cancelAnimationFrame(rafId);
+      } else {
+        scheduleNextSlide();
+      }
+    }
+
+    function setWingFilter(mode) {
+      wingFilter = mode;
+      ['Auto', 'Arts', 'Sports'].forEach(label => {
+        const el = document.getElementById('flt' + label);
+        const active = label.toLowerCase() === mode;
+        el.className = active
+          ? 'px-2.5 py-1 rounded-lg bg-indigo-600 text-white'
+          : 'px-2.5 py-1 rounded-lg text-slate-300 hover:text-white';
+      });
+      currentSlideIdx = 0;
+      buildSlides();
+      renderSlide(true);
+      scheduleNextSlide();
+    }
+
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+
+    // Keyboard / TV remote support
+    document.addEventListener('keydown', e => {
+      if (e.key === 'ArrowRight') nextSlide();
+      else if (e.key === 'ArrowLeft') prevSlide();
+      else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); togglePause(); }
+      else if (e.key === 'f' || e.key === 'F') toggleFullscreen();
+    });
+
+    // Auto-hide controls after 5s of inactivity
+    let idleTimer;
+    function showControls() {
+      const ctrl = document.getElementById('tvControls');
+      ctrl.classList.remove('controls-hidden');
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => ctrl.classList.add('controls-hidden'), 5000);
+    }
+    document.addEventListener('mousemove', showControls);
+    document.addEventListener('click', showControls);
+    showControls();
+
+    // Initialize
+    setWingFilter(wingFilter);
+    loadLiveData();
+    setInterval(loadLiveData, DATA_REFRESH_MS);
+  </script>
+</body>
+</html>

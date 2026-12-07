@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Secured Portal — Admin & Team Leaders</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-slate-800 flex flex-col">
+
+  <!-- Top Bar -->
+  <header class="w-full border-b border-white/10 bg-slate-950/60 backdrop-blur px-4 py-3">
+    <div class="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 text-white">
+        <span class="text-xl">🔐</span>
+        <div>
+          <h1 class="font-bold text-sm sm:text-base leading-tight">Arts & Sports Fest — Secured Portal</h1>
+          <p class="text-[11px] text-indigo-200/80">Authorized Access for Admin & Team Leaders</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <a href="/" class="text-xs font-semibold text-indigo-200 hover:text-white bg-white/10 hover:bg-white/20 px-3 py-1.5 rounded-lg transition">
+          ← Public Portal
+        </a>
+        <a href="/tv" class="text-xs font-semibold text-emerald-200 hover:text-white bg-emerald-500/20 hover:bg-emerald-500/30 px-3 py-1.5 rounded-lg transition">
+          📺 TV Display
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="flex-1 flex items-center justify-center p-4">
+    <div id="portalContainer" class="w-full max-w-md transition-all duration-300">
+
+      <!-- Role Switcher Tabs -->
+      <div class="grid grid-cols-2 gap-2 bg-slate-800/80 p-1.5 rounded-2xl border border-white/10 mb-5 shadow-lg">
+        <button id="tabBtnAdmin" type="button" onclick="switchRoleTab('admin')"
+          class="py-2.5 px-4 rounded-xl text-sm font-bold transition flex items-center justify-center gap-2 bg-indigo-600 text-white shadow">
+          🛡️ Admin Login
+        </button>
+        <button id="tabBtnTeam" type="button" onclick="switchRoleTab('team')"
+          class="py-2.5 px-4 rounded-xl text-sm font-bold transition flex items-center justify-center gap-2 text-slate-300 hover:text-white hover:bg-white/10">
+          👥 Team Leader
+        </button>
+      </div>
+
+      <!-- TAB 1: ADMIN LOGIN -->
+      <section id="panelAdmin" class="bg-white rounded-2xl shadow-2xl p-6 sm:p-8 border border-slate-100">
+        <!-- Already Signed-in State -->
+        <div id="adminSignedInView" class="hidden text-center space-y-4">
+          <div class="inline-flex items-center gap-2 bg-emerald-50 text-emerald-700 border border-emerald-200 px-3 py-1 rounded-full text-xs font-bold">
+            ✅ Admin Session Active
+          </div>
+          <div>
+            <h2 class="text-xl font-bold text-slate-800">Welcome Back, Admin</h2>
+            <p id="adminEmailLabel" class="text-xs text-slate-500 mt-1"></p>
+          </div>
+          <div class="grid gap-2.5 pt-2">
+            <a href="admin.html" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl text-sm transition shadow">
+              ⚙️ Open Admin Control Panel
+            </a>
+            <a href="print.html" class="w-full bg-amber-500 hover:bg-amber-600 text-white font-bold py-2.5 rounded-xl text-sm transition">
+              🖨️ Open Print Center (Call & Judges Sheets)
+            </a>
+            <a href="certificates.html" class="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold py-2.5 rounded-xl text-sm transition">
+              🎓 Certificate Generator
+            </a>
+            <button type="button" onclick="adminSignOut()"
+              class="w-full mt-2 bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-600 font-semibold py-2 rounded-xl text-xs transition">
+              Sign Out
+            </button>
+          </div>
+        </div>
+
+        <!-- Login Form State -->
+        <div id="adminLoginFormView">
+          <div class="text-center mb-6">
+            <div class="w-12 h-12 mx-auto rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-2xl mb-3">
+              🛡️
+            </div>
+            <h2 class="text-xl font-bold text-slate-800">Admin Control Login</h2>
+            <p class="text-xs text-slate-500 mt-1">Manage Results, Bulk Import, Point Rules & Print Center</p>
+          </div>
+
+          <form id="adminLoginForm" class="space-y-4">
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1.5">Admin Email</label>
+              <input id="adminEmail" type="email" required autocomplete="email"
+                placeholder="admin@college.edu"
+                class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1.5">Password</label>
+              <input id="adminPassword" type="password" required autocomplete="current-password"
+                placeholder="••••••••"
+                class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none" />
+            </div>
+
+            <div id="adminLoginErr" class="hidden text-xs font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2"></div>
+
+            <button id="adminLoginBtn" type="submit"
+              class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl text-sm transition shadow-md">
+              Sign In to Admin Panel →
+            </button>
+          </form>
+        </div>
+      </section>
+
+      <!-- TAB 2: TEAM LEADER PORTAL (PIN PROTECTED) -->
+      <section id="panelTeam" class="hidden bg-white rounded-2xl shadow-2xl overflow-hidden border border-slate-200">
+        <div class="bg-emerald-700 text-white px-4 py-2.5 flex items-center justify-between text-xs">
+          <span class="font-bold">👥 Team Leader Portal (PIN Protected)</span>
+          <a href="team-portal.html" class="underline text-emerald-100 hover:text-white font-semibold">
+            Open Full Page ↗
+          </a>
+        </div>
+        <iframe id="teamPortalFrame" title="Team Leader Portal"
+          class="w-full border-0 bg-slate-50"
+          style="min-height: 76vh;">
+        </iframe>
+      </section>
+
+    </div>
+  </main>
+
+  <script>
+    let teamFrameLoaded = false;
+
+    function switchRoleTab(role) {
+      const container = document.getElementById('portalContainer');
+      const panelAdmin = document.getElementById('panelAdmin');
+      const panelTeam = document.getElementById('panelTeam');
+      const btnAdmin = document.getElementById('tabBtnAdmin');
+      const btnTeam = document.getElementById('tabBtnTeam');
+
+      if (role === 'team') {
+        container.classList.remove('max-w-md');
+        container.classList.add('max-w-5xl');
+        panelAdmin.classList.add('hidden');
+        panelTeam.classList.remove('hidden');
+
+        btnTeam.className = 'py-2.5 px-4 rounded-xl text-sm font-bold transition flex items-center justify-center gap-2 bg-emerald-600 text-white shadow';
+        btnAdmin.className = 'py-2.5 px-4 rounded-xl text-sm font-bold transition flex items-center justify-center gap-2 text-slate-300 hover:text-white hover:bg-white/10';
+
+        if (!teamFrameLoaded) {
+          const frame = document.getElementById('teamPortalFrame');
+          frame.src = 'team-portal.html';
+          frame.onload = function () {
+            try {
+              const doc = frame.contentDocument || frame.contentWindow.document;
+              doc.querySelectorAll('a[href*="index"], a[href="/"]').forEach(a => {
+                a.setAttribute('target', '_top');
+              });
+            } catch (_) {}
+          };
+          teamFrameLoaded = true;
+        }
+      } else {
+        container.classList.remove('max-w-5xl');
+        container.classList.add('max-w-md');
+        panelTeam.classList.add('hidden');
+        panelAdmin.classList.remove('hidden');
+
+        btnAdmin.className = 'py-2.5 px-4 rounded-xl text-sm font-bold transition flex items-center justify-center gap-2 bg-indigo-600 text-white shadow';
+        btnTeam.className = 'py-2.5 px-4 rounded-xl text-sm font-bold transition flex items-center justify-center gap-2 text-slate-300 hover:text-white hover:bg-white/10';
+      }
+    }
+
+    async function checkAdminSession() {
+      if (typeof db === 'undefined') return;
+      try {
+        const { data } = await db.auth.getSession();
+        if (data && data.session && data.session.user) {
+          document.getElementById('adminLoginFormView').classList.add('hidden');
+          document.getElementById('adminSignedInView').classList.remove('hidden');
+          document.getElementById('adminEmailLabel').textContent = data.session.user.email || '';
+        }
+      } catch (_) {}
+    }
+
+    async function adminSignOut() {
+      if (typeof db === 'undefined') return;
+      await db.auth.signOut();
+      document.getElementById('adminSignedInView').classList.add('hidden');
+      document.getElementById('adminLoginFormView').classList.remove('hidden');
+    }
+
+    document.getElementById('adminLoginForm').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const email = document.getElementById('adminEmail').value.trim();
+      const password = document.getElementById('adminPassword').value;
+      const errBox = document.getElementById('adminLoginErr');
+      const btn = document.getElementById('adminLoginBtn');
+
+      errBox.classList.add('hidden');
+      btn.disabled = true;
+      btn.textContent = 'Signing in...';
+
+      try {
+        const { error } = await db.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+        window.location.href = 'admin.html';
+      } catch (err) {
+        errBox.textContent = 'Login failed: ' + (err.message || 'Invalid email or password');
+        errBox.classList.remove('hidden');
+        btn.disabled = false;
+        btn.textContent = 'Sign In to Admin Panel →';
+      }
+    });
+
+    // Open Team tab directly if URL has ?tab=team
+    const urlTab = new URLSearchParams(window.location.search).get('tab');
+    if (urlTab === 'team') switchRoleTab('team');
+    checkAdminSession();
+  </script>
+</body>
+</html>
