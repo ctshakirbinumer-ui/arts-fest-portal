@@ -1,26 +1,9 @@
-// admin-account.js - Supports simple Usernames (e.g. "admin") OR Emails + Password/Username updates
+// admin-account.js - Custom Username Login (no email required) + Instant Username & Password Change
 (function () {
   const path = window.location.pathname.toLowerCase();
   const isAdminPage = path.includes('admin');
   const isPortalPage = path.includes('portal');
   if (!isAdminPage && !isPortalPage) return;
-
-  const VIRTUAL_DOMAIN = '@fest.app';
-
-  function toAuthEmail(input) {
-    const clean = String(input || '').trim().toLowerCase();
-    if (!clean) return '';
-    if (clean.includes('@')) return clean;
-    return clean.replace(/\s+/g, '') + VIRTUAL_DOMAIN;
-  }
-
-  function toDisplayId(email) {
-    const clean = String(email || '').trim();
-    if (clean.toLowerCase().endsWith(VIRTUAL_DOMAIN)) {
-      return clean.slice(0, -VIRTUAL_DOMAIN.length);
-    }
-    return clean;
-  }
 
   function esc(v) {
     return String(v ?? '').replace(/[&<>"']/g, m => ({
@@ -33,31 +16,46 @@
     else alert(msg);
   }
 
-  // Upgrade login inputs on admin.html & portal.html so plain usernames work without "@"
-  function upgradeLoginInputs() {
-    document.querySelectorAll('input[type="email"]').forEach(inp => {
-      if (inp.id === 'aaNewEmail') return;
-      inp.type = 'text';
-      inp.setAttribute('autocapitalize', 'none');
-      inp.setAttribute('spellcheck', 'false');
-      if (inp.placeholder && inp.placeholder.includes('@')) {
-        inp.placeholder = 'Username or Email (e.g. admin)';
-      }
-    });
-  }
-
-  // Intercept Supabase signInWithPassword so plain usernames automatically work everywhere
-  let authPatched = false;
-  function patchSupabaseAuth() {
-    if (authPatched || typeof db === 'undefined' || !db.auth) return;
-    authPatched = true;
+  // 1. Patch Supabase signInWithPassword so normal usernames (like "admin") work on both /portal and /admin.html
+  function patchSupabaseLogin() {
+    if (typeof db === 'undefined' || !db.auth || db.auth.__usernamePatched) return;
     const origSignIn = db.auth.signInWithPassword.bind(db.auth);
-    db.auth.signInWithPassword = function (creds) {
-      if (creds && typeof creds.email === 'string') {
-        creds = Object.assign({}, creds, { email: toAuthEmail(creds.email) });
+
+    db.auth.signInWithPassword = async function (creds) {
+      if (creds && creds.email && !String(creds.email).includes('@')) {
+        const cleanUser = String(creds.email).trim();
+        const { data: resolvedEmail, error } = await db.rpc('resolve_admin_username', {
+          p_username: cleanUser
+        });
+        if (error || !resolvedEmail) {
+          return {
+            data: { user: null, session: null },
+            error: { message: 'Invalid username or password.' }
+          };
+        }
+        creds = Object.assign({}, creds, { email: resolvedEmail });
       }
       return origSignIn(creds);
     };
+    db.auth.__usernamePatched = true;
+  }
+
+  // 2. Allow typing a plain username (without @) in login forms on /portal and /admin.html
+  function patchLoginInputs() {
+    const emailInputs = document.querySelectorAll('input[type="email"]');
+    emailInputs.forEach(inp => {
+      if (inp.closest('#aaModalWrap')) return;
+      inp.type = 'text';
+      inp.setAttribute('autocomplete', 'username');
+      inp.setAttribute('placeholder', 'Username (e.g. admin) or Email');
+
+      const parent = inp.parentElement;
+      const lbl = (inp.id && document.querySelector(`label[for="${inp.id}"]`)) ||
+                  (parent && parent.querySelector('label'));
+      if (lbl && /email|ഇമെയിൽ/i.test(lbl.textContent)) {
+        lbl.textContent = 'Admin Username (or Email)';
+      }
+    });
   }
 
   function injectStyles() {
@@ -81,7 +79,7 @@
         background: #ffffff;
         color: #0f172a;
         width: 100%;
-        max-width: 500px;
+        max-width: 480px;
         max-height: 90vh;
         overflow-y: auto;
         border-radius: 20px;
@@ -118,9 +116,7 @@
         color: #ffffff;
         opacity: 1;
       }
-      .aa-field {
-        margin-bottom: 12px;
-      }
+      .aa-field { margin-bottom: 12px; }
       .aa-label {
         display: block;
         font-size: 12px;
@@ -179,7 +175,6 @@
         font-size: 12px;
         font-weight: 700;
         display: none;
-        line-height: 1.45;
       }
       .aa-msg.ok {
         display: block;
@@ -221,17 +216,17 @@
   };
 
   window.aaSwitchTab = function (tab) {
-    const pTab = document.getElementById('aaPanelPwd');
     const uTab = document.getElementById('aaPanelUser');
-    const bPwd = document.getElementById('aaTabPwd');
+    const pTab = document.getElementById('aaPanelPwd');
     const bUser = document.getElementById('aaTabUser');
+    const bPwd = document.getElementById('aaTabPwd');
     if (!pTab || !uTab) return;
 
-    const showUser = tab === 'user';
-    pTab.style.display = showUser ? 'none' : 'block';
-    uTab.style.display = showUser ? 'block' : 'none';
-    bPwd.className = 'aa-tab-btn' + (showUser ? '' : ' active');
-    bUser.className = 'aa-tab-btn' + (showUser ? ' active' : '');
+    const showPwd = tab === 'pwd';
+    uTab.style.display = showPwd ? 'none' : 'block';
+    pTab.style.display = showPwd ? 'block' : 'none';
+    bUser.className = 'aa-tab-btn' + (showPwd ? '' : ' active');
+    bPwd.className = 'aa-tab-btn' + (showPwd ? ' active' : '');
   };
 
   window.aaOpenAccountModal = async function () {
@@ -247,11 +242,18 @@
       return;
     }
 
+    let currentUsername = 'admin';
+    try {
+      const { data: row } = await db
+        .from('admin_usernames')
+        .select('username')
+        .eq('user_id', user.id)
+        .maybeSingle();
+      if (row && row.username) currentUsername = row.username;
+    } catch (_) {}
+
     const existing = document.getElementById('aaModalWrap');
     if (existing) existing.remove();
-
-    const currentLoginId = toDisplayId(user.email || '');
-    const currentName = (user.user_metadata && (user.user_metadata.username || user.user_metadata.full_name)) || 'Admin';
 
     const wrap = document.createElement('div');
     wrap.id = 'aaModalWrap';
@@ -260,9 +262,9 @@
       <div class="aa-card">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;">
           <div>
-            <h3 style="margin:0;font-size:18px;font-weight:900;">🔐 Admin Account & Security</h3>
-            <p style="margin:3px 0 0;font-size:12px;opacity:0.75;">
-              Current Login Username: <strong>${esc(currentLoginId)}</strong>
+            <h3 style="margin:0;font-size:18px;font-weight:900;">🔐 Admin Security Settings</h3>
+            <p style="margin:4px 0 0;font-size:12px;opacity:0.8;">
+              Current Username: <strong id="aaCurrentUserBadge" style="color:#4f46e5;">${esc(currentUsername)}</strong>
             </p>
           </div>
           <button type="button" onclick="document.getElementById('aaModalWrap').remove()"
@@ -270,12 +272,36 @@
         </div>
 
         <div class="aa-tabs">
-          <button id="aaTabPwd" type="button" class="aa-tab-btn active" onclick="aaSwitchTab('pwd')">🔑 Change Password</button>
-          <button id="aaTabUser" type="button" class="aa-tab-btn" onclick="aaSwitchTab('user')">👤 Change Username</button>
+          <button id="aaTabUser" type="button" class="aa-tab-btn active" onclick="aaSwitchTab('user')">👤 Change Username</button>
+          <button id="aaTabPwd" type="button" class="aa-tab-btn" onclick="aaSwitchTab('pwd')">🔑 Change Password</button>
         </div>
 
-        <!-- TAB 1: CHANGE PASSWORD -->
-        <form id="aaPanelPwd" onsubmit="aaHandlePasswordUpdate(event)">
+        <!-- TAB 1: CHANGE USERNAME (INSTANT, NO EMAIL NEEDED) -->
+        <form id="aaPanelUser" onsubmit="aaHandleUsernameUpdate(event)">
+          <div class="aa-field">
+            <label class="aa-label">New Username (letters, numbers, _ or - only)</label>
+            <input id="aaNewUsername" class="aa-input" style="padding-right:12px;" type="text" required minlength="3"
+              value="${esc(currentUsername)}" placeholder="e.g. festadmin, convener2026" />
+          </div>
+
+          <div class="aa-field">
+            <label class="aa-label">Current Password (for verification)</label>
+            <div class="aa-input-wrap">
+              <input id="aaCurPwdUser" class="aa-input" type="password" required placeholder="Enter your current password" />
+              <button type="button" class="aa-eye" onclick="aaToggleEye('aaCurPwdUser', this)">👁️</button>
+            </div>
+          </div>
+
+          <p style="font-size:11px;opacity:0.75;margin:0 0 12px;line-height:1.45;">
+            ⚡ Updates instantly! Next time you log in at <code>/portal</code>, simply enter this new Username and your Password.
+          </p>
+
+          <button id="aaSaveUserBtn" type="submit" class="aa-btn" style="background:#059669;">💾 Update Username</button>
+          <div id="aaUserMsg" class="aa-msg"></div>
+        </form>
+
+        <!-- TAB 2: CHANGE PASSWORD -->
+        <form id="aaPanelPwd" style="display:none;" onsubmit="aaHandlePasswordUpdate(event)">
           <div class="aa-field">
             <label class="aa-label">Current Password</label>
             <div class="aa-input-wrap">
@@ -303,35 +329,68 @@
           <button id="aaSavePwdBtn" type="submit" class="aa-btn">🔑 Update Password</button>
           <div id="aaPwdMsg" class="aa-msg"></div>
         </form>
-
-        <!-- TAB 2: CHANGE USERNAME (NO EMAIL NEEDED) -->
-        <form id="aaPanelUser" style="display:none;" onsubmit="aaHandleProfileUpdate(event)">
-          <div class="aa-field">
-            <label class="aa-label">New Login Username (e.g. admin, shakir, fest2026)</label>
-            <input id="aaNewEmail" class="aa-input" style="padding-right:12px;" type="text" required autocapitalize="none" spellcheck="false"
-              value="${esc(currentLoginId)}" placeholder="e.g. admin" />
-          </div>
-
-          <div class="aa-field">
-            <label class="aa-label">Admin Display Name</label>
-            <input id="aaDisplayName" class="aa-input" style="padding-right:12px;" type="text" required
-              value="${esc(currentName)}" placeholder="e.g. Fest Convener" />
-          </div>
-
-          <div class="aa-field">
-            <label class="aa-label">Confirm Current Password</label>
-            <div class="aa-input-wrap">
-              <input id="aaCurPwd2" class="aa-input" type="password" required placeholder="Enter your current password" />
-              <button type="button" class="aa-eye" onclick="aaToggleEye('aaCurPwd2', this)">👁️</button>
-            </div>
-          </div>
-
-          <button id="aaSaveUserBtn" type="submit" class="aa-btn" style="background:#059669;">💾 Save New Username</button>
-          <div id="aaUserMsg" class="aa-msg"></div>
-        </form>
       </div>
     `;
     document.body.appendChild(wrap);
+  };
+
+  window.aaHandleUsernameUpdate = async function (e) {
+    e.preventDefault();
+    clearMsg('aaUserMsg');
+
+    const newUsername = document.getElementById('aaNewUsername').value.trim();
+    const curPwd = document.getElementById('aaCurPwdUser').value;
+    const btn = document.getElementById('aaSaveUserBtn');
+
+    if (!/^[a-zA-Z0-9._-]{3,32}$/.test(newUsername)) {
+      showMsg('aaUserMsg', 'Username must be 3–32 characters (letters, numbers, dot, _ or - only, no spaces).', true);
+      return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = 'Updating Username...';
+
+    try {
+      const { data: userData } = await db.auth.getUser();
+      const user = userData && userData.user;
+      if (!user || !user.email) throw new Error('Active admin session not found.');
+
+      // 1. Verify current password
+      const { error: verifyErr } = await db.auth.signInWithPassword({ email: user.email, password: curPwd });
+      if (verifyErr) throw new Error('Current password is incorrect.');
+
+      // 2. Save new username instantly
+      const { error: upsErr } = await db
+        .from('admin_usernames')
+        .upsert(
+          {
+            user_id: user.id,
+            username: newUsername,
+            email: user.email,
+            updated_at: new Date().toISOString()
+          },
+          { onConflict: 'user_id' }
+        );
+
+      if (upsErr) {
+        if (String(upsErr.message || '').toLowerCase().includes('duplicate')) {
+          throw new Error('This username is already taken.');
+        }
+        throw upsErr;
+      }
+
+      document.getElementById('aaCurPwdUser').value = '';
+      const badge = document.getElementById('aaCurrentUserBadge');
+      if (badge) badge.textContent = newUsername;
+
+      showMsg('aaUserMsg', `✅ Username changed to "${newUsername}"! You can log in with "${newUsername}" immediately.`, false);
+      notify('Admin username updated to: ' + newUsername);
+    } catch (err) {
+      showMsg('aaUserMsg', 'Error: ' + err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '💾 Update Username';
+    }
   };
 
   window.aaHandlePasswordUpdate = async function (e) {
@@ -384,67 +443,6 @@
     }
   };
 
-  window.aaHandleProfileUpdate = async function (e) {
-    e.preventDefault();
-    clearMsg('aaUserMsg');
-
-    const rawNewId = document.getElementById('aaNewEmail').value.trim();
-    const newName = document.getElementById('aaDisplayName').value.trim();
-    const curPwd = document.getElementById('aaCurPwd2').value;
-    const btn = document.getElementById('aaSaveUserBtn');
-
-    if (!rawNewId || rawNewId.length < 3) {
-      showMsg('aaUserMsg', 'Please enter a username with at least 3 characters.', true);
-      return;
-    }
-
-    const targetEmail = toAuthEmail(rawNewId);
-    const displayUsername = toDisplayId(targetEmail);
-
-    btn.disabled = true;
-    btn.textContent = 'Saving Username...';
-
-    try {
-      const { data: userData } = await db.auth.getUser();
-      const currentEmail = (userData && userData.user && userData.user.email || '').toLowerCase();
-      if (!currentEmail) throw new Error('Active admin session not found.');
-
-      // 1. Verify current password
-      const { error: verifyErr } = await db.auth.signInWithPassword({ email: currentEmail, password: curPwd });
-      if (verifyErr) throw new Error('Current password is incorrect.');
-
-      // 2. Update username / login ID
-      const payload = { data: { username: displayUsername, full_name: newName } };
-      const idChanged = targetEmail !== currentEmail;
-      if (idChanged) payload.email = targetEmail;
-
-      const { data: updData, error: updErr } = await db.auth.updateUser(payload);
-      if (updErr) throw updErr;
-
-      document.getElementById('aaCurPwd2').value = '';
-
-      if (idChanged && updData && updData.user && updData.user.new_email) {
-        showMsg(
-          'aaUserMsg',
-          '⚠️ Supabase-ൽ "Confirm email" ഓൺ ആയി കിടക്കുന്നതിനാൽ പുതിയ യൂസർനെയിം പെൻഡിംഗിലാണ്. Supabase Dashboard → Authentication → Providers → Email എന്നതിൽ "Confirm email" ഓഫ് ചെയ്ത് Save അമർത്തുക.',
-          true
-        );
-      } else {
-        showMsg(
-          'aaUserMsg',
-          '✅ Username updated successfully! Next time log in using Username: "' + displayUsername + '"',
-          false
-        );
-        notify('Admin username updated to "' + displayUsername + '"!');
-      }
-    } catch (err) {
-      showMsg('aaUserMsg', 'Error: ' + err.message, true);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = '💾 Save New Username';
-    }
-  };
-
   function renderButton(visible) {
     if (!isAdminPage) return;
     const existingBtn = document.getElementById('aaSecurityBtn');
@@ -493,23 +491,22 @@
   }
 
   function boot() {
-    injectStyles();
-    upgradeLoginInputs();
-    patchSupabaseAuth();
+    patchSupabaseLogin();
+    patchLoginInputs();
+    setTimeout(patchLoginInputs, 300);
 
-    setTimeout(() => {
-      upgradeLoginInputs();
-      patchSupabaseAuth();
-      syncAuthButton();
-    }, 250);
-
-    if (typeof db !== 'undefined' && db.auth) {
-      db.auth.onAuthStateChange((_e, session) => {
-        setTimeout(() => renderButton(Boolean(session)), 150);
-      });
+    if (isAdminPage) {
+      injectStyles();
+      setTimeout(syncAuthButton, 250);
+      if (typeof db !== 'undefined' && db.auth) {
+        db.auth.onAuthStateChange((_e, session) => {
+          setTimeout(() => renderButton(Boolean(session)), 150);
+        });
+      }
     }
   }
 
+  patchSupabaseLogin();
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);
   } else {
