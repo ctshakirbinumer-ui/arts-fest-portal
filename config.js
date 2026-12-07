@@ -8,3 +8,9 @@ const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
   s.src = 'lang-en.js';
   (document.head || document.documentElement).appendChild(s);
 })();
+// Load Modern Suite (PWA, Result Poster, Student QR Pass, Dark Mode, Admin Power Tools)
+(function () {
+  const m = document.createElement('script');
+  m.src = 'modern-suite.js';
+  (document.head || document.documentElement).appendChild(m);
+})();

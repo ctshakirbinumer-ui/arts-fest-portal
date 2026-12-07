@@ -1,0 +1,18 @@
+{
+  "name": "Arts & Sports Fest Portal",
+  "short_name": "Fest Portal",
+  "description": "Live Arts & Sports Fest Standings, Results, Stage Schedule & Digital Certificates",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#312e81",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
