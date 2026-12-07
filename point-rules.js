@@ -1,9 +1,17 @@
-// point-rules.js - Custom Point Rules Setup for admin.html
+// point-rules.js - Separate Custom Point Rules for Arts & Sports in admin.html
 (function () {
-  const DEFAULT_RULES = {
-    Individual: { '1st': 5, '2nd': 3, '3rd': 1, A: 5, B: 3, C: 1 },
-    Group:      { '1st': 10, '2nd': 6, '3rd': 2, A: 5, B: 3, C: 1 }
-  };
+  const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
+  const rulesColumn = activeWing === 'Sports' ? 'sports_point_rules' : 'point_rules';
+
+  const DEFAULT_RULES = activeWing === 'Sports'
+    ? {
+        Individual: { '1st': 5, '2nd': 3, '3rd': 1, A: 0, B: 0, C: 0 },
+        Group:      { '1st': 10, '2nd': 6, '3rd': 2, A: 0, B: 0, C: 0 }
+      }
+    : {
+        Individual: { '1st': 5, '2nd': 3, '3rd': 1, A: 5, B: 3, C: 1 },
+        Group:      { '1st': 10, '2nd': 6, '3rd': 2, A: 5, B: 3, C: 1 }
+      };
 
   function notify(msg, isError = false) {
     if (typeof showToast === 'function') showToast(msg, isError);
@@ -14,24 +22,28 @@
     const festSection = document.getElementById('section-fest');
     if (!festSection || document.getElementById('customPointRulesBox')) return;
 
+    const icon = activeWing === 'Sports' ? '⚽' : '🎨';
+    const badgeColor = activeWing === 'Sports'
+      ? 'bg-emerald-50 text-emerald-700'
+      : 'bg-indigo-50 text-indigo-700';
+
     const html = `
       <div id="customPointRulesBox" class="mt-8 pt-6 border-t border-slate-200">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div>
-            <h3 class="text-lg font-bold text-slate-800">🏆 കസ്റ്റം പോയിന്റ് നിയമങ്ങൾ (Point Rules Setup)</h3>
+            <h3 class="text-lg font-bold text-slate-800">${icon} ${activeWing} Custom Point Rules Setup</h3>
             <p class="text-xs text-slate-500">
-              ഫെസ്റ്റ് തുടങ്ങുന്നതിന് മുൻപ് ഓരോ സ്ഥാനത്തിനും ഗ്രേഡിനുമുള്ള പോയിന്റ് ഇവിടെ ടൈപ്പ് ചെയ്ത് സേവ് ചെയ്യുക. ഏതെങ്കിലും വിഭാഗത്തിന് പോയിന്റ് വേണ്ടെങ്കിൽ <code>0</code> നൽകുക.
+              Set and save points for <strong>${activeWing}</strong> events before the fest begins. Enter <code>0</code> for any position or grade not used.
             </p>
           </div>
-          <span id="pointRulesBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700">
-            ലോഡ് ചെയ്യുന്നു...
+          <span id="pointRulesBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full ${badgeColor}">
+            Loading...
           </span>
         </div>
 
         <div class="grid md:grid-cols-2 gap-4">
-          <!-- Individual Rules -->
           <div class="bg-indigo-50/70 border border-indigo-100 rounded-xl p-4">
-            <h4 class="font-bold text-sm text-indigo-900 mb-3">👤 വ്യക്തിഗത ഇനങ്ങൾ (Individual)</h4>
+            <h4 class="font-bold text-sm text-indigo-900 mb-3">👤 Individual ${activeWing} Items</h4>
             <div class="grid grid-cols-3 gap-3 text-xs">
               <div>
                 <label class="block font-semibold text-slate-600 mb-1">1st Prize</label>
@@ -60,9 +72,8 @@
             </div>
           </div>
 
-          <!-- Group Rules -->
           <div class="bg-emerald-50/70 border border-emerald-100 rounded-xl p-4">
-            <h4 class="font-bold text-sm text-emerald-900 mb-3">👥 ഗ്രൂപ്പ് ഇനങ്ങൾ (Group)</h4>
+            <h4 class="font-bold text-sm text-emerald-900 mb-3">👥 Group / Team ${activeWing} Items</h4>
             <div class="grid grid-cols-3 gap-3 text-xs">
               <div>
                 <label class="block font-semibold text-slate-600 mb-1">1st Prize</label>
@@ -95,7 +106,7 @@
         <div class="mt-4 flex flex-wrap items-center gap-3">
           <button id="savePointRulesBtn" type="button" onclick="saveCustomPointRules()"
             class="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-lg text-sm font-semibold">
-            💾 Save Point Rules
+            💾 Save ${activeWing} Point Rules
           </button>
           <button type="button" onclick="resetDefaultPointRules()"
             class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-4 py-2 rounded-lg text-xs font-semibold">
@@ -161,29 +172,29 @@
     const badge = document.getElementById('pointRulesBadge');
 
     try {
-      const { data, error } = await db.from('fest_settings').select('id, point_rules').limit(1);
+      const { data, error } = await db.from('fest_settings').select('id, ' + rulesColumn).limit(1);
       if (error) throw error;
 
-      const saved = data && data.length > 0 && data[0].point_rules ? data[0].point_rules : DEFAULT_RULES;
+      const saved = data && data.length > 0 && data[0][rulesColumn] ? data[0][rulesColumn] : DEFAULT_RULES;
       fillInputs(saved);
       applyRulesToMemory(saved);
 
       if (badge) {
-        badge.textContent = (data && data.length > 0 && data[0].point_rules)
-          ? '✅ Saved Rules Active'
-          : '⚙️ Default Rules (Save ചെയ്യാം)';
+        badge.textContent = (data && data.length > 0 && data[0][rulesColumn])
+          ? `✅ Saved ${activeWing} Rules Active`
+          : `⚙️ Default ${activeWing} Rules (Click Save)`;
       }
     } catch (_) {
       fillInputs(DEFAULT_RULES);
       applyRulesToMemory(DEFAULT_RULES);
-      if (badge) badge.textContent = '⚙️ Default Rules';
+      if (badge) badge.textContent = `⚙️ Default ${activeWing} Rules`;
     }
   }
 
   window.saveCustomPointRules = async function () {
     const btn = document.getElementById('savePointRulesBtn');
     const rules = readInputs();
-    if (btn) { btn.disabled = true; btn.textContent = 'സേവ് ചെയ്യുന്നു...'; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
 
     try {
       const { data: existing, error: fetchErr } = await db.from('fest_settings').select('id').limit(1);
@@ -191,43 +202,38 @@
 
       let res;
       if (existing && existing.length > 0) {
-        res = await db
-          .from('fest_settings')
-          .update({ point_rules: rules, updated_at: new Date().toISOString() })
-          .eq('id', existing[0].id);
+        const updateData = { updated_at: new Date().toISOString() };
+        updateData[rulesColumn] = rules;
+        res = await db.from('fest_settings').update(updateData).eq('id', existing[0].id);
       } else {
-        const festName = document.getElementById('festName')?.value.trim() || 'Arts Fest Portal';
-        const festVenue = document.getElementById('festVenue')?.value.trim() || '';
-        const festYear = document.getElementById('festYear')?.value.trim() || '';
-        res = await db
-          .from('fest_settings')
-          .insert({
-            name: festName,
-            venue: festVenue,
-            year: festYear,
-            point_rules: rules,
-            updated_at: new Date().toISOString()
-          });
+        const insertData = {
+          name: document.getElementById('festName')?.value.trim() || 'Arts & Sports Fest Portal',
+          venue: document.getElementById('festVenue')?.value.trim() || '',
+          year: document.getElementById('festYear')?.value.trim() || '',
+          updated_at: new Date().toISOString()
+        };
+        insertData[rulesColumn] = rules;
+        res = await db.from('fest_settings').insert(insertData);
       }
 
       if (res.error) throw res.error;
 
       applyRulesToMemory(rules);
       const badge = document.getElementById('pointRulesBadge');
-      if (badge) badge.textContent = '✅ Saved Rules Active';
+      if (badge) badge.textContent = `✅ Saved ${activeWing} Rules Active`;
 
       if (typeof loadFestInfo === 'function') loadFestInfo();
-      notify('കസ്റ്റം പോയിന്റ് നിയമങ്ങൾ വിജയകരമായി സേവ് ചെയ്തു!');
+      notify(`${activeWing} point rules saved successfully!`);
     } catch (err) {
-      notify('പിശക്: ' + err.message, true);
+      notify('Error: ' + err.message, true);
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = '💾 Save Point Rules'; }
+      if (btn) { btn.disabled = false; btn.textContent = `💾 Save ${activeWing} Point Rules`; }
     }
   };
 
   window.resetDefaultPointRules = function () {
     fillInputs(DEFAULT_RULES);
-    notify('ഡിഫോൾട്ട് പോയിന്റുകൾ നിറച്ചു. സേവ് ചെയ്യാൻ "Save Point Rules" അമർത്തുക.');
+    notify(`Default ${activeWing} points filled. Click "Save ${activeWing} Point Rules" to save.`);
   };
 
   function boot() {
