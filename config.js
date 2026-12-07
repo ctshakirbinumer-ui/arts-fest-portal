@@ -14,3 +14,9 @@ const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
   m.src = 'modern-suite.js';
   (document.head || document.documentElement).appendChild(m);
 })();
+// Load Admin Account & Security Manager (Change Password / Login Email)
+(function () {
+  const a = document.createElement('script');
+  a.src = 'admin-account.js';
+  (document.head || document.documentElement).appendChild(a);
+})();
