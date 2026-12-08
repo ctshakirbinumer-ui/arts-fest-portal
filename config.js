@@ -20,3 +20,9 @@ const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
   a.src = 'admin-account.js';
   (document.head || document.documentElement).appendChild(a);
 })();
+// Load Admin Left Sidebar Layout
+(function () {
+  const sb = document.createElement('script');
+  sb.src = 'admin-sidebar.js';
+  (document.head || document.documentElement).appendChild(sb);
+})();
