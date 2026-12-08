@@ -1,5 +1,5 @@
 // modern-suite.js - PWA, WhatsApp Result Poster, Student QR Pass, Dark Mode,
-// Live Campus Alerts, Admin Master Excel Export & Campus QR Poster Kit
+// Strict Individual-Only Top Scorers, Live Alerts, Admin Master Excel & Campus QR Kit
 (function () {
   const path = window.location.pathname.toLowerCase();
   const isAdmin = path.includes('admin');
@@ -17,6 +17,32 @@
     }[m]));
   }
 
+  function getItemType(item) {
+    if (!item) return '';
+    return String(
+      item.type || item.item_type || item.program_type || item.event_type || item.kind || ''
+    ).trim();
+  }
+
+  // Strictly TRUE only for pure Individual items.
+  // Excludes Group, Team, General, and Kulliyya (checked by both Item Type & Category Name/Code).
+  function isStrictIndividual(item, cat) {
+    if (!item) return false;
+    if (item.is_group === true) return false;
+
+    const rawType = getItemType(item);
+    if (/group|team|general|kulliy|kuliy|ഗ്രൂപ്പ്|ടീം|ജനറൽ|ജനറല്|കുല്ലിയ/i.test(rawType)) {
+      return false;
+    }
+
+    const catText = `${cat ? cat.name : ''} ${cat ? cat.code : ''}`.trim();
+    if (/\bgeneral\b|kulliy|kuliy|\bgroup\b|\bteam\b|ജനറൽ|ജനറല്|കുല്ലിയ/i.test(catText)) {
+      return false;
+    }
+
+    return true;
+  }
+
   function getSupabaseCreds() {
     const baseUrl = typeof SUPABASE_URL !== 'undefined' ? SUPABASE_URL : (window.db && window.db.supabaseUrl);
     const apiKey = typeof SUPABASE_KEY !== 'undefined' ? SUPABASE_KEY : (window.db && window.db.supabaseKey);
@@ -32,7 +58,7 @@
     return res.ok ? res.json() : [];
   }
 
-  // Fetch complete Arts + Sports data cleanly (uses wing=in.(Arts,Sports) to bypass single-wing filter)
+  // Fetch complete Arts + Sports data cleanly
   async function loadFullDataset(force = false) {
     if (cachedFestData && !force) return cachedFestData;
     const [festArr, teams, categories, items, participants, results, schedules] = await Promise.all([
@@ -70,6 +96,7 @@
     return cachedFestData;
   }
 
+  // Team Standings ALWAYS includes ALL items (Individual + Group + Team + General + Kulliyya)
   function computeWingStandings(data, wing) {
     const map = {};
     data.teams.forEach(t => {
@@ -96,6 +123,45 @@
     return Object.values(map).sort((a, b) =>
       b.points - a.points || b.first - a.first || a.name.localeCompare(b.name)
     );
+  }
+
+  // Individual Champions strictly counts ONLY Individual items (excludes Group, Team, General, Kulliyya)
+  function computeStrictIndividualChampions(data, wing, categoryId = '') {
+    const map = {};
+    data.results.forEach(r => {
+      const it = data.itemMap[r.item_id];
+      const w = r.wing || (it && it.wing) || 'Arts';
+      if (w !== wing) return;
+      if (!r.participant_id) return;
+
+      const itemCat = it && data.catMap[it.category_id];
+      if (!isStrictIndividual(it, itemCat)) return;
+
+      const p = data.partMap[r.participant_id];
+      if (!p) return;
+      if (categoryId && String(p.category_id) !== String(categoryId)) return;
+
+      const team = data.teamMap[p.team_id];
+      const partCat = data.catMap[p.category_id];
+      if (!map[p.id]) {
+        map[p.id] = {
+          id: p.id,
+          name: p.name || 'Participant',
+          chest_no: p.chest_no || '-',
+          team: team ? team.name : '',
+          teamCode: team ? (team.code || team.name) : '',
+          category: partCat ? partCat.name : '',
+          points: 0,
+          wins: 0
+        };
+      }
+      map[p.id].points += Number(r.points) || 0;
+      map[p.id].wins++;
+    });
+
+    return Object.values(map)
+      .filter(p => p.points > 0)
+      .sort((a, b) => b.points - a.points || b.wins - a.wins || a.name.localeCompare(b.name));
   }
 
   // =========================================================
@@ -152,7 +218,6 @@
     const style = document.createElement('style');
     style.id = 'modernSuiteStyles';
     style.textContent = `
-      /* Live Alert Marquee Banner */
       #msAlertBanner {
         background: linear-gradient(90deg, #b91c1c, #dc2626, #ea580c);
         color: #ffffff;
@@ -180,7 +245,6 @@
         50% { opacity: 0.4; transform: scale(1.3); }
       }
 
-      /* Floating Smart Action Dock on Public Portal */
       #msPublicDock {
         position: fixed;
         bottom: 16px;
@@ -221,7 +285,6 @@
       .ms-dock-btn.green { background: #059669; }
       .ms-dock-btn.green:hover { background: #10b981; }
 
-      /* Modal Overlay */
       .ms-modal-backdrop {
         position: fixed;
         inset: 0;
@@ -256,7 +319,40 @@
       }
       .ms-input:focus { border-color: #4f46e5; }
 
-      /* Dark Mode Theme (Excludes TV, Print, Certificates) */
+      .ms-ind-note {
+        font-size: 12px;
+        padding: 9px 12px;
+        border-radius: 11px;
+        background: #eef2ff;
+        color: #3730a3;
+        font-weight: 600;
+        margin-bottom: 12px;
+      }
+      body.fest-dark .ms-ind-note {
+        background: rgba(79, 70, 229, 0.18);
+        color: #c7d2fe;
+      }
+      .ms-ind-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 14px;
+        border-radius: 14px;
+        border: 1px solid #e2e8f0;
+        margin-bottom: 8px;
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+      .ms-ind-row:hover {
+        border-color: #6366f1;
+        background: rgba(99, 102, 241, 0.05);
+      }
+      body.fest-dark .ms-ind-row {
+        border-color: #1e293b;
+        background: rgba(15, 23, 42, 0.5);
+      }
+
       body.fest-dark {
         background-color: #020617 !important;
         color: #e2e8f0 !important;
@@ -333,7 +429,101 @@
   };
 
   // =========================================================
-  // 3. LIVE CAMPUS ANNOUNCEMENT BANNER
+  // 3. STRICT INDIVIDUAL CHAMPIONS BOARD ON PUBLIC PORTAL
+  //    (Ensures Group / Team / General / Kulliyya never add to Individual Scores)
+  // =========================================================
+  window.msRenderStrictIndividualBoard = async function (selectedCatId = '') {
+    if (!isPublic) return;
+
+    const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4'));
+    const targetHeading = headings.find(h =>
+      /Individual Champions|വ്യക്തിഗത പോയിന്റ് നില/i.test(h.textContent || '')
+    );
+    if (!targetHeading) return;
+
+    const container = targetHeading.closest('section, [id*="top" i], [id*="scorer" i], [id*="champ" i], .bg-white, .rounded-xl, .rounded-2xl') || targetHeading.parentElement;
+    if (!container) return;
+    if (/Team Standings|Live Stage Schedule/i.test(container.textContent || '')) return;
+
+    // Identify the direct child inside container that holds the heading
+    let headerEl = targetHeading;
+    while (headerEl.parentElement && headerEl.parentElement !== container) {
+      headerEl = headerEl.parentElement;
+    }
+
+    const data = await loadFullDataset();
+    const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
+    const list = computeStrictIndividualChampions(data, activeWing, selectedCatId);
+
+    // Filter out General / Kulliyya categories from the individual category filter dropdown
+    const indCategories = data.categories.filter(c =>
+      !/\bgeneral\b|kulliy|kuliy|\bgroup\b|\bteam\b|ജനറൽ|ജനറല്|കുല്ലിയ/i.test(`${c.name} ${c.code || ''}`)
+    );
+
+    // Hide legacy unfiltered list nodes inside this section (keep heading + our clean board)
+    Array.from(container.children).forEach(ch => {
+      if (ch !== headerEl && ch.id !== 'msExactIndWrap') {
+        ch.style.display = 'none';
+      }
+    });
+
+    let wrap = document.getElementById('msExactIndWrap');
+    if (!wrap) {
+      wrap = document.createElement('div');
+      wrap.id = 'msExactIndWrap';
+      wrap.style.marginTop = '12px';
+      container.appendChild(wrap);
+    }
+
+    const medals = ['🥇', '🥈', '🥉'];
+    wrap.innerHTML = `
+      <div class="ms-ind-note">
+        ℹ️ Shows <strong>Individual ${activeWing} items only</strong>. Points from Group, Team, General &amp; Kulliyya items are added strictly to <strong>Team Standings</strong>.
+      </div>
+      ${indCategories.length > 0 ? `
+        <div style="margin-bottom:12px;display:flex;justify-content:flex-end;">
+          <select id="msIndCatFilter" onchange="msRenderStrictIndividualBoard(this.value)"
+            style="border:1.5px solid #cbd5e1;border-radius:10px;padding:7px 12px;font-size:12.5px;font-weight:700;">
+            <option value="">All Categories</option>
+            ${indCategories.map(c => `
+              <option value="${esc(c.id)}" ${String(c.id) === String(selectedCatId) ? 'selected' : ''}>
+                ${esc(c.name)}
+              </option>
+            `).join('')}
+          </select>
+        </div>
+      ` : ''}
+      ${list.length === 0
+        ? `<div style="text-align:center;padding:24px 12px;font-size:13px;opacity:0.75;">No individual ${activeWing} results available yet.</div>`
+        : list.slice(0, 30).map((p, idx) => `
+            <div class="ms-ind-row" onclick="msOpenStudentModal('${esc(p.chest_no)}')">
+              <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+                <div style="width:36px;height:36px;border-radius:10px;background:${idx === 0 ? '#fef3c7' : 'rgba(99,102,241,0.12)'};color:${idx === 0 ? '#b45309' : '#4338ca'};display:flex;align-items:center;justify-content:center;font-weight:900;font-size:15px;flex-shrink:0;">
+                  ${medals[idx] || (idx + 1)}
+                </div>
+                <div style="min-width:0;">
+                  <div style="font-weight:800;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                    ${esc(p.name)}
+                  </div>
+                  <div style="font-size:11.5px;opacity:0.75;">
+                    Chest #${esc(p.chest_no)} • ${esc(p.team)}${p.category ? ' • ' + esc(p.category) : ''}
+                  </div>
+                </div>
+              </div>
+              <div style="text-align:right;flex-shrink:0;">
+                <div style="font-size:18px;font-weight:900;color:${activeWing === 'Sports' ? '#059669' : '#4f46e5'};">
+                  ${p.points} <span style="font-size:11px;font-weight:700;">pts</span>
+                </div>
+                <div style="font-size:10.5px;opacity:0.7;">${p.wins} individual win${p.wins > 1 ? 's' : ''}</div>
+              </div>
+            </div>
+          `).join('')
+      }
+    `;
+  };
+
+  // =========================================================
+  // 4. LIVE CAMPUS ANNOUNCEMENT BANNER
   // =========================================================
   async function loadLiveAnnouncement() {
     if (!isPublic) return;
@@ -361,7 +551,7 @@
   }
 
   // =========================================================
-  // 4. WHATSAPP / INSTAGRAM SCOREBOARD POSTER GENERATOR (PNG)
+  // 5. WHATSAPP / INSTAGRAM SCOREBOARD POSTER GENERATOR (PNG)
   // =========================================================
   function drawRoundRect(ctx, x, y, w, h, r) {
     ctx.beginPath();
@@ -431,7 +621,12 @@
     const W = 1080, H = 1350;
     const isSports = wing === 'Sports';
 
-    // Background Gradient
+    const titleText = isSports
+      ? (data.fest.sports_name || data.fest.name || 'SPORTS MEET')
+      : (data.fest.name || 'ARTS FEST');
+    const venueText = isSports ? (data.fest.sports_venue || data.fest.venue || '') : (data.fest.venue || '');
+    const yearText = isSports ? (data.fest.sports_year || data.fest.year || '') : (data.fest.year || '');
+
     const grad = ctx.createLinearGradient(0, 0, W, H);
     if (isSports) {
       grad.addColorStop(0, '#022c22');
@@ -445,12 +640,10 @@
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
-    // Decorative Glow Circles
     ctx.fillStyle = isSports ? 'rgba(52, 211, 153, 0.12)' : 'rgba(129, 140, 248, 0.14)';
     ctx.beginPath(); ctx.arc(920, 140, 240, 0, Math.PI * 2); ctx.fill();
     ctx.beginPath(); ctx.arc(140, 1200, 260, 0, Math.PI * 2); ctx.fill();
 
-    // Top Live Pill
     drawRoundRect(ctx, 310, 72, 460, 56, 28);
     ctx.fillStyle = isSports ? 'rgba(16, 185, 129, 0.28)' : 'rgba(251, 191, 36, 0.22)';
     ctx.fill();
@@ -459,18 +652,15 @@
     ctx.textAlign = 'center';
     ctx.fillText(isSports ? '⚽ SPORTS MEET • LIVE STANDINGS' : '🎨 ARTS FEST • LIVE STANDINGS', W / 2, 109);
 
-    // Fest Title
     ctx.fillStyle = '#ffffff';
     ctx.font = '900 58px system-ui, sans-serif';
-    ctx.fillText((data.fest.name || 'ARTS & SPORTS FEST').slice(0, 26), W / 2, 200);
+    ctx.fillText(String(titleText).slice(0, 26), W / 2, 200);
 
-    // Venue / Year
-    const sub = [data.fest.venue, data.fest.year].filter(Boolean).join('  •  ');
+    const sub = [venueText, yearText].filter(Boolean).join('  •  ');
     ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
     ctx.font = '600 28px system-ui, sans-serif';
     ctx.fillText(sub || 'Official Live Point Table', W / 2, 248);
 
-    // Team Cards
     const maxPts = Math.max(1, ...standings.map(t => t.points));
     const medals = ['🥇', '🥈', '🥉', '4', '5', '6'];
     let y = 310;
@@ -489,24 +679,20 @@
         ctx.lineWidth = 2;
         ctx.stroke();
 
-        // Rank Badge
         ctx.fillStyle = '#ffffff';
         ctx.font = '900 44px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(medals[idx] || String(idx + 1), 136, y + 76);
 
-        // Team Name
         ctx.textAlign = 'left';
         ctx.fillStyle = '#ffffff';
         ctx.font = '800 36px system-ui, sans-serif';
         ctx.fillText(String(t.name).slice(0, 22), 196, y + 58);
 
-        // Medals Subtext
         ctx.fillStyle = '#cbd5e1';
         ctx.font = '600 22px system-ui, sans-serif';
         ctx.fillText(`1st: ${t.first}   •   2nd: ${t.second}   •   3rd: ${t.third}`, 196, y + 92);
 
-        // Progress Bar
         const barW = 540;
         drawRoundRect(ctx, 196, y + 104, barW, 12, 6);
         ctx.fillStyle = 'rgba(255,255,255,0.14)';
@@ -517,7 +703,6 @@
         ctx.fillStyle = idx === 0 ? '#fbbf24' : (isSports ? '#34d399' : '#818cf8');
         ctx.fill();
 
-        // Points Right
         ctx.textAlign = 'right';
         ctx.fillStyle = idx === 0 ? '#fde047' : '#ffffff';
         ctx.font = '900 54px system-ui, sans-serif';
@@ -530,7 +715,6 @@
       });
     }
 
-    // Footer
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(255,255,255,0.12)';
     ctx.fillRect(72, 1230, W - 144, 2);
@@ -571,7 +755,7 @@
   };
 
   // =========================================================
-  // 5. STUDENT PROFILE & VERIFIED QR PASS (?chest=101)
+  // 6. STUDENT PROFILE & VERIFIED QR PASS (?chest=101)
   // =========================================================
   window.msOpenStudentModal = async function (prefillQuery = '') {
     const existing = document.getElementById('msModalWrap');
@@ -585,7 +769,7 @@
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
           <div>
             <h3 style="margin:0;font-size:18px;font-weight:800;">🔍 Student Profile & QR Pass</h3>
-            <p style="margin:2px 0 0;font-size:12px;color:#64748b;">Check separate Arts & Sports points, prizes & verified QR pass</p>
+            <p style="margin:2px 0 0;font-size:12px;color:#64748b;">Check separate Arts & Sports individual points, prizes & verified QR pass</p>
           </div>
           <button onclick="document.getElementById('msModalWrap').remove()" style="border:none;background:#e2e8f0;color:#0f172a;width:32px;height:32px;border-radius:999px;font-weight:800;cursor:pointer;">✕</button>
         </div>
@@ -655,9 +839,12 @@
     const cat = data.catMap[p.category_id];
     const myResults = data.results.filter(r => r.participant_id === p.id);
 
+    // Strictly count ONLY Individual items into the student's personal points
     let artsPts = 0, sportsPts = 0;
     myResults.forEach(r => {
       const it = data.itemMap[r.item_id];
+      const itemCat = it && data.catMap[it.category_id];
+      if (!isStrictIndividual(it, itemCat)) return;
       const w = r.wing || (it && it.wing) || 'Arts';
       if (w === 'Sports') sportsPts += Number(r.points) || 0;
       else artsPts += Number(r.points) || 0;
@@ -677,15 +864,18 @@
           <img src="${qrSrc}" alt="Verified QR Pass" style="width:92px;height:92px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;padding:4px;" />
         </div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 8px;">
           <div style="background:#eef2ff;color:#312e81;padding:10px;border-radius:12px;text-align:center;">
-            <div style="font-size:11px;font-weight:800;">🎨 ARTS POINTS</div>
+            <div style="font-size:11px;font-weight:800;">🎨 INDIVIDUAL ARTS PTS</div>
             <div style="font-size:24px;font-weight:900;">${artsPts}</div>
           </div>
           <div style="background:#ecfdf5;color:#065f46;padding:10px;border-radius:12px;text-align:center;">
-            <div style="font-size:11px;font-weight:800;">⚽ SPORTS POINTS</div>
+            <div style="font-size:11px;font-weight:800;">⚽ INDIVIDUAL SPORTS PTS</div>
             <div style="font-size:24px;font-weight:900;">${sportsPts}</div>
           </div>
+        </div>
+        <div style="font-size:10.5px;opacity:0.7;margin-bottom:12px;text-align:center;">
+          Group, Team, General &amp; Kulliyya points are added to Team Totals only.
         </div>
 
         <div style="font-weight:800;font-size:12px;margin-bottom:6px;">🏆 Achievements (${myResults.length})</div>
@@ -693,11 +883,19 @@
           ? `<div style="font-size:12px;opacity:0.7;padding:8px 0;">No published results yet for this student.</div>`
           : myResults.map(r => {
               const it = data.itemMap[r.item_id];
+              const itemCat = it && data.catMap[it.category_id];
+              const indOk = isStrictIndividual(it, itemCat);
               const w = r.wing || (it && it.wing) || 'Arts';
               return `
-                <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:10px;background:rgba(100,116,139,0.08);margin-bottom:6px;font-size:12px;">
-                  <span>${w === 'Sports' ? '⚽' : '🎨'} <strong>${esc(it ? it.name : 'Item')}</strong></span>
-                  <span style="font-weight:800;">${esc(r.position || '')} ${r.grade && r.grade !== 'None' ? '• ' + esc(r.grade) : ''} (+${Number(r.points) || 0})</span>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;background:rgba(100,116,139,0.08);margin-bottom:6px;font-size:12px;">
+                  <span>
+                    ${w === 'Sports' ? '⚽' : '🎨'} <strong>${esc(it ? it.name : 'Item')}</strong>
+                    ${!indOk ? `<span style="margin-left:5px;font-size:10px;font-weight:800;padding:2px 6px;border-radius:6px;background:#fef3c7;color:#92400e;">Team Score Only</span>` : ''}
+                  </span>
+                  <span style="font-weight:800;white-space:nowrap;">
+                    ${esc(r.position || '')} ${r.grade && r.grade !== 'None' ? '• ' + esc(r.grade) : ''}
+                    ${indOk ? `(+${Number(r.points) || 0})` : `(+${Number(r.points) || 0} Team)`}
+                  </span>
                 </div>`;
             }).join('')
         }
@@ -711,7 +909,7 @@
   };
 
   // =========================================================
-  // 6. ADMIN POWER TOOLS (Live Alert, Master Excel, Campus QR)
+  // 7. ADMIN POWER TOOLS (Live Alert, Master Excel, Campus QR)
   // =========================================================
   async function ensureSheetJS() {
     if (window.XLSX) return window.XLSX;
@@ -739,21 +937,30 @@
       const sportsStand = computeWingStandings(data, 'Sports').map((t, i) => ({
         Rank: i + 1, Team: t.name, Code: t.code, '1st': t.first, '2nd': t.second, '3rd': t.third, 'Sports Points': t.points
       }));
+      const artsInd = computeStrictIndividualChampions(data, 'Arts').map((p, i) => ({
+        Wing: 'Arts', Rank: i + 1, 'Chest No': p.chest_no, Name: p.name, Team: p.team, Category: p.category, Wins: p.wins, 'Individual Points': p.points
+      }));
+      const sportsInd = computeStrictIndividualChampions(data, 'Sports').map((p, i) => ({
+        Wing: 'Sports', Rank: i + 1, 'Chest No': p.chest_no, Name: p.name, Team: p.team, Category: p.category, Wins: p.wins, 'Individual Points': p.points
+      }));
       const allResults = data.results.map(r => {
         const it = data.itemMap[r.item_id];
         const part = data.partMap[r.participant_id];
         const team = data.teamMap[r.team_id || (part && part.team_id)];
         const cat = it && data.catMap[it.category_id];
+        const indOk = isStrictIndividual(it, cat);
         return {
           Wing: r.wing || (it && it.wing) || 'Arts',
           Item: it ? it.name : '',
+          Type: getItemType(it) || 'Individual',
           Category: cat ? cat.name : '',
-          Participant: part ? part.name : '(Group)',
+          Participant: part ? part.name : '(Team/Group)',
           'Chest No': part ? part.chest_no : '',
           Team: team ? team.name : '',
           Position: r.position || '',
           Grade: r.grade || '',
-          Points: Number(r.points) || 0
+          Points: Number(r.points) || 0,
+          'Counted In': indOk ? 'Individual + Team' : 'Team Total Only'
         };
       });
       const allParts = data.participants.map(p => ({
@@ -766,7 +973,7 @@
         Wing: i.wing || 'Arts',
         Item: i.name,
         Category: data.catMap[i.category_id]?.name || '',
-        Type: i.type || 'Individual'
+        Type: getItemType(i) || 'Individual'
       }));
       const allSchedules = data.schedules.map(s => {
         const it = data.itemMap[s.item_id];
@@ -782,6 +989,7 @@
 
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(artsStand), 'Arts_Standings');
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sportsStand), 'Sports_Standings');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([...artsInd, ...sportsInd]), 'Individual_Champions');
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(allResults), 'All_Results');
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(allParts), 'Participants');
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(allItems), 'Items');
@@ -843,7 +1051,7 @@
       alert(clear ? 'Live alert cleared!' : 'Live campus alert broadcasted! (Visible on public site within 30 seconds)');
       document.getElementById('msModalWrap')?.remove();
     } catch (err) {
-      alert('Could not save alert: ' + err.message + '\n(Make sure you ran the Step 1 SQL in Supabase!)');
+      alert('Could not save alert: ' + err.message);
     }
   };
 
@@ -910,7 +1118,7 @@
   };
 
   // =========================================================
-  // 7. MOUNT FLOATING DOCK (Public) & POWER BAR (Admin)
+  // 8. MOUNT FLOATING DOCK (Public) & POWER BAR (Admin)
   // =========================================================
   function mountUI() {
     initTheme();
@@ -930,7 +1138,15 @@
 
       loadLiveAnnouncement();
 
-      // Auto-open Student Verified Pass if URL has ?chest=101
+      // Sync Strict Individual-Only Top Scorers Board on load & tab clicks
+      setTimeout(() => window.msRenderStrictIndividualBoard(), 550);
+      document.addEventListener('click', e => {
+        const btn = e.target && e.target.closest('button');
+        if (btn && /top scorer|ടോപ് സ്കോറേഴ്സ്|individual/i.test(btn.textContent || '')) {
+          setTimeout(() => window.msRenderStrictIndividualBoard(), 120);
+        }
+      });
+
       const chestQ = new URLSearchParams(window.location.search).get('chest');
       if (chestQ) setTimeout(() => window.msOpenStudentModal(chestQ), 450);
     }

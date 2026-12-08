@@ -27,27 +27,20 @@
       animation: tickerMove 38s linear infinite;
     }
     .ticker-track:hover { animation-play-state: paused; }
-    .slide-fade {
-      animation: fadeInSlide 0.45s ease;
-    }
+    .slide-fade { animation: fadeInSlide 0.45s ease; }
     @keyframes fadeInSlide {
       from { opacity: 0; transform: translateY(10px); }
       to { opacity: 1; transform: translateY(0); }
     }
-    .controls-hidden {
-      opacity: 0;
-      pointer-events: none;
-    }
+    .controls-hidden { opacity: 0; pointer-events: none; }
   </style>
 </head>
 <body class="flex flex-col h-screen bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-950 select-none">
 
-  <!-- Slide Timer Progress Bar -->
   <div class="w-full h-1.5 bg-white/10 overflow-hidden">
     <div id="slideProgressBar" class="h-full bg-gradient-to-r from-amber-400 via-pink-500 to-indigo-400 w-0"></div>
   </div>
 
-  <!-- TV Broadcast Header -->
   <header class="px-6 py-4 flex items-center justify-between border-b border-white/10 bg-slate-950/60 backdrop-blur">
     <div class="flex items-center gap-4 min-w-0">
       <div id="tvModeIcon" class="w-14 h-14 rounded-2xl bg-indigo-600/30 border border-indigo-400/40 flex items-center justify-center text-3xl shrink-0">
@@ -74,12 +67,10 @@
     </div>
   </header>
 
-  <!-- Main Slide Content Area -->
   <main id="tvStage" class="flex-1 p-6 overflow-hidden flex flex-col justify-center">
     <div class="text-center text-slate-300 text-xl font-semibold">Loading live scores...</div>
   </main>
 
-  <!-- Floating Remote Controls (Auto-hides when mouse is idle) -->
   <div id="tvControls" class="fixed bottom-14 right-5 z-50 flex flex-wrap items-center gap-2 bg-slate-900/90 border border-white/15 backdrop-blur px-3 py-2 rounded-2xl shadow-2xl transition-opacity duration-300">
     <div class="flex bg-white/10 rounded-xl p-0.5 text-xs font-bold">
       <button id="fltAuto" onclick="setWingFilter('auto')" class="px-2.5 py-1 rounded-lg bg-indigo-600 text-white">Auto</button>
@@ -92,7 +83,6 @@
     <button onclick="toggleFullscreen()" title="Fullscreen (F)" class="px-3 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white">⛶ Fullscreen</button>
   </div>
 
-  <!-- Bottom Live Ticker -->
   <footer class="h-11 bg-slate-950 border-t border-white/10 flex items-center overflow-hidden shrink-0">
     <div class="bg-amber-500 text-slate-950 font-black text-xs uppercase tracking-wider px-4 h-full flex items-center shrink-0 z-10">
       ⚡ LIVE UPDATES
@@ -148,6 +138,11 @@
     setInterval(updateClock, 1000);
     updateClock();
 
+    function extractRawType(obj) {
+      if (!obj) return '';
+      return String(obj.type || obj.item_type || obj.program_type || obj.event_type || obj.kind || '').trim();
+    }
+
     function getItemInfo(row) {
       const embedded = row.items || row.item || null;
       const id = row.item_id || (embedded && embedded.id);
@@ -158,10 +153,25 @@
       return {
         id,
         name: (embedded && embedded.name) || (fromMap && fromMap.name) || row.item_name || 'Competition Item',
-        type: (embedded && embedded.type) || (fromMap && fromMap.type) || 'Individual',
+        type: extractRawType(embedded) || extractRawType(fromMap) || 'Individual',
+        is_group: Boolean((embedded && embedded.is_group) || (fromMap && fromMap.is_group)),
         wing: row.wing || (embedded && embedded.wing) || (fromMap && fromMap.wing) || 'Arts',
-        category: (catObj && (catObj.name || catObj.code)) || ''
+        category: (catObj && (catObj.name || catObj.code)) || '',
+        categoryCode: (catObj && catObj.code) || ''
       };
+    }
+
+    // Only pure Individual items count toward Individual Champions (never Group, Team, General, Kulliyya)
+    function isStrictIndividualItem(item) {
+      if (!item || item.is_group) return false;
+      if (/group|team|general|kulliy|kuliy|ഗ്രൂപ്പ്|ടീം|ജനറൽ|ജനറല്|കുല്ലിയ/i.test(item.type || '')) {
+        return false;
+      }
+      const catText = `${item.category || ''} ${item.categoryCode || ''}`;
+      if (/\bgeneral\b|kulliy|kuliy|\bgroup\b|\bteam\b|ജനറൽ|ജനറല്|കുല്ലിയ/i.test(catText)) {
+        return false;
+      }
+      return true;
     }
 
     function getParticipantInfo(row) {
@@ -189,6 +199,7 @@
       };
     }
 
+    // Team Standings sums ALL items (Individual + Group + Team + General + Kulliyya)
     function computeStandings(wing) {
       const wingResults = state.results.filter(r => getItemInfo(r).wing === wing);
       const publishedItems = new Set();
@@ -220,10 +231,11 @@
       return { list, publishedCount: publishedItems.size, resultCount: wingResults.length };
     }
 
+    // Top Individual Scorers strictly excludes Group, Team, General, and Kulliyya
     function computeTopScorers(wing) {
       const wingResults = state.results.filter(r => {
         const item = getItemInfo(r);
-        return item.wing === wing && String(item.type).toLowerCase() !== 'group';
+        return item.wing === wing && isStrictIndividualItem(item);
       });
 
       const map = {};
@@ -245,7 +257,10 @@
         map[key].wins++;
       });
 
-      return Object.values(map).sort((a, b) => b.points - a.points || b.wins - a.wins).slice(0, 8);
+      return Object.values(map)
+        .filter(p => p.points > 0)
+        .sort((a, b) => b.points - a.points || b.wins - a.wins)
+        .slice(0, 8);
     }
 
     async function fetchMetaMaps() {
@@ -256,7 +271,7 @@
       const headers = { apikey: apiKey, Authorization: 'Bearer ' + apiKey };
       try {
         const [itemsRes, partsRes] = await Promise.all([
-          fetch(baseUrl + '/rest/v1/items?select=id,name,wing,type,category_id', { headers }),
+          fetch(baseUrl + '/rest/v1/items?select=*', { headers }),
           fetch(baseUrl + '/rest/v1/participants?select=id,name,chest_no,team_id', { headers })
         ]);
         if (itemsRes.ok) {
@@ -274,6 +289,19 @@
       } catch (_) {}
     }
 
+    function updateHeaderForWing(wing) {
+      if (!state.fest) return;
+      const isSports = wing === 'Sports';
+      const title = isSports
+        ? (state.fest.sports_name || state.fest.name || 'Sports Meet')
+        : (state.fest.name || 'Arts Fest');
+      const venue = isSports ? (state.fest.sports_venue || state.fest.venue) : state.fest.venue;
+      const year = isSports ? (state.fest.sports_year || state.fest.year) : state.fest.year;
+
+      document.getElementById('tvFestTitle').textContent = title;
+      document.getElementById('tvFestSub').textContent = [venue, year].filter(Boolean).join(' • ');
+    }
+
     async function loadLiveData() {
       try {
         await fetchMetaMaps();
@@ -287,12 +315,6 @@
         state.results = Array.isArray(data.results) ? data.results : [];
         state.schedules = Array.isArray(data.schedules) ? data.schedules : [];
 
-        if (state.fest) {
-          document.getElementById('tvFestTitle').textContent = state.fest.name || 'Arts & Sports Fest';
-          const sub = [state.fest.venue, state.fest.year].filter(Boolean).join(' • ');
-          document.getElementById('tvFestSub').textContent = sub;
-        }
-
         document.getElementById('tvUpdated').textContent = '🟢 Synced ' + new Date().toLocaleTimeString('en-IN', {
           hour: '2-digit', minute: '2-digit', hour12: true
         });
@@ -300,7 +322,7 @@
         buildSlides();
         buildTicker();
         renderSlide(false);
-      } catch (err) {
+      } catch (_) {
         document.getElementById('tvUpdated').textContent = '🟠 Retrying live feed...';
       }
     }
@@ -332,14 +354,13 @@
       }
 
       if (showSports) {
-        // In Auto mode, show Sports scoreboard if sports items/results exist or always show so audience sees both
         nextSlides.push({ type: 'standings', wing: 'Sports', data: sportsStandings });
         if (sportsResults.length > 0) nextSlides.push({ type: 'results', wing: 'Sports', data: sportsResults });
         if (sportsTop.length > 0) nextSlides.push({ type: 'top', wing: 'Sports', data: sportsTop });
       }
 
       if (activeSchedules.length > 0) {
-        nextSlides.push({ type: 'schedule', wing: wingFilter, data: activeSchedules });
+        nextSlides.push({ type: 'schedule', wing: wingFilter === 'sports' ? 'Sports' : 'Arts', data: activeSchedules });
       }
 
       slides = nextSlides.length > 0 ? nextSlides : [{ type: 'standings', wing: 'Arts', data: artsStandings }];
@@ -389,6 +410,7 @@
       const tag = document.getElementById('tvSlideTag');
       const iconBox = document.getElementById('tvModeIcon');
       renderDots();
+      updateHeaderForWing(slide.wing);
 
       const isSports = slide.wing === 'Sports';
       const accentBorder = isSports ? 'border-emerald-400/40' : 'border-indigo-400/40';
@@ -480,16 +502,16 @@
                 const item = getItemInfo(r);
                 const part = getParticipantInfo(r);
                 const team = getTeamInfo(r);
-                const isGroup = String(item.type).toLowerCase() === 'group';
+                const teamOnly = !isStrictIndividualItem(item);
                 return `
                   <div class="rounded-2xl bg-white/5 border ${accentBorder} p-5 flex flex-col justify-between">
                     <div>
                       <div class="flex items-center justify-between gap-2 mb-2">
                         <span class="text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
                           isSports ? 'bg-emerald-500/20 text-emerald-300' : 'bg-indigo-500/20 text-indigo-300'
-                        }">${esc(item.category || item.wing)}</span>
+                        }">${esc(item.category || item.type || item.wing)}</span>
                         <span class="text-xs font-black text-amber-300 bg-amber-500/20 px-2.5 py-0.5 rounded-full">
-                          +${Number(r.points) || 0} PTS
+                          +${Number(r.points) || 0} ${teamOnly ? 'TEAM' : 'PTS'}
                         </span>
                       </div>
                       <h3 class="text-xl font-extrabold text-white leading-snug">${esc(item.name)}</h3>
@@ -497,10 +519,10 @@
                     <div class="mt-4 pt-3 border-t border-white/10 flex items-center justify-between gap-2">
                       <div class="min-w-0">
                         <div class="text-base font-bold text-white truncate">
-                          ${isGroup ? esc(team.name) : esc(part.name || team.name)}
+                          ${part.name ? esc(part.name) : esc(team.name)}
                         </div>
                         <div class="text-xs text-slate-400 truncate">
-                          ${!isGroup && part.chest_no ? `Chest #${esc(part.chest_no)} • ` : ''}${esc(team.name)}
+                          ${part.chest_no ? `Chest #${esc(part.chest_no)} • ` : ''}${esc(team.name)}
                         </div>
                       </div>
                       <div class="text-right shrink-0">
@@ -521,9 +543,14 @@
 
         stage.innerHTML = `
           <div class="w-full max-w-5xl mx-auto ${animate ? 'slide-fade' : ''}">
-            <h2 class="text-3xl sm:text-4xl font-black text-white mb-6 flex items-center gap-3">
-              <span>⭐</span> ${isSports ? 'Sports' : 'Arts'} Top Individual Scorers
-            </h2>
+            <div class="mb-6">
+              <h2 class="text-3xl sm:text-4xl font-black text-white flex items-center gap-3">
+                <span>⭐</span> ${isSports ? 'Sports' : 'Arts'} Top Individual Scorers
+              </h2>
+              <p class="text-slate-400 text-xs sm:text-sm mt-1">
+                Individual items only • Group, Team, General &amp; Kulliyya points count toward Team Standings
+              </p>
+            </div>
             <div class="grid md:grid-cols-2 gap-3.5">
               ${slide.data.map((p, idx) => `
                 <div class="flex items-center justify-between gap-4 rounded-2xl p-4 bg-white/5 border ${
@@ -668,7 +695,6 @@
       }
     }
 
-    // Keyboard / TV remote support
     document.addEventListener('keydown', e => {
       if (e.key === 'ArrowRight') nextSlide();
       else if (e.key === 'ArrowLeft') prevSlide();
@@ -676,7 +702,6 @@
       else if (e.key === 'f' || e.key === 'F') toggleFullscreen();
     });
 
-    // Auto-hide controls after 5s of inactivity
     let idleTimer;
     function showControls() {
       const ctrl = document.getElementById('tvControls');
@@ -688,7 +713,6 @@
     document.addEventListener('click', showControls);
     showControls();
 
-    // Initialize
     setWingFilter(wingFilter);
     loadLiveData();
     setInterval(loadLiveData, DATA_REFRESH_MS);
