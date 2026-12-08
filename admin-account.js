@@ -1,4 +1,4 @@
-// admin-account.js - Custom Username Login (no email required) + Instant Username & Password Change
+// admin-account.js - Allows any custom Username (including @, symbols, etc.) & flexible Password
 (function () {
   const path = window.location.pathname.toLowerCase();
   const isAdminPage = path.includes('admin');
@@ -16,38 +16,45 @@
     else alert(msg);
   }
 
-  // 1. Patch Supabase signInWithPassword so normal usernames (like "admin") work on both /portal and /admin.html
+  // 1. Always check custom username table FIRST (so usernames with "@" like Shakir@1999 also work!)
   function patchSupabaseLogin() {
     if (typeof db === 'undefined' || !db.auth || db.auth.__usernamePatched) return;
     const origSignIn = db.auth.signInWithPassword.bind(db.auth);
 
     db.auth.signInWithPassword = async function (creds) {
-      if (creds && creds.email && !String(creds.email).includes('@')) {
-        const cleanUser = String(creds.email).trim();
-        const { data: resolvedEmail, error } = await db.rpc('resolve_admin_username', {
-          p_username: cleanUser
-        });
-        if (error || !resolvedEmail) {
+      if (creds && creds.email) {
+        const cleanInput = String(creds.email).trim();
+        let resolvedEmail = null;
+
+        try {
+          const { data } = await db.rpc('resolve_admin_username', {
+            p_username: cleanInput
+          });
+          if (data) resolvedEmail = data;
+        } catch (_) {}
+
+        if (resolvedEmail) {
+          creds = Object.assign({}, creds, { email: resolvedEmail });
+        } else if (!cleanInput.includes('@')) {
           return {
             data: { user: null, session: null },
             error: { message: 'Invalid username or password.' }
           };
         }
-        creds = Object.assign({}, creds, { email: resolvedEmail });
       }
       return origSignIn(creds);
     };
     db.auth.__usernamePatched = true;
   }
 
-  // 2. Allow typing a plain username (without @) in login forms on /portal and /admin.html
+  // 2. Allow typing any username in login forms on /portal and /admin.html
   function patchLoginInputs() {
     const emailInputs = document.querySelectorAll('input[type="email"]');
     emailInputs.forEach(inp => {
       if (inp.closest('#aaModalWrap')) return;
       inp.type = 'text';
       inp.setAttribute('autocomplete', 'username');
-      inp.setAttribute('placeholder', 'Username (e.g. admin) or Email');
+      inp.setAttribute('placeholder', 'Enter Admin Username or Email');
 
       const parent = inp.parentElement;
       const lbl = (inp.id && document.querySelector(`label[for="${inp.id}"]`)) ||
@@ -276,12 +283,12 @@
           <button id="aaTabPwd" type="button" class="aa-tab-btn" onclick="aaSwitchTab('pwd')">🔑 Change Password</button>
         </div>
 
-        <!-- TAB 1: CHANGE USERNAME (INSTANT, NO EMAIL NEEDED) -->
+        <!-- TAB 1: CHANGE USERNAME (ANY CHARACTERS ALLOWED) -->
         <form id="aaPanelUser" onsubmit="aaHandleUsernameUpdate(event)">
           <div class="aa-field">
-            <label class="aa-label">New Username (letters, numbers, _ or - only)</label>
-            <input id="aaNewUsername" class="aa-input" style="padding-right:12px;" type="text" required minlength="3"
-              value="${esc(currentUsername)}" placeholder="e.g. festadmin, convener2026" />
+            <label class="aa-label">New Username (any letters, numbers, or symbols allowed)</label>
+            <input id="aaNewUsername" class="aa-input" style="padding-right:12px;" type="text" required
+              value="${esc(currentUsername)}" placeholder="e.g. Shakir@1999, admin, fest2026" />
           </div>
 
           <div class="aa-field">
@@ -293,14 +300,14 @@
           </div>
 
           <p style="font-size:11px;opacity:0.75;margin:0 0 12px;line-height:1.45;">
-            ⚡ Updates instantly! Next time you log in at <code>/portal</code>, simply enter this new Username and your Password.
+            ⚡ Updates instantly! You can use any symbols like <code>@</code>, <code>#</code>, numbers, or letters.
           </p>
 
           <button id="aaSaveUserBtn" type="submit" class="aa-btn" style="background:#059669;">💾 Update Username</button>
           <div id="aaUserMsg" class="aa-msg"></div>
         </form>
 
-        <!-- TAB 2: CHANGE PASSWORD -->
+        <!-- TAB 2: CHANGE PASSWORD (ANY CHARACTERS ALLOWED) -->
         <form id="aaPanelPwd" style="display:none;" onsubmit="aaHandlePasswordUpdate(event)">
           <div class="aa-field">
             <label class="aa-label">Current Password</label>
@@ -311,9 +318,9 @@
           </div>
 
           <div class="aa-field">
-            <label class="aa-label">New Password (minimum 6 characters)</label>
+            <label class="aa-label">New Password (any letters, numbers, or symbols — min 6 chars)</label>
             <div class="aa-input-wrap">
-              <input id="aaNewPwd" class="aa-input" type="password" required minlength="6" placeholder="Enter new password" />
+              <input id="aaNewPwd" class="aa-input" type="password" required placeholder="Enter new password" />
               <button type="button" class="aa-eye" onclick="aaToggleEye('aaNewPwd', this)">👁️</button>
             </div>
           </div>
@@ -321,7 +328,7 @@
           <div class="aa-field">
             <label class="aa-label">Confirm New Password</label>
             <div class="aa-input-wrap">
-              <input id="aaConfPwd" class="aa-input" type="password" required minlength="6" placeholder="Re-enter new password" />
+              <input id="aaConfPwd" class="aa-input" type="password" required placeholder="Re-enter new password" />
               <button type="button" class="aa-eye" onclick="aaToggleEye('aaConfPwd', this)">👁️</button>
             </div>
           </div>
@@ -342,8 +349,8 @@
     const curPwd = document.getElementById('aaCurPwdUser').value;
     const btn = document.getElementById('aaSaveUserBtn');
 
-    if (!/^[a-zA-Z0-9._-]{3,32}$/.test(newUsername)) {
-      showMsg('aaUserMsg', 'Username must be 3–32 characters (letters, numbers, dot, _ or - only, no spaces).', true);
+    if (!newUsername) {
+      showMsg('aaUserMsg', 'Please enter a username.', true);
       return;
     }
 
@@ -355,11 +362,9 @@
       const user = userData && userData.user;
       if (!user || !user.email) throw new Error('Active admin session not found.');
 
-      // 1. Verify current password
       const { error: verifyErr } = await db.auth.signInWithPassword({ email: user.email, password: curPwd });
       if (verifyErr) throw new Error('Current password is incorrect.');
 
-      // 2. Save new username instantly
       const { error: upsErr } = await db
         .from('admin_usernames')
         .upsert(
@@ -402,16 +407,12 @@
     const confPwd = document.getElementById('aaConfPwd').value;
     const btn = document.getElementById('aaSavePwdBtn');
 
-    if (newPwd.length < 6) {
-      showMsg('aaPwdMsg', 'New password must be at least 6 characters long.', true);
+    if (!newPwd) {
+      showMsg('aaPwdMsg', 'Please enter a new password.', true);
       return;
     }
     if (newPwd !== confPwd) {
       showMsg('aaPwdMsg', 'New password and Confirm password do not match.', true);
-      return;
-    }
-    if (curPwd === newPwd) {
-      showMsg('aaPwdMsg', 'New password must be different from your current password.', true);
       return;
     }
 
