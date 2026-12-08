@@ -43,7 +43,7 @@
 
   <header class="px-6 py-4 flex items-center justify-between border-b border-white/10 bg-slate-950/60 backdrop-blur">
     <div class="flex items-center gap-4 min-w-0">
-      <div id="tvModeIcon" class="w-14 h-14 rounded-2xl bg-indigo-600/30 border border-indigo-400/40 flex items-center justify-center text-3xl shrink-0">
+      <div id="tvModeIcon" class="w-16 h-16 rounded-2xl bg-indigo-600/30 border border-indigo-400/40 flex items-center justify-center text-3xl shrink-0 overflow-hidden">
         🏆
       </div>
       <div class="min-w-0">
@@ -102,6 +102,7 @@
 
     let state = {
       fest: null,
+      festFull: null,
       teams: [],
       categories: [],
       results: [],
@@ -161,7 +162,6 @@
       };
     }
 
-    // Only pure Individual items count toward Individual Champions (never Group, Team, General, Kulliyya)
     function isStrictIndividualItem(item) {
       if (!item || item.is_group) return false;
       if (/group|team|general|kulliy|kuliy|ഗ്രൂപ്പ്|ടീം|ജനറൽ|ജനറല്|കുല്ലിയ/i.test(item.type || '')) {
@@ -199,7 +199,6 @@
       };
     }
 
-    // Team Standings sums ALL items (Individual + Group + Team + General + Kulliyya)
     function computeStandings(wing) {
       const wingResults = state.results.filter(r => getItemInfo(r).wing === wing);
       const publishedItems = new Set();
@@ -231,7 +230,6 @@
       return { list, publishedCount: publishedItems.size, resultCount: wingResults.length };
     }
 
-    // Top Individual Scorers strictly excludes Group, Team, General, and Kulliyya
     function computeTopScorers(wing) {
       const wingResults = state.results.filter(r => {
         const item = getItemInfo(r);
@@ -270,10 +268,15 @@
 
       const headers = { apikey: apiKey, Authorization: 'Bearer ' + apiKey };
       try {
-        const [itemsRes, partsRes] = await Promise.all([
+        const [festRes, itemsRes, partsRes] = await Promise.all([
+          fetch(baseUrl + '/rest/v1/fest_settings?select=*&limit=1', { headers }),
           fetch(baseUrl + '/rest/v1/items?select=*', { headers }),
           fetch(baseUrl + '/rest/v1/participants?select=id,name,chest_no,team_id', { headers })
         ]);
+        if (festRes.ok) {
+          const rows = await festRes.json();
+          if (Array.isArray(rows) && rows[0]) state.festFull = rows[0];
+        }
         if (itemsRes.ok) {
           const items = await itemsRes.json();
           const map = {};
@@ -289,17 +292,27 @@
       } catch (_) {}
     }
 
-    function updateHeaderForWing(wing) {
-      if (!state.fest) return;
+    function updateHeaderForWing(wing, fallbackEmoji) {
+      const f = state.festFull || state.fest || {};
       const isSports = wing === 'Sports';
       const title = isSports
-        ? (state.fest.sports_name || state.fest.name || 'Sports Meet')
-        : (state.fest.name || 'Arts Fest');
-      const venue = isSports ? (state.fest.sports_venue || state.fest.venue) : state.fest.venue;
-      const year = isSports ? (state.fest.sports_year || state.fest.year) : state.fest.year;
+        ? (f.sports_name || f.name || 'Sports Meet')
+        : (f.name || 'Arts Fest');
+      const venue = isSports ? (f.sports_venue || f.venue) : f.venue;
+      const year = isSports ? (f.sports_year || f.year) : f.year;
+      const logo = isSports ? (f.sports_logo || '') : (f.arts_logo || '');
 
       document.getElementById('tvFestTitle').textContent = title;
       document.getElementById('tvFestSub').textContent = [venue, year].filter(Boolean).join(' • ');
+
+      const iconBox = document.getElementById('tvModeIcon');
+      if (logo) {
+        iconBox.className = 'w-16 h-16 rounded-2xl bg-white border-2 border-white/40 flex items-center justify-center shrink-0 overflow-hidden p-1.5 shadow-lg';
+        iconBox.innerHTML = `<img src="${logo}" alt="Logo" class="w-full h-full object-contain" />`;
+      } else {
+        iconBox.className = 'w-16 h-16 rounded-2xl bg-indigo-600/30 border border-indigo-400/40 flex items-center justify-center text-3xl shrink-0';
+        iconBox.textContent = fallbackEmoji || (isSports ? '⚽' : '🎨');
+      }
     }
 
     async function loadLiveData() {
@@ -408,18 +421,18 @@
       const slide = slides[currentSlideIdx];
       const stage = document.getElementById('tvStage');
       const tag = document.getElementById('tvSlideTag');
-      const iconBox = document.getElementById('tvModeIcon');
       renderDots();
-      updateHeaderForWing(slide.wing);
 
       const isSports = slide.wing === 'Sports';
       const accentBorder = isSports ? 'border-emerald-400/40' : 'border-indigo-400/40';
       const barGrad = isSports ? 'from-emerald-400 to-teal-300' : 'from-indigo-400 to-amber-300';
       const wingIcon = isSports ? '⚽' : '🎨';
+      const slideEmoji = slide.type === 'top' ? '⭐' : (slide.type === 'schedule' ? '📅' : (slide.type === 'results' ? (isSports ? '🏅' : '🏆') : wingIcon));
+
+      updateHeaderForWing(slide.wing, slideEmoji);
 
       if (slide.type === 'standings') {
         tag.textContent = isSports ? '⚽ SPORTS MEET — TEAM STANDINGS' : '🎨 ARTS FEST — TEAM STANDINGS';
-        iconBox.textContent = wingIcon;
         const { list, publishedCount } = slide.data;
         const maxPts = Math.max(1, ...list.map(t => t.points));
 
@@ -489,7 +502,6 @@
           </div>`;
       } else if (slide.type === 'results') {
         tag.textContent = isSports ? '🏅 LATEST SPORTS RESULTS' : '🏆 LATEST ARTS RESULTS';
-        iconBox.textContent = isSports ? '🏅' : '🏆';
         const recent = slide.data.slice(0, 6);
 
         stage.innerHTML = `
@@ -538,7 +550,6 @@
           </div>`;
       } else if (slide.type === 'top') {
         tag.textContent = isSports ? '⭐ SPORTS INDIVIDUAL CHAMPIONS' : '⭐ ARTS INDIVIDUAL CHAMPIONS';
-        iconBox.textContent = '⭐';
         const medals = ['🥇', '🥈', '🥉'];
 
         stage.innerHTML = `
@@ -575,7 +586,6 @@
           </div>`;
       } else if (slide.type === 'schedule') {
         tag.textContent = '📅 LIVE STAGE & GROUND SCHEDULE';
-        iconBox.textContent = '📅';
         const sorted = [...slide.data].sort((a, b) => {
           const ao = String(a.status).toLowerCase() === 'ongoing' ? 0 : 1;
           const bo = String(b.status).toLowerCase() === 'ongoing' ? 0 : 1;

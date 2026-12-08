@@ -1,5 +1,5 @@
-// modern-suite.js - PWA, WhatsApp Result Poster, Student QR Pass, Dark Mode,
-// Strict Individual-Only Top Scorers, Live Alerts, Admin Master Excel & Campus QR Kit
+// modern-suite.js - PWA, WhatsApp Result Poster (with Logo & Name), Student QR Pass,
+// Dark Mode, Strict Individual-Only Top Scorers, Live Alerts, Master Excel & Campus QR Kit
 (function () {
   const path = window.location.pathname.toLowerCase();
   const isAdmin = path.includes('admin');
@@ -17,6 +17,16 @@
     }[m]));
   }
 
+  function loadImg(src) {
+    return new Promise(resolve => {
+      if (!src) return resolve(null);
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+  }
+
   function getItemType(item) {
     if (!item) return '';
     return String(
@@ -24,8 +34,6 @@
     ).trim();
   }
 
-  // Strictly TRUE only for pure Individual items.
-  // Excludes Group, Team, General, and Kulliyya (checked by both Item Type & Category Name/Code).
   function isStrictIndividual(item, cat) {
     if (!item) return false;
     if (item.is_group === true) return false;
@@ -58,11 +66,11 @@
     return res.ok ? res.json() : [];
   }
 
-  // Fetch complete Arts + Sports data cleanly
   async function loadFullDataset(force = false) {
     if (cachedFestData && !force) return cachedFestData;
+    const festCols = encodeURIComponent('*,arts_name:name,arts_venue:venue,arts_year:year');
     const [festArr, teams, categories, items, participants, results, schedules] = await Promise.all([
-      sbGet('fest_settings?select=*&limit=1'),
+      sbGet(`fest_settings?select=${festCols}&limit=1`).then(r => (r && r.length ? r : sbGet('fest_settings?select=*&limit=1'))),
       sbGet('teams?select=*&order=name.asc'),
       sbGet('categories?select=*&order=name.asc'),
       sbGet('items?select=*&wing=in.(Arts,Sports)&order=name.asc'),
@@ -96,7 +104,6 @@
     return cachedFestData;
   }
 
-  // Team Standings ALWAYS includes ALL items (Individual + Group + Team + General + Kulliyya)
   function computeWingStandings(data, wing) {
     const map = {};
     data.teams.forEach(t => {
@@ -125,7 +132,6 @@
     );
   }
 
-  // Individual Champions strictly counts ONLY Individual items (excludes Group, Team, General, Kulliyya)
   function computeStrictIndividualChampions(data, wing, categoryId = '') {
     const map = {};
     data.results.forEach(r => {
@@ -164,9 +170,7 @@
       .sort((a, b) => b.points - a.points || b.wins - a.wins || a.name.localeCompare(b.name));
   }
 
-  // =========================================================
-  // 1. PWA SETUP (Manifest + Service Worker + Install Prompt)
-  // =========================================================
+  // 1. PWA SETUP
   function setupPWA() {
     if (!document.querySelector('link[rel="manifest"]')) {
       const link = document.createElement('link');
@@ -210,9 +214,7 @@
     }
   };
 
-  // =========================================================
-  // 2. GLOBAL STYLES (Dark Mode + Modern Toolbar + Modals)
-  // =========================================================
+  // 2. STYLES
   function injectStyles() {
     if (document.getElementById('modernSuiteStyles')) return;
     const style = document.createElement('style');
@@ -392,14 +394,8 @@
         color: #f8fafc !important;
         border-color: #334155 !important;
       }
-      body.fest-dark table thead {
-        background-color: #1e293b !important;
-      }
-      body.fest-dark tr,
-      body.fest-dark td,
-      body.fest-dark th {
-        border-color: #1e293b !important;
-      }
+      body.fest-dark table thead { background-color: #1e293b !important; }
+      body.fest-dark tr, body.fest-dark td, body.fest-dark th { border-color: #1e293b !important; }
       body.fest-dark .ms-modal-card {
         background: #0f172a;
         color: #f8fafc;
@@ -428,10 +424,7 @@
     });
   };
 
-  // =========================================================
   // 3. STRICT INDIVIDUAL CHAMPIONS BOARD ON PUBLIC PORTAL
-  //    (Ensures Group / Team / General / Kulliyya never add to Individual Scores)
-  // =========================================================
   window.msRenderStrictIndividualBoard = async function (selectedCatId = '') {
     if (!isPublic) return;
 
@@ -445,7 +438,6 @@
     if (!container) return;
     if (/Team Standings|Live Stage Schedule/i.test(container.textContent || '')) return;
 
-    // Identify the direct child inside container that holds the heading
     let headerEl = targetHeading;
     while (headerEl.parentElement && headerEl.parentElement !== container) {
       headerEl = headerEl.parentElement;
@@ -455,12 +447,10 @@
     const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
     const list = computeStrictIndividualChampions(data, activeWing, selectedCatId);
 
-    // Filter out General / Kulliyya categories from the individual category filter dropdown
     const indCategories = data.categories.filter(c =>
       !/\bgeneral\b|kulliy|kuliy|\bgroup\b|\bteam\b|ജനറൽ|ജനറല്|കുല്ലിയ/i.test(`${c.name} ${c.code || ''}`)
     );
 
-    // Hide legacy unfiltered list nodes inside this section (keep heading + our clean board)
     Array.from(container.children).forEach(ch => {
       if (ch !== headerEl && ch.id !== 'msExactIndWrap') {
         ch.style.display = 'none';
@@ -522,9 +512,7 @@
     `;
   };
 
-  // =========================================================
   // 4. LIVE CAMPUS ANNOUNCEMENT BANNER
-  // =========================================================
   async function loadLiveAnnouncement() {
     if (!isPublic) return;
     try {
@@ -550,9 +538,7 @@
     } catch (_) {}
   }
 
-  // =========================================================
-  // 5. WHATSAPP / INSTAGRAM SCOREBOARD POSTER GENERATOR (PNG)
-  // =========================================================
+  // 5. WHATSAPP / INSTAGRAM SCOREBOARD POSTER GENERATOR (WITH OFFICIAL LOGO & FEST NAME)
   function drawRoundRect(ctx, x, y, w, h, r) {
     ctx.beginPath();
     ctx.moveTo(x + r, y);
@@ -576,7 +562,7 @@
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
           <div>
             <h3 style="margin:0;font-size:18px;font-weight:800;">🎨 Live Scoreboard Poster</h3>
-            <p style="margin:2px 0 0;font-size:12px;color:#64748b;">Ready for WhatsApp Status & Instagram Stories</p>
+            <p style="margin:2px 0 0;font-size:12px;color:#64748b;">Includes Official Logo &amp; Fest Name — Ready for WhatsApp &amp; Instagram</p>
           </div>
           <button onclick="document.getElementById('msModalWrap').remove()" style="border:none;background:#e2e8f0;color:#0f172a;width:32px;height:32px;border-radius:999px;font-weight:800;cursor:pointer;">✕</button>
         </div>
@@ -622,10 +608,16 @@
     const isSports = wing === 'Sports';
 
     const titleText = isSports
-      ? (data.fest.sports_name || data.fest.name || 'SPORTS MEET')
-      : (data.fest.name || 'ARTS FEST');
-    const venueText = isSports ? (data.fest.sports_venue || data.fest.venue || '') : (data.fest.venue || '');
-    const yearText = isSports ? (data.fest.sports_year || data.fest.year || '') : (data.fest.year || '');
+      ? (data.fest.sports_name || data.fest.arts_name || data.fest.name || 'SPORTS MEET')
+      : (data.fest.arts_name || data.fest.name || 'ARTS FEST');
+    const venueText = isSports
+      ? (data.fest.sports_venue || data.fest.arts_venue || data.fest.venue || '')
+      : (data.fest.arts_venue || data.fest.venue || '');
+    const yearText = isSports
+      ? (data.fest.sports_year || data.fest.arts_year || data.fest.year || '')
+      : (data.fest.arts_year || data.fest.year || '');
+    const logoSrc = isSports ? (data.fest.sports_logo || '') : (data.fest.arts_logo || '');
+    const logoImg = await loadImg(logoSrc);
 
     const grad = ctx.createLinearGradient(0, 0, W, H);
     if (isSports) {
@@ -644,35 +636,62 @@
     ctx.beginPath(); ctx.arc(920, 140, 240, 0, Math.PI * 2); ctx.fill();
     ctx.beginPath(); ctx.arc(140, 1200, 260, 0, Math.PI * 2); ctx.fill();
 
-    drawRoundRect(ctx, 310, 72, 460, 56, 28);
+    let headerY = 64;
+    if (logoImg) {
+      // Draw Official Logo in sleek rounded white frame
+      const boxSize = 112;
+      const bx = (W - boxSize) / 2;
+      drawRoundRect(ctx, bx, headerY, boxSize, boxSize, 26);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.fill();
+      ctx.strokeStyle = isSports ? 'rgba(110, 231, 183, 0.7)' : 'rgba(253, 230, 138, 0.7)';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      const pad = 12;
+      const maxS = boxSize - pad * 2;
+      const ratio = Math.min(maxS / logoImg.width, maxS / logoImg.height);
+      const dw = logoImg.width * ratio;
+      const dh = logoImg.height * ratio;
+      ctx.drawImage(logoImg, bx + (boxSize - dw) / 2, headerY + (boxSize - dh) / 2, dw, dh);
+      headerY += boxSize + 18;
+    }
+
+    // Live Pill
+    drawRoundRect(ctx, 310, headerY, 460, 46, 23);
     ctx.fillStyle = isSports ? 'rgba(16, 185, 129, 0.28)' : 'rgba(251, 191, 36, 0.22)';
     ctx.fill();
     ctx.fillStyle = isSports ? '#6ee7b7' : '#fde68a';
-    ctx.font = '800 26px system-ui, sans-serif';
+    ctx.font = '800 23px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(isSports ? '⚽ SPORTS MEET • LIVE STANDINGS' : '🎨 ARTS FEST • LIVE STANDINGS', W / 2, 109);
+    ctx.fillText(isSports ? '⚽ SPORTS MEET • LIVE STANDINGS' : '🎨 ARTS FEST • LIVE STANDINGS', W / 2, headerY + 31);
 
+    // Fest Title
+    const titleY = headerY + 106;
     ctx.fillStyle = '#ffffff';
-    ctx.font = '900 58px system-ui, sans-serif';
-    ctx.fillText(String(titleText).slice(0, 26), W / 2, 200);
+    ctx.font = '900 54px system-ui, sans-serif';
+    ctx.fillText(String(titleText).slice(0, 28), W / 2, titleY);
 
+    // Venue / Year
     const sub = [venueText, yearText].filter(Boolean).join('  •  ');
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
-    ctx.font = '600 28px system-ui, sans-serif';
-    ctx.fillText(sub || 'Official Live Point Table', W / 2, 248);
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.86)';
+    ctx.font = '600 25px system-ui, sans-serif';
+    ctx.fillText(sub || 'Official Live Point Table', W / 2, titleY + 42);
 
     const maxPts = Math.max(1, ...standings.map(t => t.points));
     const medals = ['🥇', '🥈', '🥉', '4', '5', '6'];
-    let y = 310;
+    let y = titleY + 76;
+    const availH = 1210 - y;
+    const cardGap = 16;
+    const cardH = Math.min(126, Math.floor((availH - cardGap * 5) / 6));
 
     if (standings.length === 0) {
       ctx.fillStyle = '#cbd5e1';
       ctx.font = '700 36px system-ui, sans-serif';
-      ctx.fillText('Teams will appear once added', W / 2, 650);
+      ctx.fillText('Teams will appear once added', W / 2, 720);
     } else {
       standings.forEach((t, idx) => {
-        const cardH = 132;
-        drawRoundRect(ctx, 72, y, W - 144, cardH, 24);
+        drawRoundRect(ctx, 72, y, W - 144, cardH, 22);
         ctx.fillStyle = idx === 0 ? 'rgba(251, 191, 36, 0.18)' : 'rgba(255, 255, 255, 0.08)';
         ctx.fill();
         ctx.strokeStyle = idx === 0 ? 'rgba(251, 191, 36, 0.65)' : 'rgba(255, 255, 255, 0.14)';
@@ -680,50 +699,51 @@
         ctx.stroke();
 
         ctx.fillStyle = '#ffffff';
-        ctx.font = '900 44px system-ui, sans-serif';
+        ctx.font = '900 40px system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(medals[idx] || String(idx + 1), 136, y + 76);
+        ctx.fillText(medals[idx] || String(idx + 1), 136, y + Math.round(cardH * 0.58));
 
         ctx.textAlign = 'left';
         ctx.fillStyle = '#ffffff';
-        ctx.font = '800 36px system-ui, sans-serif';
-        ctx.fillText(String(t.name).slice(0, 22), 196, y + 58);
+        ctx.font = '800 33px system-ui, sans-serif';
+        ctx.fillText(String(t.name).slice(0, 22), 196, y + Math.round(cardH * 0.42));
 
         ctx.fillStyle = '#cbd5e1';
-        ctx.font = '600 22px system-ui, sans-serif';
-        ctx.fillText(`1st: ${t.first}   •   2nd: ${t.second}   •   3rd: ${t.third}`, 196, y + 92);
+        ctx.font = '600 20px system-ui, sans-serif';
+        ctx.fillText(`1st: ${t.first}   •   2nd: ${t.second}   •   3rd: ${t.third}`, 196, y + Math.round(cardH * 0.68));
 
         const barW = 540;
-        drawRoundRect(ctx, 196, y + 104, barW, 12, 6);
+        const barY = y + cardH - 22;
+        drawRoundRect(ctx, 196, barY, barW, 10, 5);
         ctx.fillStyle = 'rgba(255,255,255,0.14)';
         ctx.fill();
 
         const fillW = Math.max(18, Math.round((t.points / maxPts) * barW));
-        drawRoundRect(ctx, 196, y + 104, fillW, 12, 6);
+        drawRoundRect(ctx, 196, barY, fillW, 10, 5);
         ctx.fillStyle = idx === 0 ? '#fbbf24' : (isSports ? '#34d399' : '#818cf8');
         ctx.fill();
 
         ctx.textAlign = 'right';
         ctx.fillStyle = idx === 0 ? '#fde047' : '#ffffff';
-        ctx.font = '900 54px system-ui, sans-serif';
-        ctx.fillText(String(t.points), W - 106, y + 74);
+        ctx.font = '900 48px system-ui, sans-serif';
+        ctx.fillText(String(t.points), W - 106, y + Math.round(cardH * 0.56));
         ctx.fillStyle = '#94a3b8';
-        ctx.font = '700 18px system-ui, sans-serif';
-        ctx.fillText('POINTS', W - 106, y + 104);
+        ctx.font = '700 17px system-ui, sans-serif';
+        ctx.fillText('POINTS', W - 106, y + Math.round(cardH * 0.80));
 
-        y += cardH + 22;
+        y += cardH + cardGap;
       });
     }
 
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    ctx.fillRect(72, 1230, W - 144, 2);
+    ctx.fillRect(72, 1234, W - 144, 2);
     ctx.fillStyle = '#e2e8f0';
     ctx.font = '700 24px system-ui, sans-serif';
-    ctx.fillText(`Live Updates: ${window.location.host}`, W / 2, 1278);
+    ctx.fillText(`Live Updates: ${window.location.host}`, W / 2, 1280);
     ctx.fillStyle = '#94a3b8';
     ctx.font = '600 20px system-ui, sans-serif';
-    ctx.fillText('Generated ' + new Date().toLocaleString('en-IN'), W / 2, 1314);
+    ctx.fillText('Generated ' + new Date().toLocaleString('en-IN'), W / 2, 1316);
   };
 
   window.msDownloadPoster = function () {
@@ -754,9 +774,7 @@
     }, 'image/png');
   };
 
-  // =========================================================
-  // 6. STUDENT PROFILE & VERIFIED QR PASS (?chest=101)
-  // =========================================================
+  // 6. STUDENT PROFILE & VERIFIED QR PASS
   window.msOpenStudentModal = async function (prefillQuery = '') {
     const existing = document.getElementById('msModalWrap');
     if (existing) existing.remove();
@@ -839,7 +857,6 @@
     const cat = data.catMap[p.category_id];
     const myResults = data.results.filter(r => r.participant_id === p.id);
 
-    // Strictly count ONLY Individual items into the student's personal points
     let artsPts = 0, sportsPts = 0;
     myResults.forEach(r => {
       const it = data.itemMap[r.item_id];
@@ -852,9 +869,16 @@
 
     const verifyUrl = `${window.location.origin}/?chest=${encodeURIComponent(p.chest_no || p.name)}`;
     const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(verifyUrl)}`;
+    const brand = typeof window.getFestBranding === 'function' ? window.getFestBranding() : null;
 
     out.innerHTML = `
       <div style="text-align:left;border:1.5px solid #e2e8f0;border-radius:16px;padding:16px;">
+        ${(brand && (brand.logo || brand.name)) ? `
+          <div style="display:flex;align-items:center;gap:8px;padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid #e2e8f0;">
+            ${brand.logo ? `<img src="${brand.logo}" alt="Logo" style="width:28px;height:28px;object-fit:contain;border-radius:6px;" />` : ''}
+            <span style="font-size:12px;font-weight:800;opacity:0.85;">${esc(brand.name)}</span>
+          </div>
+        ` : ''}
         <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;">
           <div>
             <span style="display:inline-block;background:#4f46e5;color:#fff;font-size:11px;font-weight:800;padding:3px 10px;border-radius:999px;">CHEST #${esc(p.chest_no)}</span>
@@ -908,9 +932,7 @@
     `;
   };
 
-  // =========================================================
-  // 7. ADMIN POWER TOOLS (Live Alert, Master Excel, Campus QR)
-  // =========================================================
+  // 7. ADMIN POWER TOOLS
   async function ensureSheetJS() {
     if (window.XLSX) return window.XLSX;
     await new Promise((resolve, reject) => {
@@ -1097,19 +1119,34 @@
     document.body.appendChild(wrap);
   };
 
-  window.msPrintQRPoster = function () {
+  window.msPrintQRPoster = async function () {
     const origin = window.location.origin;
+    const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
+    const data = await loadFullDataset(true);
+    const isSports = activeWing === 'Sports';
+    const festTitle = isSports
+      ? (data.fest.sports_name || data.fest.arts_name || data.fest.name || 'SPORTS MEET')
+      : (data.fest.arts_name || data.fest.name || 'ARTS FEST');
+    const sub = [
+      isSports ? (data.fest.sports_venue || data.fest.arts_venue || data.fest.venue) : (data.fest.arts_venue || data.fest.venue),
+      isSports ? (data.fest.sports_year || data.fest.arts_year || data.fest.year) : (data.fest.arts_year || data.fest.year)
+    ].filter(Boolean).join(' • ');
+    const logo = isSports ? (data.fest.sports_logo || '') : (data.fest.arts_logo || '');
+    const accent = isSports ? '#065f46' : '#312e81';
     const qr = `https://api.qrserver.com/v1/create-qr-code/?size=420x420&data=${encodeURIComponent(origin)}`;
+
     const w = window.open('', '_blank');
     w.document.write(`
-      <html><head><title>Scan for Live Fest Results</title></head>
-      <body style="font-family:system-ui,sans-serif;text-align:center;padding:48px;color:#0f172a;">
-        <div style="border:6px solid #312e81;border-radius:32px;padding:44px;max-width:640px;margin:0 auto;">
-          <div style="font-size:20px;font-weight:800;color:#4f46e5;letter-spacing:2px;">ARTS & SPORTS FEST LIVE PORTAL</div>
-          <h1 style="font-size:42px;margin:12px 0 8px;">Scan for Live Results</h1>
-          <p style="font-size:18px;color:#475569;margin-bottom:28px;">Point Table • Stage Schedule • Top Scorers • Certificates</p>
-          <img src="${qr}" style="width:340px;height:340px;border:2px solid #cbd5e1;padding:16px;border-radius:20px;" />
-          <div style="font-size:22px;font-weight:800;color:#1e1b4b;margin-top:24px;">${esc(origin)}</div>
+      <html><head><title>${esc(festTitle)} — Scan for Live Results</title></head>
+      <body style="font-family:system-ui,sans-serif;text-align:center;padding:40px;color:#0f172a;">
+        <div style="border:6px solid ${accent};border-radius:32px;padding:40px;max-width:640px;margin:0 auto;">
+          ${logo ? `<img src="${logo}" style="height:100px;max-width:220px;object-fit:contain;margin:0 auto 12px;display:block;" />` : ''}
+          <div style="font-size:24px;font-weight:900;color:${accent};letter-spacing:1.5px;text-transform:uppercase;">${esc(festTitle)}</div>
+          ${sub ? `<div style="font-size:14px;font-weight:700;color:#64748b;margin-top:4px;">${esc(sub)}</div>` : ''}
+          <h1 style="font-size:38px;margin:16px 0 6px;">Scan for Live Results</h1>
+          <p style="font-size:17px;color:#475569;margin-bottom:24px;">Point Table • Stage Schedule • Top Scorers • Certificates</p>
+          <img src="${qr}" style="width:320px;height:320px;border:2px solid #cbd5e1;padding:14px;border-radius:20px;" />
+          <div style="font-size:21px;font-weight:800;color:${accent};margin-top:22px;">${esc(origin)}</div>
         </div>
         <script>window.onload=function(){setTimeout(function(){window.print();},400);}<\/script>
       </body></html>
@@ -1117,9 +1154,7 @@
     w.document.close();
   };
 
-  // =========================================================
-  // 8. MOUNT FLOATING DOCK (Public) & POWER BAR (Admin)
-  // =========================================================
+  // 8. MOUNT DOCK & POWER BAR
   function mountUI() {
     initTheme();
     const darkOn = document.body.classList.contains('fest-dark');
@@ -1137,8 +1172,6 @@
       document.body.appendChild(dock);
 
       loadLiveAnnouncement();
-
-      // Sync Strict Individual-Only Top Scorers Board on load & tab clicks
       setTimeout(() => window.msRenderStrictIndividualBoard(), 550);
       document.addEventListener('click', e => {
         const btn = e.target && e.target.closest('button');

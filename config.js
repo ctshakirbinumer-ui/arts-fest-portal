@@ -32,3 +32,9 @@ const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
   ui.src = 'premium-ui.js';
   (document.head || document.documentElement).appendChild(ui);
 })();
+// Load Universal Fest Logo & Name Branding across all pages
+(function () {
+  const fb = document.createElement('script');
+  fb.src = 'fest-branding.js';
+  (document.head || document.documentElement).appendChild(fb);
+})();
