@@ -44,3 +44,9 @@ const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
   ed.src = 'admin-edit.js';
   (document.head || document.documentElement).appendChild(ed);
 })();
+// Load Stage / Non-Stage & Per-Team Registration Access Control
+(function () {
+  const rac = document.createElement('script');
+  rac.src = 'reg-access-control.js';
+  (document.head || document.documentElement).appendChild(rac);
+})();
