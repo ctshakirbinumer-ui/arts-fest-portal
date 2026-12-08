@@ -555,3 +555,186 @@
     boot();
   }
 })();
+// Fix: Clear, Unobstructed Floating Toast Notifications (Always above top bar & modals)
+(function () {
+  function injectToastFixStyles() {
+    if (document.getElementById('fpToastFixStyles')) return;
+    const style = document.createElement('style');
+    style.id = 'fpToastFixStyles';
+    style.textContent = `
+      /* Keep top switcher bar below notifications, modals & mobile drawers */
+      #festWingSwitcherBar {
+        z-index: 900 !important;
+      }
+
+      /* Fallback fix for any built-in #toast element */
+      #toast, [id*="toast" i]:not(#fpToastHost) {
+        position: fixed !important;
+        top: 66px !important;
+        right: 20px !important;
+        left: auto !important;
+        z-index: 99998 !important;
+        max-width: min(420px, calc(100vw - 32px)) !important;
+        border-radius: 14px !important;
+        padding: 13px 18px !important;
+        font-size: 13.5px !important;
+        font-weight: 700 !important;
+        box-shadow: 0 18px 40px rgba(2, 6, 23, 0.30) !important;
+      }
+
+      /* Modern Floating Notification Stack */
+      #fpToastHost {
+        position: fixed;
+        top: 66px;
+        right: 20px;
+        z-index: 99999;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        max-width: min(420px, calc(100vw - 28px));
+        pointer-events: none;
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      }
+
+      .fp-toast-item {
+        pointer-events: auto;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 14px 16px;
+        border-radius: 16px;
+        color: #ffffff;
+        font-size: 13.5px;
+        font-weight: 700;
+        line-height: 1.4;
+        box-shadow: 0 20px 44px -10px rgba(2, 6, 23, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.18) inset;
+        backdrop-filter: blur(12px);
+        animation: fpToastIn 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+        transition: opacity 0.22s ease, transform 0.22s ease;
+      }
+
+      .fp-toast-item.ok {
+        background: linear-gradient(135deg, #059669 0%, #047857 100%);
+      }
+
+      .fp-toast-item.err {
+        background: linear-gradient(135deg, #e11d48 0%, #be123c 100%);
+      }
+
+      .fp-toast-icon {
+        width: 28px;
+        height: 28px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.20);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 15px;
+        flex-shrink: 0;
+      }
+
+      .fp-toast-text {
+        flex: 1;
+        word-break: break-word;
+      }
+
+      .fp-toast-close {
+        border: none;
+        background: rgba(255, 255, 255, 0.18);
+        color: #ffffff;
+        width: 24px;
+        height: 24px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 800;
+        cursor: pointer;
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .fp-toast-close:hover {
+        background: rgba(255, 255, 255, 0.34);
+      }
+
+      @keyframes fpToastIn {
+        from { opacity: 0; transform: translateY(-10px) scale(0.96); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+
+      @media (max-width: 640px) {
+        #fpToastHost {
+          left: 14px;
+          right: 14px;
+          top: 62px;
+          max-width: none;
+        }
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function getToastHost() {
+    let host = document.getElementById('fpToastHost');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'fpToastHost';
+      document.body.appendChild(host);
+    }
+    return host;
+  }
+
+  function showModernToast(message, isError = false) {
+    const legacy = document.getElementById('toast');
+    if (legacy) legacy.classList.add('hidden');
+
+    const host = getToastHost();
+    const item = document.createElement('div');
+    item.className = 'fp-toast-item ' + (isError ? 'err' : 'ok');
+
+    const icon = document.createElement('span');
+    icon.className = 'fp-toast-icon';
+    icon.textContent = isError ? '⚠️' : '✅';
+
+    const text = document.createElement('span');
+    text.className = 'fp-toast-text';
+    text.textContent = String(message || '');
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'fp-toast-close';
+    closeBtn.textContent = '✕';
+    closeBtn.setAttribute('aria-label', 'Close notification');
+
+    const dismiss = () => {
+      item.style.opacity = '0';
+      item.style.transform = 'translateY(-8px) scale(0.96)';
+      setTimeout(() => item.remove(), 220);
+    };
+    closeBtn.onclick = dismiss;
+
+    item.appendChild(icon);
+    item.appendChild(text);
+    item.appendChild(closeBtn);
+    host.appendChild(item);
+
+    setTimeout(dismiss, isError ? 5000 : 3500);
+  }
+
+  function patchShowToast() {
+    if (window.showToast && window.showToast.__fpUpgraded) return;
+    window.showToast = function (msg, isError) {
+      showModernToast(msg, Boolean(isError));
+    };
+    window.showToast.__fpUpgraded = true;
+  }
+
+  injectToastFixStyles();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', patchShowToast);
+  } else {
+    patchShowToast();
+  }
+  window.addEventListener('load', patchShowToast);
+})();
