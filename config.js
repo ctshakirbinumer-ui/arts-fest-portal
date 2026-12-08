@@ -38,3 +38,9 @@ const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
   fb.src = 'fest-branding.js';
   (document.head || document.documentElement).appendChild(fb);
 })();
+// Load Admin Edit Manager (Edit buttons for Teams, Categories, Items & Participants)
+(function () {
+  const ed = document.createElement('script');
+  ed.src = 'admin-edit.js';
+  (document.head || document.documentElement).appendChild(ed);
+})();
