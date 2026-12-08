@@ -1,4 +1,4 @@
-// reg-access-control.js - Separate Stage, Non-Stage & Student Replacement Access Control per Team
+// reg-access-control.js - Instant Stage/Non-Stage/Students Toggle + Specific Item Approval (Replacement)
 (function () {
   const path = window.location.pathname.toLowerCase();
   const isAdmin = path.includes('admin');
@@ -10,7 +10,9 @@
 
   let teamsCache = [];
   let teamsById = {};
+  let itemsList = [];
   let itemsById = {};
+  let catsById = {};
   let regsById = {};
   let activeTeam = null;
 
@@ -26,20 +28,34 @@
   }
 
   function getTeamPerms(team) {
+    const rawAllowed = team && team.allowed_item_ids;
+    const allowedItems = Array.isArray(rawAllowed) ? rawAllowed.map(String) : [];
     return {
       stage: team && team.stage_reg_open !== undefined ? Boolean(team.stage_reg_open) : true,
       nonStage: team && team.non_stage_reg_open !== undefined ? Boolean(team.non_stage_reg_open) : true,
       students: team && team.participants_edit_open !== undefined ? Boolean(team.participants_edit_open) : true,
+      allowedItems,
       note: (team && team.access_note) ? String(team.access_note) : ''
     };
   }
 
+  function isItemAllowedForTeam(item, perms) {
+    if (!item) return Boolean(perms.stage || perms.nonStage);
+    if (perms.allowedItems.includes(String(item.id))) return true;
+    const st = item.stage_type === 'Non-Stage' ? 'Non-Stage' : 'Stage';
+    return st === 'Non-Stage' ? perms.nonStage : perms.stage;
+  }
+
   function buildSyncPayload(teamSample, perms) {
-    const anyOpen = Boolean(perms.stage || perms.nonStage || perms.students);
+    const allowedItems = Array.isArray(perms.allowedItems)
+      ? Array.from(new Set(perms.allowedItems.map(String)))
+      : [];
+    const anyOpen = Boolean(perms.stage || perms.nonStage || perms.students || allowedItems.length > 0);
     const payload = {
       stage_reg_open: Boolean(perms.stage),
       non_stage_reg_open: Boolean(perms.nonStage),
-      participants_edit_open: Boolean(perms.students)
+      participants_edit_open: Boolean(perms.students),
+      allowed_item_ids: allowedItems
     };
     if (typeof perms.note === 'string') {
       payload.access_note = perms.note.trim();
@@ -52,20 +68,26 @@
   }
 
   // =========================================================
-  // STYLES (Admin + Team Portal)
+  // STYLES (Includes anti-flicker animation neutralization)
   // =========================================================
   function injectStyles() {
     if (document.getElementById('racStyles')) return;
     const style = document.createElement('style');
     style.id = 'racStyles';
     style.textContent = `
+      /* Prevent distracting bounce/flicker on page load & tab switches */
+      #asContent > div:not(.hidden),
+      main section:not(.hidden) {
+        animation: none !important;
+      }
+
       /* Admin Global Quick Control Bar */
       #racGlobalBar {
-        margin: 14px 0 16px;
+        margin: 10px 0 16px;
         padding: 12px 14px;
         border-radius: 16px;
         border: 1px solid #e2e8f0;
-        background: rgba(248, 250, 252, 0.9);
+        background: rgba(248, 250, 252, 0.94);
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -123,7 +145,7 @@
         display: inline-flex;
         align-items: center;
         gap: 4px;
-        transition: all 0.15s ease;
+        transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
       }
       .rac-chip.on {
         background: #ecfdf5;
@@ -135,7 +157,41 @@
         color: #b91c1c;
         border-color: #fecaca;
       }
+      .rac-chip.special {
+        background: #eef2ff;
+        color: #3730a3;
+        border-color: #c7d2fe;
+      }
+      .rac-chip.special.has-items {
+        background: #fef3c7;
+        color: #92400e;
+        border-color: #fcd34d;
+      }
+      body.fest-dark .rac-chip.on { background: rgba(6, 95, 70, 0.35); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.4); }
+      body.fest-dark .rac-chip.off { background: rgba(153, 27, 27, 0.35); color: #fca5a5; border-color: rgba(239, 68, 68, 0.4); }
+      body.fest-dark .rac-chip.special { background: rgba(67, 56, 202, 0.3); color: #c7d2fe; border-color: rgba(129, 140, 248, 0.4); }
       .rac-chip:hover { filter: brightness(0.95); }
+
+      .rac-approved-strip {
+        width: 100%;
+        margin-top: 4px;
+        font-size: 11px;
+        font-weight: 700;
+        color: #3730a3;
+        background: #eef2ff;
+        border: 1px solid #c7d2fe;
+        border-radius: 9px;
+        padding: 5px 9px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      body.fest-dark .rac-approved-strip {
+        background: rgba(49, 46, 129, 0.35);
+        color: #c7d2fe;
+        border-color: rgba(99, 102, 241, 0.4);
+      }
       .rac-note-pill {
         width: 100%;
         margin-top: 4px;
@@ -176,16 +232,8 @@
         margin-right: 6px;
         white-space: nowrap;
       }
-      .rac-stage-pill.stage {
-        background: #eef2ff;
-        color: #3730a3;
-        border-color: #c7d2fe;
-      }
-      .rac-stage-pill.nonstage {
-        background: #fef3c7;
-        color: #92400e;
-        border-color: #fde68a;
-      }
+      .rac-stage-pill.stage { background: #eef2ff; color: #3730a3; border-color: #c7d2fe; }
+      .rac-stage-pill.nonstage { background: #fef3c7; color: #92400e; border-color: #fde68a; }
 
       /* Access Control Modal */
       .rac-backdrop {
@@ -204,7 +252,7 @@
         background: #ffffff;
         color: #0f172a;
         width: 100%;
-        max-width: 490px;
+        max-width: 560px;
         max-height: 92vh;
         overflow-y: auto;
         border-radius: 20px;
@@ -221,10 +269,10 @@
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        padding: 13px 14px;
+        padding: 11px 14px;
         border: 1.5px solid #e2e8f0;
         border-radius: 14px;
-        margin-bottom: 10px;
+        margin-bottom: 9px;
       }
       body.fest-dark .rac-toggle-row {
         border-color: #334155;
@@ -260,6 +308,51 @@
       .rac-switch input:checked + .rac-slider { background: #059669; }
       .rac-switch input:checked + .rac-slider::before { transform: translateX(22px); }
 
+      /* Specific Item Approval Box inside Modal */
+      .rac-item-box {
+        margin: 12px 0;
+        padding: 13px;
+        border-radius: 14px;
+        border: 1.5px solid #c7d2fe;
+        background: rgba(238, 242, 255, 0.55);
+      }
+      body.fest-dark .rac-item-box {
+        background: rgba(30, 41, 59, 0.65);
+        border-color: rgba(99, 102, 241, 0.45);
+      }
+      .rac-item-list {
+        max-height: 205px;
+        overflow-y: auto;
+        margin-top: 8px;
+        border: 1px solid #e2e8f0;
+        border-radius: 11px;
+        background: #ffffff;
+        padding: 6px;
+      }
+      body.fest-dark .rac-item-list {
+        background: #0f172a;
+        border-color: #334155;
+      }
+      .rac-item-opt {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 7px 9px;
+        border-radius: 9px;
+        cursor: pointer;
+        font-size: 12.5px;
+        transition: background-color 0.12s;
+      }
+      .rac-item-opt:hover { background: rgba(79, 70, 229, 0.08); }
+      .rac-item-opt.checked { background: rgba(79, 70, 229, 0.12); font-weight: 700; }
+      .rac-mini-tag {
+        font-size: 10px;
+        font-weight: 800;
+        padding: 2px 6px;
+        border-radius: 6px;
+        white-space: nowrap;
+      }
+
       /* Team Portal Status Banner */
       #racTeamBanner {
         max-width: 1120px;
@@ -290,6 +383,7 @@
       }
       .rac-tp-badge.open { background: #dcfce7; color: #166534; }
       .rac-tp-badge.locked { background: #fee2e2; color: #991b1b; }
+      .rac-tp-badge.special { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
       .rac-locked-overlay-note {
         margin-top: 8px;
         padding: 9px 12px;
@@ -305,44 +399,235 @@
   }
 
   // =========================================================
-  // PART A: ADMIN PANEL (Teams Access Control + Stage/Non-Stage Items)
+  // SHARED FETCH HELPERS (Always fetch both Arts & Sports items)
   // =========================================================
+  const nativeFetch = window.fetch.bind(window);
+
+  async function fetchRest(endpoint) {
+    const baseUrl = typeof SUPABASE_URL !== 'undefined' ? SUPABASE_URL : (window.db && window.db.supabaseUrl);
+    const apiKey = typeof SUPABASE_KEY !== 'undefined' ? SUPABASE_KEY : (window.db && window.db.supabaseKey);
+    if (!baseUrl || !apiKey) return [];
+    const res = await nativeFetch(`${baseUrl}/rest/v1/${endpoint}`, {
+      headers: { apikey: apiKey, Authorization: 'Bearer ' + apiKey }
+    });
+    return res.ok ? res.json() : [];
+  }
+
   async function loadAdminCaches() {
     if (typeof db === 'undefined') return;
     try {
-      const [tRes, iRes] = await Promise.all([
+      const [tRes, iRows, cRows] = await Promise.all([
         db.from('teams').select('*'),
-        db.from('items').select('*')
+        fetchRest('items?select=*&wing=in.(Arts,Sports)&order=name.asc'),
+        fetchRest('categories?select=id,name,code')
       ]);
       if (Array.isArray(tRes.data)) {
         teamsCache = tRes.data;
         teamsById = {};
         tRes.data.forEach(t => { teamsById[String(t.id)] = t; });
       }
-      if (Array.isArray(iRes.data)) {
+      if (Array.isArray(iRows)) {
+        itemsList = iRows;
         itemsById = {};
-        iRes.data.forEach(it => { itemsById[String(it.id)] = it; });
+        iRows.forEach(it => { itemsById[String(it.id)] = it; });
+      }
+      if (Array.isArray(cRows)) {
+        catsById = {};
+        cRows.forEach(c => { catsById[String(c.id)] = c; });
       }
     } catch (_) {}
   }
 
+  // =========================================================
+  // PART A: ADMIN PANEL
+  // =========================================================
   function resolveTeamFromCard(cardEl, regBtn) {
+    // 1. Direct stored dataset ID (fastest & 100% reliable after button clone)
+    const directId = regBtn?.dataset?.racTeamId || cardEl?.dataset?.racTeamId;
+    if (directId && teamsById[directId]) return teamsById[directId];
+
+    // 2. Inspect onclick IDs on regBtn or delete button
     const btnOnclick = regBtn?.getAttribute('onclick') || '';
     const m1 = btnOnclick.match(/\(\s*['"]?([^'",)\s]+)['"]?/);
     if (m1 && teamsById[m1[1]]) return teamsById[m1[1]];
 
     const delBtn = Array.from(cardEl.querySelectorAll('button')).find(b =>
-      /deleteTeam/i.test(b.getAttribute('onclick') || '') || /^(Delete|ഡിലീറ്റ്)$/i.test(b.textContent.trim())
+      /deleteTeam|delTeam/i.test(b.getAttribute('onclick') || '') || /^(Delete|ഡിലീറ്റ്)$/i.test(b.textContent.trim())
     );
     const m2 = (delBtn?.getAttribute('onclick') || '').match(/\(\s*['"]?([^'",)\s]+)['"]?/);
     if (m2 && teamsById[m2[1]]) return teamsById[m2[1]];
 
-    const codeMatch = (cardEl.textContent || '').match(/Team Code:\s*([^\s\n]+)/i);
-    if (codeMatch) {
-      const code = codeMatch[1].trim().toUpperCase();
-      return teamsCache.find(t => String(t.code || '').toUpperCase() === code) || null;
+    // 3. Safe Team Code lookup inside leaf element (avoids concatenating "Edit" button text)
+    const codeNode = Array.from(cardEl.querySelectorAll('div, p, span')).find(el =>
+      !el.querySelector('button') && /Team Code:/i.test(el.textContent || '')
+    );
+    if (codeNode) {
+      const cm = codeNode.textContent.match(/Team Code:\s*([^\s\n]+)/i);
+      if (cm) {
+        const code = cm[1].trim().toUpperCase();
+        const found = teamsCache.find(t => String(t.code || '').toUpperCase() === code);
+        if (found) return found;
+      }
     }
+
+    // 4. Fallback: match team name in card title
+    const titleNode = Array.from(cardEl.querySelectorAll('h3, h4, div.font-bold, span.font-bold')).find(el =>
+      !el.querySelector('button') && el.textContent.trim().length > 0
+    );
+    if (titleNode) {
+      const nm = titleNode.textContent.trim().toUpperCase();
+      const found = teamsCache.find(t => String(t.name || '').trim().toUpperCase() === nm);
+      if (found) return found;
+    }
+
     return null;
+  }
+
+  function formatApprovedItemNames(ids) {
+    return ids.map(id => {
+      const it = itemsById[String(id)];
+      if (!it) return 'Item';
+      const cat = catsById[String(it.category_id)];
+      return cat ? `${it.name} (${cat.code || cat.name})` : it.name;
+    });
+  }
+
+  // Instantly renders or updates a single Team Card (zero lag, zero unnecessary redraws)
+  function renderSingleCard(card, targetBtn, team, force = false) {
+    const p = getTeamPerms(team);
+    const sig = JSON.stringify([p.stage, p.nonStage, p.students, p.allowedItems, p.note]);
+    if (!force && card.dataset.racSig === sig && card.querySelector('.rac-card-chips')) {
+      return;
+    }
+
+    card.dataset.racTeamId = String(team.id);
+    card.dataset.racSig = sig;
+    targetBtn.dataset.racTeamId = String(team.id);
+
+    const openCount = [p.stage, p.nonStage, p.students].filter(Boolean).length;
+    const hasApproved = p.allowedItems.length > 0;
+
+    targetBtn.classList.remove('rac-reg-all-open', 'rac-reg-partial', 'rac-reg-locked');
+    if (openCount === 3) {
+      targetBtn.classList.add('rac-reg-all-open');
+      targetBtn.textContent = '🔓 Reg Open';
+    } else if (openCount === 0 && !hasApproved) {
+      targetBtn.classList.add('rac-reg-locked');
+      targetBtn.textContent = '🔒 Reg Locked';
+    } else if (openCount === 0 && hasApproved) {
+      targetBtn.classList.add('rac-reg-partial');
+      targetBtn.textContent = `🎯 ${p.allowedItems.length} Item${p.allowedItems.length > 1 ? 's' : ''} Only`;
+    } else {
+      targetBtn.classList.add('rac-reg-partial');
+      targetBtn.textContent = '⚡ Partial Open';
+    }
+    targetBtn.title = 'Click to manage Stage, Non-Stage, Students & Specific Item approvals for ' + team.name;
+
+    let chips = card.querySelector('.rac-card-chips');
+    if (!chips) {
+      chips = document.createElement('div');
+      chips.className = 'rac-card-chips';
+      card.appendChild(chips);
+    }
+
+    const approvedNames = hasApproved ? formatApprovedItemNames(p.allowedItems) : [];
+
+    chips.innerHTML = `
+      <button type="button" class="rac-chip ${p.stage ? 'on' : 'off'}" data-field="stage" title="Click to toggle Stage registration">
+        ${p.stage ? '🎭 Stage: Open' : '🔒 Stage: Locked'}
+      </button>
+      <button type="button" class="rac-chip ${p.nonStage ? 'on' : 'off'}" data-field="nonStage" title="Click to toggle Non-Stage registration">
+        ${p.nonStage ? '✍️ Non-Stage: Open' : '🔒 Non-Stage: Locked'}
+      </button>
+      <button type="button" class="rac-chip ${p.students ? 'on' : 'off'}" data-field="students" title="Click to toggle Student Add/Replace">
+        ${p.students ? '👤 Students: Open' : '🔒 Students: Locked'}
+      </button>
+      <button type="button" class="rac-chip special ${hasApproved ? 'has-items' : ''}" data-action="specific" title="Approve specific item(s) only for sick student replacement">
+        ${hasApproved ? `🎯 Approved Items (${p.allowedItems.length})` : '🩺 Approve Specific Item'}
+      </button>
+      ${hasApproved ? `
+        <div class="rac-approved-strip">
+          <span style="overflow:hidden;text-overflow:ellipsis;">🎯 Allowed Only: ${esc(approvedNames.join(', '))}</span>
+          <button type="button" data-action="clear-approved" style="border:none;background:rgba(190,18,60,0.12);color:#be123c;font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:6px;cursor:pointer;flex-shrink:0;">✕ Clear</button>
+        </div>
+      ` : ''}
+      ${p.note ? `<div class="rac-note-pill">📌 ${esc(p.note)}</div>` : ''}
+    `;
+
+    // Instant optimistic toggle for Stage / Non-Stage / Students chips
+    chips.querySelectorAll('.rac-chip[data-field]').forEach(chipBtn => {
+      chipBtn.onclick = async e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const field = chipBtn.dataset.field;
+        const prev = getTeamPerms(team);
+        const next = Object.assign({}, prev, { [field]: !prev[field] });
+
+        // 1. Update UI IMMEDIATELY (zero refresh lag!)
+        const nextPayload = buildSyncPayload(team, next);
+        Object.assign(team, nextPayload);
+        teamsById[String(team.id)] = team;
+        renderSingleCard(card, targetBtn, team, true);
+
+        // 2. Save to Supabase in background (rollback if error)
+        try {
+          const { error } = await db.from('teams').update(nextPayload).eq('id', team.id);
+          if (error) throw error;
+          const labelMap = { stage: 'Stage', nonStage: 'Non-Stage', students: 'Students' };
+          notify(`${team.name} — ${labelMap[field]} ${next[field] ? 'Opened' : 'Locked'}!`);
+        } catch (err) {
+          const rollbackPayload = buildSyncPayload(team, prev);
+          Object.assign(team, rollbackPayload);
+          teamsById[String(team.id)] = team;
+          renderSingleCard(card, targetBtn, team, true);
+          notify('Error saving: ' + err.message, true);
+        }
+      };
+    });
+
+    // Open Specific Item Approval modal directly
+    const specBtn = chips.querySelector('[data-action="specific"]');
+    if (specBtn) {
+      specBtn.onclick = e => {
+        e.preventDefault();
+        e.stopPropagation();
+        openTeamAccessModal(team.id, true);
+      };
+    }
+
+    // Quick Clear Approved Items button
+    const clrBtn = chips.querySelector('[data-action="clear-approved"]');
+    if (clrBtn) {
+      clrBtn.onclick = async e => {
+        e.preventDefault();
+        e.stopPropagation();
+        const prev = getTeamPerms(team);
+        const next = Object.assign({}, prev, { allowedItems: [] });
+        const nextPayload = buildSyncPayload(team, next);
+        Object.assign(team, nextPayload);
+        teamsById[String(team.id)] = team;
+        renderSingleCard(card, targetBtn, team, true);
+        try {
+          const { error } = await db.from('teams').update(nextPayload).eq('id', team.id);
+          if (error) throw error;
+          notify(`Cleared specific approved items for ${team.name}.`);
+        } catch (err) {
+          Object.assign(team, buildSyncPayload(team, prev));
+          renderSingleCard(card, targetBtn, team, true);
+          notify('Error: ' + err.message, true);
+        }
+      };
+    }
+  }
+
+  function renderAllTeamCards(force = false) {
+    const sec = document.getElementById('section-teams');
+    if (!sec) return;
+    sec.querySelectorAll('[data-rac-bound="1"]').forEach(btn => {
+      const team = teamsById[btn.dataset.racTeamId];
+      const card = btn.closest('[data-rac-team-id]') || btn.closest('.bg-white, .rounded-xl, .rounded-2xl, .border');
+      if (team && card) renderSingleCard(card, btn, team, force);
+    });
   }
 
   async function saveTeamPermissions(team, perms) {
@@ -352,39 +637,57 @@
 
     Object.assign(team, payload);
     teamsById[String(team.id)] = team;
-    enhanceTeamCards();
+    renderAllTeamCards(true);
   }
 
   async function bulkUpdateAllTeams(patch, label) {
     if (!teamsCache.length) await loadAdminCaches();
     if (!teamsCache.length) { notify('No teams found.', true); return; }
 
+    // Optimistically update all cards immediately
+    const snapshots = teamsCache.map(t => ({ t, prev: getTeamPerms(t) }));
+    const updates = teamsCache.map(t => {
+      const cur = getTeamPerms(t);
+      const next = {
+        stage: patch.stage !== undefined ? patch.stage : cur.stage,
+        nonStage: patch.nonStage !== undefined ? patch.nonStage : cur.nonStage,
+        students: patch.students !== undefined ? patch.students : cur.students,
+        allowedItems: patch.allowedItems !== undefined ? patch.allowedItems : cur.allowedItems,
+        note: patch.note !== undefined ? patch.note : cur.note
+      };
+      const payload = buildSyncPayload(t, next);
+      Object.assign(t, payload);
+      return { t, payload };
+    });
+    renderAllTeamCards(true);
+
     try {
-      for (const t of teamsCache) {
-        const cur = getTeamPerms(t);
-        const next = {
-          stage: patch.stage !== undefined ? patch.stage : cur.stage,
-          nonStage: patch.nonStage !== undefined ? patch.nonStage : cur.nonStage,
-          students: patch.students !== undefined ? patch.students : cur.students,
-          note: patch.note !== undefined ? patch.note : cur.note
-        };
-        const payload = buildSyncPayload(t, next);
-        const { error } = await db.from('teams').update(payload).eq('id', t.id);
-        if (error) throw error;
-        Object.assign(t, payload);
-      }
-      enhanceTeamCards();
+      await Promise.all(
+        updates.map(async ({ t, payload }) => {
+          const { error } = await db.from('teams').update(payload).eq('id', t.id);
+          if (error) throw error;
+        })
+      );
       notify(label + ' applied to all teams!');
     } catch (err) {
+      snapshots.forEach(({ t, prev }) => Object.assign(t, buildSyncPayload(t, prev)));
+      renderAllTeamCards(true);
       notify('Error: ' + err.message, true);
     }
   }
 
-  function openTeamAccessModal(teamId) {
+  // Modal with Stage / Non-Stage / Students + Specific Approved Item Picker
+  async function openTeamAccessModal(teamId, focusItems = false) {
     const team = teamsById[String(teamId)];
     if (!team) { notify('Team not found.', true); return; }
 
+    if (!itemsList.length) await loadAdminCaches();
+
     const p = getTeamPerms(team);
+    const selectedSet = new Set(p.allowedItems.map(String));
+    const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
+    let modalWingFilter = activeWing;
+
     document.getElementById('racModalWrap')?.remove();
 
     const wrap = document.createElement('div');
@@ -404,16 +707,16 @@
         </div>
 
         <!-- Quick Presets -->
-        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;">
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">
           <button type="button" id="racPresetAllOpen" class="rac-gbtn open">✅ Open All</button>
-          <button type="button" id="racPresetReplace" class="rac-gbtn" style="background:#eef2ff;color:#3730a3;border-color:#c7d2fe;">🩺 Sick Student Replace (Stage + Students)</button>
+          <button type="button" id="racPresetSpecific" class="rac-gbtn" style="background:#eef2ff;color:#3730a3;border-color:#c7d2fe;">🩺 Sick Replace (Specific Item Only)</button>
           <button type="button" id="racPresetAllLock" class="rac-gbtn lock">🔒 Lock All</button>
         </div>
 
         <div class="rac-toggle-row">
           <div>
-            <div style="font-weight:800;font-size:13.5px;">🎭 Stage Registration</div>
-            <div style="font-size:11.5px;opacity:0.75;">Allow registering or replacing participants in Stage items</div>
+            <div style="font-weight:800;font-size:13px;">🎭 All Stage Items</div>
+            <div style="font-size:11px;opacity:0.75;">Open or lock ALL Stage items for ${esc(team.name)}</div>
           </div>
           <label class="rac-switch">
             <input id="racSwStage" type="checkbox" ${p.stage ? 'checked' : ''} />
@@ -423,8 +726,8 @@
 
         <div class="rac-toggle-row">
           <div>
-            <div style="font-weight:800;font-size:13.5px;">✍️ Non-Stage Registration</div>
-            <div style="font-size:11.5px;opacity:0.75;">Allow registering or replacing participants in Non-Stage items</div>
+            <div style="font-weight:800;font-size:13px;">✍️ All Non-Stage Items</div>
+            <div style="font-size:11px;opacity:0.75;">Open or lock ALL Non-Stage items for ${esc(team.name)}</div>
           </div>
           <label class="rac-switch">
             <input id="racSwNonStage" type="checkbox" ${p.nonStage ? 'checked' : ''} />
@@ -434,8 +737,8 @@
 
         <div class="rac-toggle-row">
           <div>
-            <div style="font-weight:800;font-size:13.5px;">👤 Student List (Add / Replace)</div>
-            <div style="font-size:11.5px;opacity:0.75;">Allow adding a replacement student (e.g. sick participant)</div>
+            <div style="font-weight:800;font-size:13px;">👤 Student List (Add / Replace)</div>
+            <div style="font-size:11px;opacity:0.75;">Turn ON if the replacement student is not yet in the student list</div>
           </div>
           <label class="rac-switch">
             <input id="racSwStudents" type="checkbox" ${p.students ? 'checked' : ''} />
@@ -443,12 +746,38 @@
           </label>
         </div>
 
-        <div style="margin:12px 0 14px;">
+        <!-- SPECIFIC APPROVED ITEMS FOR REPLACEMENT -->
+        <div class="rac-item-box" id="racSpecificItemBox">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:800;font-size:13px;">🎯 Approve Specific Item(s) Only (Sick Student Replacement)</div>
+              <div style="font-size:11px;opacity:0.8;">Even if Stage &amp; Non-Stage are LOCKED above, the team can edit ONLY the ticked item(s) below.</div>
+            </div>
+            <span id="racSelCountBadge" style="font-size:11px;font-weight:800;padding:3px 9px;border-radius:999px;background:#4f46e5;color:#fff;">
+              Selected: ${selectedSet.size}
+            </span>
+          </div>
+
+          <div style="display:flex;gap:6px;margin-top:9px;flex-wrap:wrap;align-items:center;">
+            <input id="racItemSearch" type="text" placeholder="Search item name or category..."
+              style="flex:1;min-width:160px;border:1.5px solid #cbd5e1;border-radius:9px;padding:6px 10px;font-size:12px;" />
+            <div style="display:flex;gap:4px;">
+              <button type="button" class="rac-gbtn" data-wflt="Arts" style="padding:5px 8px;font-size:11px;">🎨 Arts</button>
+              <button type="button" class="rac-gbtn" data-wflt="Sports" style="padding:5px 8px;font-size:11px;">⚽ Sports</button>
+              <button type="button" class="rac-gbtn" data-wflt="All" style="padding:5px 8px;font-size:11px;">All</button>
+            </div>
+            <button type="button" id="racClearItemsBtn" class="rac-gbtn lock" style="padding:5px 8px;font-size:11px;">Clear</button>
+          </div>
+
+          <div id="racItemChecklist" class="rac-item-list"></div>
+        </div>
+
+        <div style="margin:10px 0 14px;">
           <label style="display:block;font-size:12px;font-weight:700;margin-bottom:5px;opacity:0.85;">
-            Note for Team Leader (Optional)
+            Admin Message for Team Leader (Optional)
           </label>
           <input id="racNoteInput" type="text" value="${esc(p.note)}"
-            placeholder="e.g. Opened for sick student replacement until 4 PM"
+            placeholder="e.g. Approved replacement for Oppana only (Sick participant)"
             style="width:100%;border:1.5px solid #cbd5e1;border-radius:11px;padding:9px 12px;font-size:13px;box-sizing:border-box;" />
         </div>
 
@@ -470,6 +799,93 @@
     const swN = document.getElementById('racSwNonStage');
     const swP = document.getElementById('racSwStudents');
     const noteInp = document.getElementById('racNoteInput');
+    const searchInp = document.getElementById('racItemSearch');
+    const listBox = document.getElementById('racItemChecklist');
+    const countBadge = document.getElementById('racSelCountBadge');
+
+    function updateWingFilterButtons() {
+      wrap.querySelectorAll('[data-wflt]').forEach(b => {
+        const active = b.dataset.wflt === modalWingFilter;
+        b.style.background = active ? '#4f46e5' : '';
+        b.style.color = active ? '#ffffff' : '';
+        b.style.borderColor = active ? '#4f46e5' : '';
+      });
+    }
+
+    function renderChecklist() {
+      const q = (searchInp.value || '').trim().toLowerCase();
+      const filtered = itemsList.filter(it => {
+        const w = it.wing || 'Arts';
+        if (modalWingFilter !== 'All' && w !== modalWingFilter) return false;
+        if (!q) return true;
+        const cat = catsById[String(it.category_id)];
+        const hay = `${it.name || ''} ${cat ? cat.name : ''} ${cat ? cat.code : ''} ${it.stage_type || ''}`.toLowerCase();
+        return hay.includes(q);
+      });
+
+      // Keep checked items at the top for quick visibility
+      filtered.sort((a, b) => {
+        const ac = selectedSet.has(String(a.id)) ? 0 : 1;
+        const bc = selectedSet.has(String(b.id)) ? 0 : 1;
+        if (ac !== bc) return ac - bc;
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      });
+
+      countBadge.textContent = 'Selected: ' + selectedSet.size;
+
+      if (filtered.length === 0) {
+        listBox.innerHTML = `<div style="text-align:center;padding:16px;font-size:12px;opacity:0.7;">No competition items found. Add items in "4. Items" first.</div>`;
+        return;
+      }
+
+      listBox.innerHTML = filtered.map(it => {
+        const idStr = String(it.id);
+        const checked = selectedSet.has(idStr);
+        const cat = catsById[String(it.category_id)];
+        const isNonStage = it.stage_type === 'Non-Stage';
+        const isSports = (it.wing || 'Arts') === 'Sports';
+        return `
+          <label class="rac-item-opt ${checked ? 'checked' : ''}">
+            <input type="checkbox" value="${esc(idStr)}" ${checked ? 'checked' : ''} style="width:16px;height:16px;accent-color:#4f46e5;cursor:pointer;flex-shrink:0;" />
+            <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+              ${esc(it.name)}
+              ${cat ? `<span style="opacity:0.65;font-size:11px;"> (${esc(cat.code || cat.name)})</span>` : ''}
+            </span>
+            <span class="rac-mini-tag" style="background:${isNonStage ? '#fef3c7' : '#eef2ff'};color:${isNonStage ? '#92400e' : '#3730a3'};">
+              ${isNonStage ? 'Non-Stage' : 'Stage'}
+            </span>
+            <span class="rac-mini-tag" style="background:${isSports ? '#dcfce7' : '#f3e8ff'};color:${isSports ? '#065f46' : '#6b21a8'};">
+              ${isSports ? '⚽' : '🎨'}
+            </span>
+          </label>
+        `;
+      }).join('');
+
+      listBox.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+        cb.addEventListener('change', () => {
+          if (cb.checked) selectedSet.add(cb.value);
+          else selectedSet.delete(cb.value);
+          cb.closest('.rac-item-opt')?.classList.toggle('checked', cb.checked);
+          countBadge.textContent = 'Selected: ' + selectedSet.size;
+        });
+      });
+    }
+
+    updateWingFilterButtons();
+    renderChecklist();
+
+    searchInp.addEventListener('input', renderChecklist);
+    wrap.querySelectorAll('[data-wflt]').forEach(b => {
+      b.onclick = () => {
+        modalWingFilter = b.dataset.wflt;
+        updateWingFilterButtons();
+        renderChecklist();
+      };
+    });
+    document.getElementById('racClearItemsBtn').onclick = () => {
+      selectedSet.clear();
+      renderChecklist();
+    };
 
     wrap.addEventListener('click', e => { if (e.target === wrap) wrap.remove(); });
     document.getElementById('racCloseX').onclick = () => wrap.remove();
@@ -477,15 +893,26 @@
 
     document.getElementById('racPresetAllOpen').onclick = () => {
       swS.checked = true; swN.checked = true; swP.checked = true;
+      selectedSet.clear();
+      renderChecklist();
     };
-    document.getElementById('racPresetReplace').onclick = () => {
-      swS.checked = true; swN.checked = false; swP.checked = true;
-      if (!noteInp.value.trim()) noteInp.value = 'Special access opened for student replacement';
+    document.getElementById('racPresetSpecific').onclick = () => {
+      swS.checked = false;
+      swN.checked = false;
+      swP.checked = true;
+      if (!noteInp.value.trim()) noteInp.value = 'Special approval for replacement in selected item(s) only';
+      searchInp.focus();
     };
     document.getElementById('racPresetAllLock').onclick = () => {
       swS.checked = false; swN.checked = false; swP.checked = false;
+      selectedSet.clear();
       noteInp.value = '';
+      renderChecklist();
     };
+
+    if (focusItems) {
+      setTimeout(() => searchInp.focus(), 80);
+    }
 
     document.getElementById('racSaveAccessBtn').onclick = async function () {
       this.disabled = true;
@@ -495,6 +922,7 @@
           stage: swS.checked,
           nonStage: swN.checked,
           students: swP.checked,
+          allowedItems: Array.from(selectedSet),
           note: noteInp.value
         });
         wrap.remove();
@@ -507,42 +935,46 @@
     };
   }
 
-  function mountGlobalTeamsBar() {
+  function mountGlobalTeamsBar(teamsGridEl) {
     const sec = document.getElementById('section-teams');
-    if (!sec || document.getElementById('racGlobalBar')) return;
+    if (!sec) return;
 
-    const bar = document.createElement('div');
-    bar.id = 'racGlobalBar';
-    bar.innerHTML = `
-      <span class="rac-global-title">⚡ Quick Control (All Teams):</span>
-      <div class="rac-global-actions">
-        <button type="button" class="rac-gbtn open" id="racOpenStageAll">🎭 Open Stage (All)</button>
-        <button type="button" class="rac-gbtn lock" id="racLockStageAll">🔒 Lock Stage (All)</button>
-        <button type="button" class="rac-gbtn open" id="racOpenNonStageAll">✍️ Open Non-Stage (All)</button>
-        <button type="button" class="rac-gbtn lock" id="racLockNonStageAll">🔒 Lock Non-Stage (All)</button>
-        <button type="button" class="rac-gbtn open" id="racOpenStuAll">👤 Open Students (All)</button>
-        <button type="button" class="rac-gbtn lock" id="racLockEverythingAll">⛔ Lock All Teams</button>
-      </div>
-    `;
+    let bar = document.getElementById('racGlobalBar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'racGlobalBar';
+      bar.innerHTML = `
+        <span class="rac-global-title">⚡ Quick Control (All Teams):</span>
+        <div class="rac-global-actions">
+          <button type="button" class="rac-gbtn open" id="racOpenStageAll">🎭 Open Stage (All)</button>
+          <button type="button" class="rac-gbtn lock" id="racLockStageAll">🔒 Lock Stage (All)</button>
+          <button type="button" class="rac-gbtn open" id="racOpenNonStageAll">✍️ Open Non-Stage (All)</button>
+          <button type="button" class="rac-gbtn lock" id="racLockNonStageAll">🔒 Lock Non-Stage (All)</button>
+          <button type="button" class="rac-gbtn open" id="racOpenStuAll">👤 Open Students (All)</button>
+          <button type="button" class="rac-gbtn lock" id="racLockEverythingAll">⛔ Lock All Teams</button>
+        </div>
+      `;
 
-    // Place neatly between the Add Team form and the Teams Grid
-    const formOrTop = sec.querySelector('form') || sec.querySelector('.grid');
-    if (formOrTop && formOrTop.parentNode === sec) {
-      formOrTop.insertAdjacentElement('afterend', bar);
-    } else {
-      sec.appendChild(bar);
-    }
-
-    document.getElementById('racOpenStageAll').onclick = () => bulkUpdateAllTeams({ stage: true }, '🎭 Stage Registration Opened');
-    document.getElementById('racLockStageAll').onclick = () => bulkUpdateAllTeams({ stage: false }, '🔒 Stage Registration Locked');
-    document.getElementById('racOpenNonStageAll').onclick = () => bulkUpdateAllTeams({ nonStage: true }, '✍️ Non-Stage Registration Opened');
-    document.getElementById('racLockNonStageAll').onclick = () => bulkUpdateAllTeams({ nonStage: false }, '🔒 Non-Stage Registration Locked');
-    document.getElementById('racOpenStuAll').onclick = () => bulkUpdateAllTeams({ students: true }, '👤 Student Add/Replace Opened');
-    document.getElementById('racLockEverythingAll').onclick = () => {
-      if (confirm('Lock Stage, Non-Stage & Student Registration for ALL teams? (You can still open any single team individually afterwards.)')) {
-        bulkUpdateAllTeams({ stage: false, nonStage: false, students: false, note: '' }, '⛔ All Teams Locked');
+      // Place cleanly ABOVE the team cards grid (never at the bottom)
+      if (teamsGridEl && teamsGridEl.parentNode) {
+        teamsGridEl.parentNode.insertBefore(bar, teamsGridEl);
+      } else {
+        sec.appendChild(bar);
       }
-    };
+
+      document.getElementById('racOpenStageAll').onclick = () => bulkUpdateAllTeams({ stage: true }, '🎭 Stage Registration Opened');
+      document.getElementById('racLockStageAll').onclick = () => bulkUpdateAllTeams({ stage: false }, '🔒 Stage Registration Locked');
+      document.getElementById('racOpenNonStageAll').onclick = () => bulkUpdateAllTeams({ nonStage: true }, '✍️ Non-Stage Registration Opened');
+      document.getElementById('racLockNonStageAll').onclick = () => bulkUpdateAllTeams({ nonStage: false }, '🔒 Non-Stage Registration Locked');
+      document.getElementById('racOpenStuAll').onclick = () => bulkUpdateAllTeams({ students: true }, '👤 Student Add/Replace Opened');
+      document.getElementById('racLockEverythingAll').onclick = () => {
+        if (confirm('Lock Stage, Non-Stage, Students & clear all special approvals for ALL teams?')) {
+          bulkUpdateAllTeams({ stage: false, nonStage: false, students: false, allowedItems: [], note: '' }, '⛔ All Teams Locked');
+        }
+      };
+    } else if (teamsGridEl && teamsGridEl.parentNode && bar.nextElementSibling !== teamsGridEl) {
+      teamsGridEl.parentNode.insertBefore(bar, teamsGridEl);
+    }
   }
 
   let isEnhancingAdmin = false;
@@ -554,19 +986,21 @@
     isEnhancingAdmin = true;
 
     try {
-      mountGlobalTeamsBar();
-
       const regButtons = Array.from(sec.querySelectorAll('button')).filter(b =>
-        /Reg\s*(Open|Locked)|Partial Access|രജിസ്ട്രേഷൻ/i.test(b.textContent || '')
+        b.dataset.racBound === '1' ||
+        /Reg\s*(Open|Locked)|Partial\s*(Open|Access)|Item(s)?\s*Only|രജിസ്ട്രേഷൻ/i.test(b.textContent || '')
       );
 
+      let firstTeamsGrid = null;
+
       regButtons.forEach(btn => {
-        const card = btn.closest('.bg-white, .rounded-xl, .rounded-2xl, .border');
+        const card = btn.closest('[data-rac-team-id]') || btn.closest('.bg-white, .rounded-xl, .rounded-2xl, .border');
         if (!card) return;
+        if (!firstTeamsGrid && card.parentElement) firstTeamsGrid = card.parentElement;
+
         const team = resolveTeamFromCard(card, btn);
         if (!team) return;
 
-        // Replace native button once so old toggleTeamLock onclick never fires
         let targetBtn = btn;
         if (btn.dataset.racBound !== '1') {
           const clone = btn.cloneNode(true);
@@ -578,78 +1012,25 @@
           targetBtn.addEventListener('click', e => {
             e.preventDefault();
             e.stopPropagation();
-            openTeamAccessModal(team.id);
+            openTeamAccessModal(team.id, false);
           });
         }
 
-        const p = getTeamPerms(team);
-        const openCount = [p.stage, p.nonStage, p.students].filter(Boolean).length;
-
-        targetBtn.classList.remove('rac-reg-all-open', 'rac-reg-partial', 'rac-reg-locked');
-        if (openCount === 3) {
-          targetBtn.classList.add('rac-reg-all-open');
-          targetBtn.textContent = '🔓 Reg Open';
-        } else if (openCount === 0) {
-          targetBtn.classList.add('rac-reg-locked');
-          targetBtn.textContent = '🔒 Reg Locked';
-        } else {
-          targetBtn.classList.add('rac-reg-partial');
-          targetBtn.textContent = '⚡ Partial Open';
-        }
-        targetBtn.title = 'Click to configure Stage / Non-Stage / Student access for ' + team.name;
-
-        // Render 3 quick-toggle pills at the bottom of the card
-        let chips = card.querySelector('.rac-card-chips');
-        if (!chips) {
-          chips = document.createElement('div');
-          chips.className = 'rac-card-chips';
-          card.appendChild(chips);
-        }
-
-        chips.innerHTML = `
-          <button type="button" class="rac-chip ${p.stage ? 'on' : 'off'}" data-field="stage" title="Click to toggle Stage registration for ${esc(team.name)}">
-            ${p.stage ? '🎭 Stage: Open' : '🔒 Stage: Locked'}
-          </button>
-          <button type="button" class="rac-chip ${p.nonStage ? 'on' : 'off'}" data-field="nonStage" title="Click to toggle Non-Stage registration for ${esc(team.name)}">
-            ${p.nonStage ? '✍️ Non-Stage: Open' : '🔒 Non-Stage: Locked'}
-          </button>
-          <button type="button" class="rac-chip ${p.students ? 'on' : 'off'}" data-field="students" title="Click to toggle Student Add/Replace for ${esc(team.name)}">
-            ${p.students ? '👤 Students: Open' : '🔒 Students: Locked'}
-          </button>
-          ${p.note ? `<div class="rac-note-pill">📌 ${esc(p.note)}</div>` : ''}
-        `;
-
-        chips.querySelectorAll('.rac-chip').forEach(chipBtn => {
-          chipBtn.onclick = async e => {
-            e.preventDefault();
-            e.stopPropagation();
-            const field = chipBtn.dataset.field;
-            const cur = getTeamPerms(team);
-            cur[field] = !cur[field];
-            chipBtn.disabled = true;
-            try {
-              await saveTeamPermissions(team, cur);
-              const labelMap = { stage: 'Stage', nonStage: 'Non-Stage', students: 'Student List' };
-              notify(`${team.name} — ${labelMap[field]} ${cur[field] ? 'Opened' : 'Locked'}!`);
-            } catch (err) {
-              notify('Error: ' + err.message, true);
-              chipBtn.disabled = false;
-            }
-          };
-        });
+        renderSingleCard(card, targetBtn, team, false);
       });
+
+      mountGlobalTeamsBar(firstTeamsGrid);
     } finally {
       isEnhancingAdmin = false;
     }
   }
 
-  // Inject Stage / Non-Stage selector in 4. Items form + 1-click toggle pill on each item row
+  // Stage / Non-Stage selector & 1-click pill in 4. Items
   function enhanceItemsSection() {
     if (!isAdmin) return;
     const sec = document.getElementById('section-items');
     if (!sec) return;
 
-    // 1. Add Stage / Non-Stage dropdown to Add Item form
     if (!document.getElementById('racItemStageType')) {
       const typeSel = Array.from(sec.querySelectorAll('select')).find(s =>
         Array.from(s.options).some(o => o.value === 'Individual')
@@ -667,7 +1048,6 @@
       }
     }
 
-    // 2. Add 1-click Stage / Non-Stage pill on each item row
     const delBtns = Array.from(sec.querySelectorAll('button')).filter(b =>
       /deleteItem/i.test(b.getAttribute('onclick') || '') || /^(Delete|ഡിലീറ്റ്)$/i.test(b.textContent.trim())
     );
@@ -675,8 +1055,7 @@
     delBtns.forEach(delBtn => {
       const m = (delBtn.getAttribute('onclick') || '').match(/\(\s*['"]?([^'",)\s]+)['"]?/);
       if (!m) return;
-      const itemId = m[1];
-      const item = itemsById[String(itemId)];
+      const item = itemsById[String(m[1])];
       if (!item) return;
 
       const row = delBtn.closest('tr, li, .flex');
@@ -684,6 +1063,8 @@
 
       let pill = row.querySelector('.rac-stage-pill');
       const isNonStage = item.stage_type === 'Non-Stage';
+      const targetSig = isNonStage ? 'Non-Stage' : 'Stage';
+      if (pill && pill.dataset.racSig === targetSig) return;
 
       if (!pill) {
         pill = document.createElement('button');
@@ -692,6 +1073,7 @@
         host.parentElement.insertBefore(pill, host);
       }
 
+      pill.dataset.racSig = targetSig;
       pill.className = 'rac-stage-pill ' + (isNonStage ? 'nonstage' : 'stage');
       pill.textContent = isNonStage ? '✍️ Non-Stage' : '🎭 Stage';
       pill.title = 'Click to switch between Stage and Non-Stage';
@@ -699,75 +1081,69 @@
       pill.onclick = async e => {
         e.preventDefault();
         e.stopPropagation();
-        const nextType = item.stage_type === 'Non-Stage' ? 'Stage' : 'Non-Stage';
-        pill.disabled = true;
+        const prevType = item.stage_type === 'Non-Stage' ? 'Non-Stage' : 'Stage';
+        const nextType = prevType === 'Non-Stage' ? 'Stage' : 'Non-Stage';
+
+        // Optimistic instant flip
+        item.stage_type = nextType;
+        pill.dataset.racSig = nextType;
+        pill.className = 'rac-stage-pill ' + (nextType === 'Non-Stage' ? 'nonstage' : 'stage');
+        pill.textContent = nextType === 'Non-Stage' ? '✍️ Non-Stage' : '🎭 Stage';
+
         try {
           const { error } = await db.from('items').update({ stage_type: nextType }).eq('id', item.id);
           if (error) throw error;
-          item.stage_type = nextType;
-          itemsById[String(item.id)] = item;
-          enhanceItemsSection();
           notify(`"${item.name}" switched to ${nextType}!`);
         } catch (err) {
+          item.stage_type = prevType;
+          enhanceItemsSection();
           notify('Error: ' + err.message, true);
-          pill.disabled = false;
         }
       };
     });
   }
 
   // =========================================================
-  // PART B: TEAM LEADER PORTAL (Enforce Stage, Non-Stage & Student Locks)
+  // PART B: TEAM LEADER PORTAL (Enforce Stage, Non-Stage, Students & Specific Approved Items)
   // =========================================================
   async function loadTeamPortalData() {
-    const baseUrl = typeof SUPABASE_URL !== 'undefined' ? SUPABASE_URL : (window.db && window.db.supabaseUrl);
-    const apiKey = typeof SUPABASE_KEY !== 'undefined' ? SUPABASE_KEY : (window.db && window.db.supabaseKey);
-    if (!baseUrl || !apiKey) return;
-    const headers = { apikey: apiKey, Authorization: 'Bearer ' + apiKey };
-
     try {
-      const [tRes, iRes, rRes] = await Promise.all([
-        nativeFetch(`${baseUrl}/rest/v1/teams?select=*`, { headers }),
-        nativeFetch(`${baseUrl}/rest/v1/items?select=*`, { headers }),
-        nativeFetch(`${baseUrl}/rest/v1/registrations?select=id,item_id,team_id,participant_id`, { headers })
+      const [tRows, iRows, cRows, rRows] = await Promise.all([
+        fetchRest('teams?select=*'),
+        fetchRest('items?select=*&wing=in.(Arts,Sports)&order=name.asc'),
+        fetchRest('categories?select=id,name,code'),
+        fetchRest('registrations?select=id,item_id,team_id,participant_id&wing=in.(Arts,Sports)')
       ]);
-      if (tRes.ok) {
-        const rows = await tRes.json();
-        if (Array.isArray(rows)) {
-          teamsCache = rows;
-          teamsById = {};
-          rows.forEach(t => { teamsById[String(t.id)] = t; });
-        }
+      if (Array.isArray(tRows)) {
+        teamsCache = tRows;
+        teamsById = {};
+        tRows.forEach(t => { teamsById[String(t.id)] = t; });
       }
-      if (iRes.ok) {
-        const rows = await iRes.json();
-        if (Array.isArray(rows)) {
-          itemsById = {};
-          rows.forEach(it => { itemsById[String(it.id)] = it; });
-        }
+      if (Array.isArray(iRows)) {
+        itemsList = iRows;
+        itemsById = {};
+        iRows.forEach(it => { itemsById[String(it.id)] = it; });
       }
-      if (rRes.ok) {
-        const rows = await rRes.json();
-        if (Array.isArray(rows)) {
-          regsById = {};
-          rows.forEach(r => { regsById[String(r.id)] = r; });
-        }
+      if (Array.isArray(cRows)) {
+        catsById = {};
+        cRows.forEach(c => { catsById[String(c.id)] = c; });
+      }
+      if (Array.isArray(rRows)) {
+        regsById = {};
+        rRows.forEach(r => { regsById[String(r.id)] = r; });
       }
     } catch (_) {}
   }
 
   function detectLoggedInTeam() {
-    // 1. Captured from login fetch or saved in sessionStorage
     const savedId = sessionStorage.getItem('rac_active_team_id');
     if (savedId && teamsById[savedId]) return teamsById[savedId];
 
-    // 2. Check common global variables
     const globals = [window.currentTeam, window.loggedTeam, window.activeTeam, window.team];
     for (const g of globals) {
       if (g && g.id && teamsById[String(g.id)]) return teamsById[String(g.id)];
     }
 
-    // 3. Scan sessionStorage / localStorage for team JSON
     for (const store of [sessionStorage, localStorage]) {
       try {
         for (let i = 0; i < store.length; i++) {
@@ -782,7 +1158,6 @@
       } catch (_) {}
     }
 
-    // 4. Check visible dashboard heading for Team Name / Code
     const loginVisible = document.querySelector('input[type="password"]')?.offsetParent !== null;
     if (!loginVisible && teamsCache.length > 0) {
       const headerTxt = (document.querySelector('header, nav, h1, h2')?.textContent || '').toUpperCase();
@@ -803,36 +1178,44 @@
     activeTeam = team;
     sessionStorage.setItem('rac_active_team_id', String(team.id));
 
-    // Only mount banner after login (when password input is hidden)
     const pwdInp = document.querySelector('input[type="password"]');
     if (pwdInp && pwdInp.offsetParent !== null) return;
 
     const p = getTeamPerms(team);
+    const hasApproved = p.allowedItems.length > 0;
+    const approvedNames = hasApproved ? formatApprovedItemNames(p.allowedItems) : [];
 
-    // 1. Mount / Update Live Access Status Banner
+    // 1. Status Banner
     let banner = document.getElementById('racTeamBanner');
     if (!banner) {
       banner = document.createElement('div');
       banner.id = 'racTeamBanner';
       const header = document.querySelector('header') || document.getElementById('festWingSwitcherBar');
-      if (header && header.parentNode) {
-        header.parentNode.insertBefore(banner, header.nextSibling);
-      } else {
-        document.body.insertBefore(banner, document.body.firstChild);
-      }
+      if (header && header.parentNode) header.parentNode.insertBefore(banner, header.nextSibling);
+      else document.body.insertBefore(banner, document.body.firstChild);
     }
 
-    banner.innerHTML = `
-      <div class="rac-tp-grid">
-        <span style="font-size:12.5px;font-weight:800;margin-right:4px;">📋 ${esc(team.name)} Portal Access:</span>
-        <span class="rac-tp-badge ${p.stage ? 'open' : 'locked'}">${p.stage ? '🎭 Stage: OPEN' : '🔒 Stage: LOCKED'}</span>
-        <span class="rac-tp-badge ${p.nonStage ? 'open' : 'locked'}">${p.nonStage ? '✍️ Non-Stage: OPEN' : '🔒 Non-Stage: LOCKED'}</span>
-        <span class="rac-tp-badge ${p.students ? 'open' : 'locked'}">${p.students ? '👤 Students: OPEN' : '🔒 Students: LOCKED'}</span>
-      </div>
-      ${p.note ? `<div style="margin-top:8px;font-size:12px;font-weight:700;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:6px 10px;">📌 Admin Message: ${esc(p.note)}</div>` : ''}
-    `;
+    const bannerSig = JSON.stringify([team.id, p.stage, p.nonStage, p.students, approvedNames, p.note]);
+    if (banner.dataset.racSig !== bannerSig) {
+      banner.dataset.racSig = bannerSig;
+      banner.innerHTML = `
+        <div class="rac-tp-grid">
+          <span style="font-size:12.5px;font-weight:800;margin-right:4px;">📋 ${esc(team.name)} Portal Access:</span>
+          <span class="rac-tp-badge ${p.stage ? 'open' : 'locked'}">${p.stage ? '🎭 Stage: OPEN' : '🔒 Stage: LOCKED'}</span>
+          <span class="rac-tp-badge ${p.nonStage ? 'open' : 'locked'}">${p.nonStage ? '✍️ Non-Stage: OPEN' : '🔒 Non-Stage: LOCKED'}</span>
+          <span class="rac-tp-badge ${p.students ? 'open' : 'locked'}">${p.students ? '👤 Students: OPEN' : '🔒 Students: LOCKED'}</span>
+          ${hasApproved ? `<span class="rac-tp-badge special">🎯 Approved Items: ${p.allowedItems.length}</span>` : ''}
+        </div>
+        ${hasApproved ? `
+          <div style="margin-top:8px;font-size:12px;font-weight:700;color:#3730a3;background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;padding:7px 11px;">
+            🎯 <strong>Admin Approved for Change / Replacement:</strong> ${esc(approvedNames.join('  •  '))}
+          </div>
+        ` : ''}
+        ${p.note ? `<div style="margin-top:8px;font-size:12px;font-weight:700;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:6px 10px;">📌 Admin Message: ${esc(p.note)}</div>` : ''}
+      `;
+    }
 
-    // 2. Tag & Lock/Unlock Stage vs Non-Stage options in Item Dropdowns
+    // 2. Lock / Unlock Item Dropdown Options (Honoring Specific Approved Items!)
     document.querySelectorAll('select').forEach(sel => {
       let hasItems = false;
       Array.from(sel.options).forEach(opt => {
@@ -840,16 +1223,20 @@
         if (!it) return;
         hasItems = true;
         const st = it.stage_type === 'Non-Stage' ? 'Non-Stage' : 'Stage';
-        const allowed = st === 'Non-Stage' ? p.nonStage : p.stage;
+        const generalAllowed = st === 'Non-Stage' ? p.nonStage : p.stage;
+        const specificallyApproved = p.allowedItems.includes(String(it.id));
+        const allowed = generalAllowed || specificallyApproved;
 
         if (!opt.dataset.racOrigLabel) {
           opt.dataset.racOrigLabel = opt.textContent;
         }
         const tag = st === 'Non-Stage' ? '[Non-Stage]' : '[Stage]';
-        opt.disabled = !allowed;
-        opt.textContent = allowed
-          ? `${tag} ${opt.dataset.racOrigLabel}`
-          : `🔒 ${tag} ${opt.dataset.racOrigLabel} (Locked)`;
+        const nextText = (specificallyApproved && !generalAllowed)
+          ? `🎯 [Approved] ${opt.dataset.racOrigLabel}`
+          : (allowed ? `${tag} ${opt.dataset.racOrigLabel}` : `🔒 ${tag} ${opt.dataset.racOrigLabel} (Locked)`);
+
+        if (opt.disabled !== !allowed) opt.disabled = !allowed;
+        if (opt.textContent !== nextText) opt.textContent = nextText;
       });
 
       if (hasItems && sel.selectedIndex >= 0 && sel.options[sel.selectedIndex]?.disabled) {
@@ -857,43 +1244,58 @@
       }
     });
 
-    // 3. Disable Add Participant controls if Student Editing is locked
-    if (!p.students) {
-      const partHeading = Array.from(document.querySelectorAll('h2, h3, h4')).find(h =>
-        /Add New Participant|Participant|മത്സരാർത്ഥി/i.test(h.textContent || '') &&
-        !/Program Registration|പ്രോഗ്രാം/i.test(h.textContent || '')
-      );
-      const partCard = partHeading?.closest('section, .bg-white, .rounded-xl, .rounded-2xl');
-      if (partCard) {
-        partCard.querySelectorAll('input, select, button').forEach(el => {
-          if (el.closest('#racTeamBanner')) return;
-          if (/search|filter|തിരയുക/i.test(el.placeholder || el.textContent || '')) return;
-          el.disabled = true;
-          el.style.opacity = '0.55';
-          el.style.cursor = 'not-allowed';
-        });
-        if (!partCard.querySelector('.rac-locked-overlay-note')) {
-          const msg = document.createElement('div');
-          msg.className = 'rac-locked-overlay-note';
-          msg.textContent = '🔒 Adding or deleting students is currently locked by Admin. Contact Admin if a replacement is needed.';
-          partCard.insertBefore(msg, partHeading.nextSibling);
-        }
+    // 3. Lock Delete/Remove buttons on locked registered items (keep approved item rows removable for replacement)
+    document.querySelectorAll('button').forEach(btn => {
+      const oc = btn.getAttribute('onclick') || '';
+      if (!/deleteReg|removeReg|cancelReg|delReg/i.test(oc)) return;
+      const m = oc.match(/\(\s*['"]?([^'",)\s]+)['"]?/);
+      if (!m) return;
+      const reg = regsById[String(m[1])];
+      if (!reg) return;
+      const item = itemsById[String(reg.item_id)];
+      const allowed = isItemAllowedForTeam(item, p);
+      btn.disabled = !allowed;
+      btn.style.opacity = allowed ? '' : '0.35';
+      btn.style.cursor = allowed ? '' : 'not-allowed';
+      btn.title = allowed ? 'Remove / Replace registration' : 'Locked by Admin';
+    });
+
+    // 4. Lock or Unlock Student Add / Delete card
+    const partHeading = Array.from(document.querySelectorAll('h2, h3, h4')).find(h =>
+      /Add New Participant|Participant|മത്സരാർത്ഥി/i.test(h.textContent || '') &&
+      !/Program Registration|പ്രോഗ്രാം/i.test(h.textContent || '')
+    );
+    const partCard = partHeading?.closest('section, .bg-white, .rounded-xl, .rounded-2xl');
+    if (partCard) {
+      partCard.querySelectorAll('input, select, button').forEach(el => {
+        if (el.closest('#racTeamBanner')) return;
+        if (/search|filter|തിരയുക/i.test(el.placeholder || el.textContent || '')) return;
+        el.disabled = !p.students;
+        el.style.opacity = p.students ? '' : '0.55';
+        el.style.cursor = p.students ? '' : 'not-allowed';
+      });
+      const existingNote = partCard.querySelector('.rac-locked-overlay-note');
+      if (!p.students && !existingNote) {
+        const msg = document.createElement('div');
+        msg.className = 'rac-locked-overlay-note';
+        msg.textContent = '🔒 Adding or deleting students is currently locked by Admin. Contact Admin if a replacement student needs to be added.';
+        partCard.insertBefore(msg, partHeading.nextSibling);
+      } else if (p.students && existingNote) {
+        existingNote.remove();
       }
     }
   }
 
   // =========================================================
-  // PART C: FETCH INTERCEPTOR (Saves stage_type on Admin & Enforces Locks on Team Portal)
+  // PART C: FETCH INTERCEPTOR (Saves stage_type + Network-Level Security)
   // =========================================================
-  const nativeFetch = window.fetch.bind(window);
-
   window.fetch = async function (input, init) {
     const rawUrl = typeof input === 'string'
       ? input
       : (input instanceof URL ? input.toString() : (input && input.url ? input.url : ''));
     const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
 
-    // 1. Admin: automatically attach selected Stage / Non-Stage when creating a new item
+    // 1. Admin: attach Stage / Non-Stage when creating new items
     if (isAdmin && method === 'POST' && rawUrl.includes('/rest/v1/items') && init && typeof init.body === 'string') {
       try {
         const stVal = document.getElementById('racItemStageType')?.value || 'Stage';
@@ -907,7 +1309,7 @@
       } catch (_) {}
     }
 
-    // 2. Team Portal: Enforce Stage, Non-Stage & Student locks at network level
+    // 2. Team Portal: Enforce Stage, Non-Stage, Students & Specific Item Approval
     if (isTeamPortal && rawUrl.includes('/rest/v1/')) {
       const team = detectLoggedInTeam();
 
@@ -923,13 +1325,14 @@
 
         if (/\/rest\/v1\/registrations(\?|$)/.test(rawUrl)) {
           let itemId = null;
-          if (method === 'POST' && init && typeof init.body === 'string') {
+          if ((method === 'POST' || method === 'PATCH') && init && typeof init.body === 'string') {
             try {
               const payload = JSON.parse(init.body);
               const first = Array.isArray(payload) ? payload[0] : payload;
               itemId = first && first.item_id;
             } catch (_) {}
-          } else if (method === 'DELETE') {
+          }
+          if (!itemId && (method === 'DELETE' || method === 'PATCH')) {
             const idMatch = rawUrl.match(/[?&]id=eq\.([^&]+)/);
             if (idMatch && regsById[idMatch[1]]) {
               itemId = regsById[idMatch[1]].item_id;
@@ -937,11 +1340,10 @@
           }
 
           if (itemId && itemsById[String(itemId)]) {
-            const st = itemsById[String(itemId)].stage_type === 'Non-Stage' ? 'Non-Stage' : 'Stage';
-            const allowed = st === 'Non-Stage' ? p.nonStage : p.stage;
-            if (!allowed) {
-              notify(`🔒 ${st} registration is currently locked by Admin for your team.`, true);
-              return new Response(JSON.stringify({ message: `${st} registration is locked by Admin.` }), {
+            const item = itemsById[String(itemId)];
+            if (!isItemAllowedForTeam(item, p)) {
+              notify(`🔒 "${item.name}" is locked by Admin. You can only modify Admin-approved items.`, true);
+              return new Response(JSON.stringify({ message: 'This item is locked by Admin.' }), {
                 status: 403, headers: { 'Content-Type': 'application/json' }
               });
             }
@@ -949,7 +1351,6 @@
         }
       }
 
-      // Capture logged-in team when team-portal queries /rest/v1/teams during login
       const res = await nativeFetch(input, init);
       if (method === 'GET' && /\/rest\/v1\/teams(\?|$)/.test(rawUrl) && res.ok) {
         try {
@@ -959,27 +1360,27 @@
             activeTeam = data[0];
             teamsById[String(data[0].id)] = data[0];
             sessionStorage.setItem('rac_active_team_id', String(data[0].id));
-            setTimeout(applyTeamPortalRestrictions, 350);
+            setTimeout(applyTeamPortalRestrictions, 300);
           } else if (data && !Array.isArray(data) && data.id) {
             activeTeam = data;
             teamsById[String(data.id)] = data;
             sessionStorage.setItem('rac_active_team_id', String(data.id));
-            setTimeout(applyTeamPortalRestrictions, 350);
+            setTimeout(applyTeamPortalRestrictions, 300);
           }
         } catch (_) {}
       }
-      if (method === 'POST' && /\/rest\/v1\/registrations/.test(rawUrl) && res.ok) {
-        setTimeout(() => loadTeamPortalData().then(applyTeamPortalRestrictions), 350);
+      if ((method === 'POST' || method === 'DELETE') && /\/rest\/v1\/registrations/.test(rawUrl) && res.ok) {
+        setTimeout(() => loadTeamPortalData().then(applyTeamPortalRestrictions), 300);
       }
       return res;
     }
 
     const res = await nativeFetch(input, init);
     if (isAdmin && method === 'POST' && rawUrl.includes('/rest/v1/items') && res.ok) {
-      setTimeout(() => loadAdminCaches().then(enhanceItemsSection), 400);
+      setTimeout(() => loadAdminCaches().then(enhanceItemsSection), 350);
     }
     if (isAdmin && method === 'POST' && rawUrl.includes('/rest/v1/teams') && res.ok) {
-      setTimeout(() => loadAdminCaches().then(enhanceTeamCards), 400);
+      setTimeout(() => loadAdminCaches().then(enhanceTeamCards), 350);
     }
     return res;
   };
@@ -1027,12 +1428,12 @@
     if (isTeamPortal) {
       await loadTeamPortalData();
       applyTeamPortalRestrictions();
-      setTimeout(applyTeamPortalRestrictions, 600);
+      setTimeout(applyTeamPortalRestrictions, 550);
 
       let t = null;
       const obs = new MutationObserver(() => {
         clearTimeout(t);
-        t = setTimeout(applyTeamPortalRestrictions, 220);
+        t = setTimeout(applyTeamPortalRestrictions, 200);
       });
       if (document.body) obs.observe(document.body, { childList: true, subtree: true });
     }

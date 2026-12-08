@@ -2,51 +2,65 @@ const SUPABASE_URL = 'https://djudjnrvlkbosvluksbe.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_TMnqiHGnZH1l6WIZ8uZ0BQ_zRbOK0_u';
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-// Load English UI automatically across all pages
+
+// Smooth Anti-Flicker Loader for All Portal Modules
 (function () {
-  const s = document.createElement('script');
-  s.src = 'lang-en.js';
-  (document.head || document.documentElement).appendChild(s);
-})();
-// Load Modern Suite (PWA, Result Poster, Student QR Pass, Dark Mode, Admin Power Tools)
-(function () {
-  const m = document.createElement('script');
-  m.src = 'modern-suite.js';
-  (document.head || document.documentElement).appendChild(m);
-})();
-// Load Admin Account & Security Manager (Change Password / Login Email)
-(function () {
-  const a = document.createElement('script');
-  a.src = 'admin-account.js';
-  (document.head || document.documentElement).appendChild(a);
-})();
-// Load Admin Left Sidebar Layout
-(function () {
-  const sb = document.createElement('script');
-  sb.src = 'admin-sidebar.js';
-  (document.head || document.documentElement).appendChild(sb);
-})();
-// Load Premium Glass UI Design System across all pages
-(function () {
-  const ui = document.createElement('script');
-  ui.src = 'premium-ui.js';
-  (document.head || document.documentElement).appendChild(ui);
-})();
-// Load Universal Fest Logo & Name Branding across all pages
-(function () {
-  const fb = document.createElement('script');
-  fb.src = 'fest-branding.js';
-  (document.head || document.documentElement).appendChild(fb);
-})();
-// Load Admin Edit Manager (Edit buttons for Teams, Categories, Items & Participants)
-(function () {
-  const ed = document.createElement('script');
-  ed.src = 'admin-edit.js';
-  (document.head || document.documentElement).appendChild(ed);
-})();
-// Load Stage / Non-Stage & Per-Team Registration Access Control
-(function () {
-  const rac = document.createElement('script');
-  rac.src = 'reg-access-control.js';
-  (document.head || document.documentElement).appendChild(rac);
+  const isTV = window.location.pathname.toLowerCase().includes('tv');
+  if (!isTV) {
+    const st = document.createElement('style');
+    st.id = 'fpSmoothBoot';
+    st.textContent =
+      'html.fp-booting body{opacity:0!important}' +
+      'html.fp-ready body{opacity:1!important;transition:opacity .18s ease-out!important}';
+    (document.head || document.documentElement).appendChild(st);
+    document.documentElement.classList.add('fp-booting');
+  }
+
+  const scripts = [
+    'lang-en.js',
+    'modern-suite.js',
+    'admin-account.js',
+    'admin-sidebar.js',
+    'premium-ui.js',
+    'fest-branding.js',
+    'admin-edit.js',
+    'reg-access-control.js'
+  ];
+
+  let done = 0;
+  let revealed = false;
+
+  function revealPage() {
+    if (revealed) return;
+    revealed = true;
+    requestAnimationFrame(function () {
+      document.documentElement.classList.remove('fp-booting');
+      document.documentElement.classList.add('fp-ready');
+    });
+  }
+
+  function onStepDone() {
+    done++;
+    if (done >= scripts.length && document.readyState !== 'loading') {
+      setTimeout(revealPage, 60);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+      if (done >= scripts.length) setTimeout(revealPage, 60);
+    });
+  }
+
+  scripts.forEach(function (src) {
+    const s = document.createElement('script');
+    s.src = src;
+    s.async = false;
+    s.onload = onStepDone;
+    s.onerror = onStepDone;
+    (document.head || document.documentElement).appendChild(s);
+  });
+
+  // Fail-safe so the page always shows smoothly even on slow connections
+  setTimeout(revealPage, 650);
 })();
