@@ -1,4 +1,4 @@
-// reg-access-control.js - Instant Stage/Non-Stage/Students Toggle + Specific Item Approval (Replacement)
+// reg-access-control.js - Instant Stage/Non-Stage/Students Toggle + Specific Item Approval (Fixed Card Layout)
 (function () {
   const path = window.location.pathname.toLowerCase();
   const isAdmin = path.includes('admin');
@@ -68,7 +68,7 @@
   }
 
   // =========================================================
-  // STYLES (Includes anti-flicker animation neutralization)
+  // STYLES
   // =========================================================
   function injectStyles() {
     if (document.getElementById('racStyles')) return;
@@ -81,13 +81,15 @@
         animation: none !important;
       }
 
-      /* Admin Global Quick Control Bar */
+      /* Admin Global Quick Control Bar (Always full-width above team cards) */
       #racGlobalBar {
-        margin: 10px 0 16px;
-        padding: 12px 14px;
+        width: 100%;
+        box-sizing: border-box;
+        margin: 14px 0 16px;
+        padding: 12px 16px;
         border-radius: 16px;
         border: 1px solid #e2e8f0;
-        background: rgba(248, 250, 252, 0.94);
+        background: rgba(248, 250, 252, 0.96);
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -95,7 +97,7 @@
         gap: 10px;
       }
       body.fest-dark #racGlobalBar {
-        background: rgba(15, 23, 42, 0.85);
+        background: rgba(15, 23, 42, 0.88);
         border-color: #334155;
       }
       .rac-global-title {
@@ -209,16 +211,19 @@
         background: #dcfce7 !important;
         color: #166534 !important;
         border: 1px solid #86efac !important;
+        white-space: nowrap !important;
       }
       .rac-reg-partial {
         background: #fef3c7 !important;
         color: #92400e !important;
         border: 1px solid #fcd34d !important;
+        white-space: nowrap !important;
       }
       .rac-reg-locked {
         background: #fee2e2 !important;
         color: #991b1b !important;
         border: 1px solid #fca5a5 !important;
+        white-space: nowrap !important;
       }
 
       /* Stage / Non-Stage Item Toggle Badge in 4. Items */
@@ -399,7 +404,7 @@
   }
 
   // =========================================================
-  // SHARED FETCH HELPERS (Always fetch both Arts & Sports items)
+  // SHARED FETCH HELPERS
   // =========================================================
   const nativeFetch = window.fetch.bind(window);
 
@@ -439,25 +444,41 @@
   }
 
   // =========================================================
-  // PART A: ADMIN PANEL
+  // PART A: ADMIN PANEL (Accurate Card & Grid Detection)
   // =========================================================
+  function findTeamCardAndGrid(sec, btn) {
+    // Always start from btn.parentElement so a button is NEVER mistaken for the team card
+    let el = btn.parentElement;
+    while (el && el !== sec && el !== document.body) {
+      const parent = el.parentElement;
+      if (!parent) break;
+      const hasMeta = /Team Code:/i.test(el.textContent || '') ||
+        Boolean(Array.from(el.querySelectorAll('button')).find(b =>
+          !b.closest('.rac-card-chips') && /^(Delete|ഡിലീറ്റ്)$/i.test(b.textContent.trim())
+        ));
+      if (hasMeta && el.tagName !== 'BUTTON') {
+        return { card: el, grid: parent };
+      }
+      el = parent;
+    }
+    return null;
+  }
+
   function resolveTeamFromCard(cardEl, regBtn) {
-    // 1. Direct stored dataset ID (fastest & 100% reliable after button clone)
-    const directId = regBtn?.dataset?.racTeamId || cardEl?.dataset?.racTeamId;
+    const directId = cardEl?.dataset?.racCard || regBtn?.dataset?.racBtnTeam;
     if (directId && teamsById[directId]) return teamsById[directId];
 
-    // 2. Inspect onclick IDs on regBtn or delete button
     const btnOnclick = regBtn?.getAttribute('onclick') || '';
     const m1 = btnOnclick.match(/\(\s*['"]?([^'",)\s]+)['"]?/);
     if (m1 && teamsById[m1[1]]) return teamsById[m1[1]];
 
     const delBtn = Array.from(cardEl.querySelectorAll('button')).find(b =>
-      /deleteTeam|delTeam/i.test(b.getAttribute('onclick') || '') || /^(Delete|ഡിലീറ്റ്)$/i.test(b.textContent.trim())
+      !b.closest('.rac-card-chips') &&
+      (/deleteTeam|delTeam/i.test(b.getAttribute('onclick') || '') || /^(Delete|ഡിലീറ്റ്)$/i.test(b.textContent.trim()))
     );
     const m2 = (delBtn?.getAttribute('onclick') || '').match(/\(\s*['"]?([^'",)\s]+)['"]?/);
     if (m2 && teamsById[m2[1]]) return teamsById[m2[1]];
 
-    // 3. Safe Team Code lookup inside leaf element (avoids concatenating "Edit" button text)
     const codeNode = Array.from(cardEl.querySelectorAll('div, p, span')).find(el =>
       !el.querySelector('button') && /Team Code:/i.test(el.textContent || '')
     );
@@ -470,7 +491,6 @@
       }
     }
 
-    // 4. Fallback: match team name in card title
     const titleNode = Array.from(cardEl.querySelectorAll('h3, h4, div.font-bold, span.font-bold')).find(el =>
       !el.querySelector('button') && el.textContent.trim().length > 0
     );
@@ -492,17 +512,16 @@
     });
   }
 
-  // Instantly renders or updates a single Team Card (zero lag, zero unnecessary redraws)
   function renderSingleCard(card, targetBtn, team, force = false) {
     const p = getTeamPerms(team);
     const sig = JSON.stringify([p.stage, p.nonStage, p.students, p.allowedItems, p.note]);
-    if (!force && card.dataset.racSig === sig && card.querySelector('.rac-card-chips')) {
+    if (!force && card.dataset.racSig === sig && card.querySelector(':scope > .rac-card-chips')) {
       return;
     }
 
-    card.dataset.racTeamId = String(team.id);
+    card.dataset.racCard = String(team.id);
     card.dataset.racSig = sig;
-    targetBtn.dataset.racTeamId = String(team.id);
+    targetBtn.dataset.racBtnTeam = String(team.id);
 
     const openCount = [p.stage, p.nonStage, p.students].filter(Boolean).length;
     const hasApproved = p.allowedItems.length > 0;
@@ -523,7 +542,12 @@
     }
     targetBtn.title = 'Click to manage Stage, Non-Stage, Students & Specific Item approvals for ' + team.name;
 
-    let chips = card.querySelector('.rac-card-chips');
+    // Clean any stray chips if nested incorrectly
+    card.querySelectorAll('.rac-card-chips').forEach(el => {
+      if (el.parentElement !== card) el.remove();
+    });
+
+    let chips = card.querySelector(':scope > .rac-card-chips');
     if (!chips) {
       chips = document.createElement('div');
       chips.className = 'rac-card-chips';
@@ -563,13 +587,11 @@
         const prev = getTeamPerms(team);
         const next = Object.assign({}, prev, { [field]: !prev[field] });
 
-        // 1. Update UI IMMEDIATELY (zero refresh lag!)
         const nextPayload = buildSyncPayload(team, next);
         Object.assign(team, nextPayload);
         teamsById[String(team.id)] = team;
         renderSingleCard(card, targetBtn, team, true);
 
-        // 2. Save to Supabase in background (rollback if error)
         try {
           const { error } = await db.from('teams').update(nextPayload).eq('id', team.id);
           if (error) throw error;
@@ -585,7 +607,6 @@
       };
     });
 
-    // Open Specific Item Approval modal directly
     const specBtn = chips.querySelector('[data-action="specific"]');
     if (specBtn) {
       specBtn.onclick = e => {
@@ -595,7 +616,6 @@
       };
     }
 
-    // Quick Clear Approved Items button
     const clrBtn = chips.querySelector('[data-action="clear-approved"]');
     if (clrBtn) {
       clrBtn.onclick = async e => {
@@ -623,10 +643,10 @@
   function renderAllTeamCards(force = false) {
     const sec = document.getElementById('section-teams');
     if (!sec) return;
-    sec.querySelectorAll('[data-rac-bound="1"]').forEach(btn => {
-      const team = teamsById[btn.dataset.racTeamId];
-      const card = btn.closest('[data-rac-team-id]') || btn.closest('.bg-white, .rounded-xl, .rounded-2xl, .border');
-      if (team && card) renderSingleCard(card, btn, team, force);
+    sec.querySelectorAll('[data-rac-card]').forEach(card => {
+      const team = teamsById[card.dataset.racCard];
+      const btn = card.querySelector('[data-rac-bound="1"]');
+      if (team && btn) renderSingleCard(card, btn, team, force);
     });
   }
 
@@ -644,7 +664,6 @@
     if (!teamsCache.length) await loadAdminCaches();
     if (!teamsCache.length) { notify('No teams found.', true); return; }
 
-    // Optimistically update all cards immediately
     const snapshots = teamsCache.map(t => ({ t, prev: getTeamPerms(t) }));
     const updates = teamsCache.map(t => {
       const cur = getTeamPerms(t);
@@ -706,7 +725,6 @@
             style="border:none;background:#e2e8f0;color:#0f172a;width:30px;height:30px;border-radius:999px;font-weight:800;cursor:pointer;">✕</button>
         </div>
 
-        <!-- Quick Presets -->
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">
           <button type="button" id="racPresetAllOpen" class="rac-gbtn open">✅ Open All</button>
           <button type="button" id="racPresetSpecific" class="rac-gbtn" style="background:#eef2ff;color:#3730a3;border-color:#c7d2fe;">🩺 Sick Replace (Specific Item Only)</button>
@@ -746,7 +764,6 @@
           </label>
         </div>
 
-        <!-- SPECIFIC APPROVED ITEMS FOR REPLACEMENT -->
         <div class="rac-item-box" id="racSpecificItemBox">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
             <div>
@@ -823,7 +840,6 @@
         return hay.includes(q);
       });
 
-      // Keep checked items at the top for quick visibility
       filtered.sort((a, b) => {
         const ac = selectedSet.has(String(a.id)) ? 0 : 1;
         const bc = selectedSet.has(String(b.id)) ? 0 : 1;
@@ -910,9 +926,7 @@
       renderChecklist();
     };
 
-    if (focusItems) {
-      setTimeout(() => searchInp.focus(), 80);
-    }
+    if (focusItems) setTimeout(() => searchInp.focus(), 80);
 
     document.getElementById('racSaveAccessBtn').onclick = async function () {
       this.disabled = true;
@@ -937,7 +951,10 @@
 
   function mountGlobalTeamsBar(teamsGridEl) {
     const sec = document.getElementById('section-teams');
-    if (!sec) return;
+    if (!sec || !teamsGridEl || !teamsGridEl.parentNode) return;
+
+    // Never place the global bar inside a team card
+    if (teamsGridEl.closest('[data-rac-card]')) return;
 
     let bar = document.getElementById('racGlobalBar');
     if (!bar) {
@@ -955,12 +972,7 @@
         </div>
       `;
 
-      // Place cleanly ABOVE the team cards grid (never at the bottom)
-      if (teamsGridEl && teamsGridEl.parentNode) {
-        teamsGridEl.parentNode.insertBefore(bar, teamsGridEl);
-      } else {
-        sec.appendChild(bar);
-      }
+      teamsGridEl.parentNode.insertBefore(bar, teamsGridEl);
 
       document.getElementById('racOpenStageAll').onclick = () => bulkUpdateAllTeams({ stage: true }, '🎭 Stage Registration Opened');
       document.getElementById('racLockStageAll').onclick = () => bulkUpdateAllTeams({ stage: false }, '🔒 Stage Registration Locked');
@@ -972,7 +984,7 @@
           bulkUpdateAllTeams({ stage: false, nonStage: false, students: false, allowedItems: [], note: '' }, '⛔ All Teams Locked');
         }
       };
-    } else if (teamsGridEl && teamsGridEl.parentNode && bar.nextElementSibling !== teamsGridEl) {
+    } else if (bar.parentElement !== teamsGridEl.parentNode || bar.nextElementSibling !== teamsGridEl) {
       teamsGridEl.parentNode.insertBefore(bar, teamsGridEl);
     }
   }
@@ -986,17 +998,19 @@
     isEnhancingAdmin = true;
 
     try {
-      const regButtons = Array.from(sec.querySelectorAll('button')).filter(b =>
-        b.dataset.racBound === '1' ||
-        /Reg\s*(Open|Locked)|Partial\s*(Open|Access)|Item(s)?\s*Only|രജിസ്ട്രേഷൻ/i.test(b.textContent || '')
-      );
+      const regButtons = Array.from(sec.querySelectorAll('button')).filter(b => {
+        if (b.closest('#racGlobalBar') || b.closest('.rac-card-chips')) return false;
+        return b.dataset.racBound === '1' ||
+          /Reg\s*(Open|Locked)|Partial\s*(Open|Access)|Item(s)?\s*Only|രജിസ്ട്രേഷൻ/i.test(b.textContent || '');
+      });
 
-      let firstTeamsGrid = null;
+      let teamsGrid = null;
 
       regButtons.forEach(btn => {
-        const card = btn.closest('[data-rac-team-id]') || btn.closest('.bg-white, .rounded-xl, .rounded-2xl, .border');
-        if (!card) return;
-        if (!firstTeamsGrid && card.parentElement) firstTeamsGrid = card.parentElement;
+        const found = findTeamCardAndGrid(sec, btn);
+        if (!found) return;
+        const { card, grid } = found;
+        if (!teamsGrid) teamsGrid = grid;
 
         const team = resolveTeamFromCard(card, btn);
         if (!team) return;
@@ -1006,7 +1020,7 @@
           const clone = btn.cloneNode(true);
           clone.removeAttribute('onclick');
           clone.dataset.racBound = '1';
-          clone.dataset.racTeamId = String(team.id);
+          clone.dataset.racBtnTeam = String(team.id);
           btn.replaceWith(clone);
           targetBtn = clone;
           targetBtn.addEventListener('click', e => {
@@ -1019,7 +1033,7 @@
         renderSingleCard(card, targetBtn, team, false);
       });
 
-      mountGlobalTeamsBar(firstTeamsGrid);
+      if (teamsGrid) mountGlobalTeamsBar(teamsGrid);
     } finally {
       isEnhancingAdmin = false;
     }
@@ -1084,7 +1098,6 @@
         const prevType = item.stage_type === 'Non-Stage' ? 'Non-Stage' : 'Stage';
         const nextType = prevType === 'Non-Stage' ? 'Stage' : 'Non-Stage';
 
-        // Optimistic instant flip
         item.stage_type = nextType;
         pill.dataset.racSig = nextType;
         pill.className = 'rac-stage-pill ' + (nextType === 'Non-Stage' ? 'nonstage' : 'stage');
@@ -1104,7 +1117,7 @@
   }
 
   // =========================================================
-  // PART B: TEAM LEADER PORTAL (Enforce Stage, Non-Stage, Students & Specific Approved Items)
+  // PART B: TEAM LEADER PORTAL
   // =========================================================
   async function loadTeamPortalData() {
     try {
@@ -1185,7 +1198,6 @@
     const hasApproved = p.allowedItems.length > 0;
     const approvedNames = hasApproved ? formatApprovedItemNames(p.allowedItems) : [];
 
-    // 1. Status Banner
     let banner = document.getElementById('racTeamBanner');
     if (!banner) {
       banner = document.createElement('div');
@@ -1215,7 +1227,6 @@
       `;
     }
 
-    // 2. Lock / Unlock Item Dropdown Options (Honoring Specific Approved Items!)
     document.querySelectorAll('select').forEach(sel => {
       let hasItems = false;
       Array.from(sel.options).forEach(opt => {
@@ -1244,7 +1255,6 @@
       }
     });
 
-    // 3. Lock Delete/Remove buttons on locked registered items (keep approved item rows removable for replacement)
     document.querySelectorAll('button').forEach(btn => {
       const oc = btn.getAttribute('onclick') || '';
       if (!/deleteReg|removeReg|cancelReg|delReg/i.test(oc)) return;
@@ -1260,7 +1270,6 @@
       btn.title = allowed ? 'Remove / Replace registration' : 'Locked by Admin';
     });
 
-    // 4. Lock or Unlock Student Add / Delete card
     const partHeading = Array.from(document.querySelectorAll('h2, h3, h4')).find(h =>
       /Add New Participant|Participant|മത്സരാർത്ഥി/i.test(h.textContent || '') &&
       !/Program Registration|പ്രോഗ്രാം/i.test(h.textContent || '')
@@ -1287,7 +1296,7 @@
   }
 
   // =========================================================
-  // PART C: FETCH INTERCEPTOR (Saves stage_type + Network-Level Security)
+  // PART C: FETCH INTERCEPTOR
   // =========================================================
   window.fetch = async function (input, init) {
     const rawUrl = typeof input === 'string'
@@ -1295,7 +1304,6 @@
       : (input instanceof URL ? input.toString() : (input && input.url ? input.url : ''));
     const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
 
-    // 1. Admin: attach Stage / Non-Stage when creating new items
     if (isAdmin && method === 'POST' && rawUrl.includes('/rest/v1/items') && init && typeof init.body === 'string') {
       try {
         const stVal = document.getElementById('racItemStageType')?.value || 'Stage';
@@ -1309,7 +1317,6 @@
       } catch (_) {}
     }
 
-    // 2. Team Portal: Enforce Stage, Non-Stage, Students & Specific Item Approval
     if (isTeamPortal && rawUrl.includes('/rest/v1/')) {
       const team = detectLoggedInTeam();
 
