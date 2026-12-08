@@ -26,3 +26,9 @@ const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
   sb.src = 'admin-sidebar.js';
   (document.head || document.documentElement).appendChild(sb);
 })();
+// Load Premium Glass UI Design System across all pages
+(function () {
+  const ui = document.createElement('script');
+  ui.src = 'premium-ui.js';
+  (document.head || document.documentElement).appendChild(ui);
+})();
