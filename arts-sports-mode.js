@@ -1,7 +1,8 @@
-// arts-sports-mode.js - Separates Arts Fest & Sports Meet completely across all pages
+// arts-sports-mode.js - Separates Arts Fest & Sports Meet completely (including Festival Details)
 (function () {
   const STORAGE_KEY = 'fest_active_wing';
   const WING_TABLES = new Set(['items', 'registrations', 'results', 'stage_schedules']);
+  const isAdminPage = window.location.pathname.toLowerCase().includes('admin');
 
   // 1. Determine active mode from URL (?mode=sports / ?mode=arts) or localStorage
   function resolveInitialWing() {
@@ -37,6 +38,56 @@
       window.location.reload();
     }
   };
+
+  // Helpers to map Arts vs Sports basic details on fest_settings
+  function mapFestRowForSports(row, forAdminForm) {
+    if (!row || typeof row !== 'object') return row;
+    const hasBasic = ('name' in row) || ('venue' in row) || ('year' in row) ||
+                     ('sports_name' in row) || ('sports_venue' in row) || ('sports_year' in row);
+    if (!hasBasic) return row;
+
+    const copy = Object.assign({}, row);
+    if (forAdminForm) {
+      copy.name = row.sports_name || '';
+      copy.venue = row.sports_venue || '';
+      copy.year = row.sports_year || '';
+    } else {
+      copy.name = (row.sports_name && String(row.sports_name).trim())
+        ? row.sports_name
+        : (row.name || 'Sports Meet');
+      copy.venue = (row.sports_venue && String(row.sports_venue).trim())
+        ? row.sports_venue
+        : (row.venue || '');
+      copy.year = (row.sports_year && String(row.sports_year).trim())
+        ? row.sports_year
+        : (row.year || '');
+    }
+    return copy;
+  }
+
+  function remapFestWriteRow(row, isFreshInsert) {
+    if (!row || typeof row !== 'object') return row;
+    const hasBasic = ('name' in row) || ('venue' in row) || ('year' in row);
+    if (!hasBasic) return row;
+
+    const out = Object.assign({}, row);
+    if ('name' in out) {
+      out.sports_name = out.name;
+      if (isFreshInsert) out.name = 'Arts Fest Portal';
+      else delete out.name;
+    }
+    if ('venue' in out) {
+      out.sports_venue = out.venue;
+      if (isFreshInsert) out.venue = '';
+      else delete out.venue;
+    }
+    if ('year' in out) {
+      out.sports_year = out.year;
+      if (isFreshInsert) out.year = '';
+      else delete out.year;
+    }
+    return out;
+  }
 
   // 2. Intercept /api/live and Supabase REST API calls so Arts & Sports never mix
   const nativeFetch = window.fetch.bind(window);
@@ -87,7 +138,7 @@
 
     const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
 
-    // A) Filter Vercel CDN /api/live response by active wing
+    // A) Filter Vercel CDN /api/live response by active wing + swap Sports basic details
     if (rawUrl && /(^|\/)api\/live(\?|$)/.test(rawUrl)) {
       const res = await nativeFetch(input, init);
       if (!res.ok) return res;
@@ -97,6 +148,9 @@
           ? await getItemWingMap()
           : null;
 
+        if (activeWing === 'Sports' && data.fest) {
+          data.fest = mapFestRowForSports(data.fest, false);
+        }
         if (Array.isArray(data.results)) {
           data.results = data.results.filter(r => extractRowWing(r, wingMap) === activeWing);
         }
@@ -117,13 +171,83 @@
       }
     }
 
-    // B) Filter & tag direct Supabase REST API calls for items, registrations, results, stage_schedules
+    // B) Filter & tag direct Supabase REST API calls
     if (rawUrl && rawUrl.includes('/rest/v1/')) {
       try {
         const parsed = new URL(rawUrl, window.location.origin);
         const match = parsed.pathname.match(/\/rest\/v1\/([a-zA-Z0-9_]+)$/);
         const tableName = match ? match[1] : null;
 
+        // B1) Separate Arts / Sports Basic Details on fest_settings
+        if (tableName === 'fest_settings' && activeWing === 'Sports') {
+          if (method === 'GET') {
+            const sel = parsed.searchParams.get('select') || '*';
+            const wantsBasic = sel === '*' || /\b(name|venue|year)\b/.test(sel);
+            if (wantsBasic) {
+              if (sel !== '*' && !sel.includes('sports_name')) {
+                parsed.searchParams.set('select', sel + ',sports_name,sports_venue,sports_year');
+                const updatedUrl = parsed.toString();
+                if (typeof input === 'string' || input instanceof URL) input = updatedUrl;
+                else if (input instanceof Request) input = new Request(updatedUrl, input);
+              }
+
+              const res = await nativeFetch(input, init);
+              if (!res.ok) return res;
+              try {
+                const json = await res.json();
+                const mapped = Array.isArray(json)
+                  ? json.map(r => mapFestRowForSports(r, isAdminPage))
+                  : mapFestRowForSports(json, isAdminPage);
+
+                const headers = new Headers({ 'Content-Type': 'application/json' });
+                const cr = res.headers.get('content-range');
+                if (cr) headers.set('content-range', cr);
+
+                return new Response(JSON.stringify(mapped), {
+                  status: res.status,
+                  statusText: res.statusText,
+                  headers
+                });
+              } catch (_) {
+                return res;
+              }
+            }
+          } else if ((method === 'PATCH' || method === 'PUT' || method === 'POST') && init && typeof init.body === 'string') {
+            const payload = JSON.parse(init.body);
+            const hasId = Array.isArray(payload)
+              ? payload.some(r => r && r.id != null)
+              : (payload && payload.id != null);
+            const isFreshInsert = method === 'POST' && !hasId;
+
+            const remapped = Array.isArray(payload)
+              ? payload.map(r => remapFestWriteRow(r, isFreshInsert))
+              : remapFestWriteRow(payload, isFreshInsert);
+
+            init = Object.assign({}, init, { body: JSON.stringify(remapped) });
+            const res = await nativeFetch(input, init);
+            if (!res.ok) return res;
+
+            const ct = (res.headers.get('content-type') || '').toLowerCase();
+            if (ct.includes('application/json')) {
+              try {
+                const json = await res.json();
+                const mapped = Array.isArray(json)
+                  ? json.map(r => mapFestRowForSports(r, isAdminPage))
+                  : mapFestRowForSports(json, isAdminPage);
+                return new Response(JSON.stringify(mapped), {
+                  status: res.status,
+                  statusText: res.statusText,
+                  headers: { 'Content-Type': 'application/json' }
+                });
+              } catch (_) {
+                return res;
+              }
+            }
+            return res;
+          }
+        }
+
+        // B2) Wing-scoped tables: items, registrations, results, stage_schedules
         if (tableName && WING_TABLES.has(tableName)) {
           if (method === 'GET' || method === 'HEAD') {
             if (!/[?&]wing=/.test(rawUrl) && !/[?&]_all_wings=/.test(rawUrl)) {
@@ -153,7 +277,51 @@
     return nativeFetch(input, init);
   };
 
-  // 3. Inject Arts / Sports Mode Switcher Bar at top of every page
+  // 3. Clearly label the "Festival Basic Details" form for Arts vs Sports in Admin Panel
+  function enhanceFestDetailsUI() {
+    if (!isAdminPage) return;
+    const section = document.getElementById('section-fest');
+    if (!section) return;
+
+    const isSports = activeWing === 'Sports';
+    const heading = Array.from(section.querySelectorAll('h2, h3')).find(
+      h => !h.closest('#customPointRulesBox')
+    );
+
+    if (heading) {
+      heading.textContent = isSports
+        ? '⚽ Sports Meet — Basic Details'
+        : '🎨 Arts Fest — Basic Details';
+
+      if (!document.getElementById('fwFestModeHint')) {
+        const hint = document.createElement('p');
+        hint.id = 'fwFestModeHint';
+        hint.style.cssText = 'font-size:12px;color:#64748b;margin:-6px 0 14px;font-weight:500;';
+        hint.textContent = isSports
+          ? 'Saved separately for Sports Meet — will not overwrite Arts Fest details.'
+          : 'Saved separately for Arts Fest — will not overwrite Sports Meet details.';
+        heading.insertAdjacentElement('afterend', hint);
+      }
+    }
+
+    const nameInp = document.getElementById('festName');
+    const venueInp = document.getElementById('festVenue');
+    const yearInp = document.getElementById('festYear');
+    if (isSports) {
+      if (nameInp) nameInp.placeholder = 'e.g. Annual Sports Meet 2026';
+      if (venueInp) venueInp.placeholder = 'e.g. College Stadium / Ground';
+      if (yearInp) yearInp.placeholder = 'e.g. 2026';
+    }
+
+    const saveBtn = Array.from(section.querySelectorAll('button')).find(
+      b => !b.closest('#customPointRulesBox') && /save/i.test(b.textContent)
+    );
+    if (saveBtn) {
+      saveBtn.textContent = isSports ? '💾 Save Sports Details' : '💾 Save Arts Details';
+    }
+  }
+
+  // 4. Inject Arts / Sports Mode Switcher Bar at top of every page
   function injectSwitcherUI() {
     if (document.getElementById('festWingSwitcherBar')) return;
 
@@ -162,7 +330,7 @@
       #festWingSwitcherBar {
         position: sticky;
         top: 0;
-        z-index: 9999;
+        z-index: 900;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -221,10 +389,9 @@
     `;
     document.head.appendChild(style);
 
-    const isAdmin = window.location.pathname.includes('admin');
     const statusText = activeWing === 'Sports'
-      ? (isAdmin ? 'Mode: SPORTS (Separate Items & Points)' : 'Viewing: Sports Meet Standings & Results')
-      : (isAdmin ? 'Mode: ARTS (Separate Items & Points)' : 'Viewing: Arts Fest Standings & Results');
+      ? (isAdminPage ? 'Mode: SPORTS (Separate Details, Items & Points)' : 'Viewing: Sports Meet Standings & Results')
+      : (isAdminPage ? 'Mode: ARTS (Separate Details, Items & Points)' : 'Viewing: Arts Fest Standings & Results');
 
     const bar = document.createElement('div');
     bar.id = 'festWingSwitcherBar';
@@ -246,6 +413,9 @@
     if (activeWing === 'Sports') {
       document.title = document.title.replace(/Arts Fest/i, 'Sports Meet');
     }
+
+    enhanceFestDetailsUI();
+    setTimeout(enhanceFestDetailsUI, 350);
   }
 
   if (document.readyState === 'loading') {
