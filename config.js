@@ -24,7 +24,8 @@ const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
     'premium-ui.js',
     'fest-branding.js',
     'admin-edit.js',
-    'reg-access-control.js'
+    'reg-access-control.js',
+    'program-status.js'
   ];
 
   let done = 0;
