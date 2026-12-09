@@ -26,7 +26,8 @@ const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
     'admin-edit.js',
     'reg-access-control.js',
     'program-status.js',
-    'admin-analytics.js'
+    'admin-analytics.js',
+    'bulk-items.js'
   ];
 
   let done = 0;
