@@ -27,7 +27,8 @@ const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
     'reg-access-control.js',
     'program-status.js',
     'admin-analytics.js',
-    'bulk-items.js'
+    'bulk-items.js',
+    'smart-registration.js'
   ];
 
   let done = 0;
