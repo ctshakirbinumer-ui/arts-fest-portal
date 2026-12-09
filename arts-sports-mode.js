@@ -1,8 +1,14 @@
-// arts-sports-mode.js - Separates Arts Fest & Sports Meet completely (including Festival Details)
+// arts-sports-mode.js - Separates Arts & Sports + Enforces Published (P) Only on Public Website & TV
 (function () {
   const STORAGE_KEY = 'fest_active_wing';
   const WING_TABLES = new Set(['items', 'registrations', 'results', 'stage_schedules']);
-  const isAdminPage = window.location.pathname.toLowerCase().includes('admin');
+
+  const pathLower = window.location.pathname.toLowerCase();
+  const isAdminPage = pathLower.includes('admin');
+  const isTeamPortal = pathLower.includes('team-portal');
+  const isPortalPage = pathLower.includes('portal');
+  const isPrintOrCert = pathLower.includes('print') || pathLower.includes('certificates');
+  const isPublicOnly = !isAdminPage && !isTeamPortal && !isPortalPage && !isPrintOrCert;
 
   // 1. Determine active mode from URL (?mode=sports / ?mode=arts) or localStorage
   function resolveInitialWing() {
@@ -89,43 +95,68 @@
     return out;
   }
 
-  // 2. Intercept /api/live and Supabase REST API calls so Arts & Sports never mix
+  // 2. Intercept /api/live and Supabase REST API calls (Wing Separation + Strict Published-Only Filter on Public/TV)
   const nativeFetch = window.fetch.bind(window);
-  let itemWingMapPromise = null;
+  let itemMetaCache = { time: 0, promise: null };
 
-  function getItemWingMap() {
-    if (itemWingMapPromise) return itemWingMapPromise;
+  function getItemMetaMap() {
+    const now = Date.now();
+    if (itemMetaCache.promise && (now - itemMetaCache.time) < 15000) {
+      return itemMetaCache.promise;
+    }
     const baseUrl = typeof SUPABASE_URL !== 'undefined' ? SUPABASE_URL : (window.db && window.db.supabaseUrl);
     const apiKey = typeof SUPABASE_KEY !== 'undefined' ? SUPABASE_KEY : (window.db && window.db.supabaseKey);
     if (!baseUrl || !apiKey) return Promise.resolve({});
 
-    itemWingMapPromise = nativeFetch(baseUrl + '/rest/v1/items?select=id,wing&_all_wings=1', {
+    itemMetaCache.time = now;
+    itemMetaCache.promise = nativeFetch(baseUrl + '/rest/v1/items?select=id,wing,result_status&_all_wings=1', {
       headers: { apikey: apiKey, Authorization: 'Bearer ' + apiKey }
     })
       .then(r => (r.ok ? r.json() : []))
       .then(rows => {
         const map = {};
         if (Array.isArray(rows)) {
-          rows.forEach(it => { map[it.id] = it.wing || 'Arts'; });
+          rows.forEach(it => {
+            map[String(it.id)] = {
+              wing: it.wing || 'Arts',
+              result_status: String(it.result_status || 'not_entered').toLowerCase()
+            };
+          });
         }
         return map;
       })
       .catch(() => ({}));
 
-    return itemWingMapPromise;
+    return itemMetaCache.promise;
   }
 
-  function extractRowWing(row, wingMap) {
+  function extractRowWing(row, metaMap) {
     if (!row || typeof row !== 'object') return 'Arts';
     if (row.wing) return row.wing;
     if (row.items && row.items.wing) return row.items.wing;
     if (row.item && row.item.wing) return row.item.wing;
     const itemId = row.item_id || (row.items && row.items.id) || (row.item && row.item.id);
-    if (itemId && wingMap && wingMap[itemId]) return wingMap[itemId];
+    if (itemId && metaMap && metaMap[String(itemId)]) return metaMap[String(itemId)].wing;
     return 'Arts';
   }
 
-  function needsWingMap(arr) {
+  // Strictly TRUE only if the item's live result_status is 'published' (blocks Draft & CP)
+  function isRowPublished(row, metaMap) {
+    if (!row || typeof row !== 'object') return false;
+    const itemId = row.item_id || (row.items && row.items.id) || (row.item && row.item.id);
+    if (itemId && metaMap && metaMap[String(itemId)]) {
+      return metaMap[String(itemId)].result_status === 'published';
+    }
+    const embeddedStatus =
+      (row.items && row.items.result_status) ||
+      (row.item && row.item.result_status);
+    if (embeddedStatus) {
+      return String(embeddedStatus).toLowerCase() === 'published';
+    }
+    return false;
+  }
+
+  function needsMetaMap(arr) {
     return Array.isArray(arr) && arr.length > 0 && arr.some(
       r => r && !r.wing && !(r.items && r.items.wing) && !(r.item && r.item.wing)
     );
@@ -138,24 +169,28 @@
 
     const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
 
-    // A) Filter Vercel CDN /api/live response by active wing + swap Sports basic details
+    // A) Filter Vercel CDN /api/live response by active wing + Published (P) only on Public Website
     if (rawUrl && /(^|\/)api\/live(\?|$)/.test(rawUrl)) {
       const res = await nativeFetch(input, init);
       if (!res.ok) return res;
       try {
         const data = await res.json();
-        const wingMap = (needsWingMap(data.results) || needsWingMap(data.schedules))
-          ? await getItemWingMap()
+        const metaMap = (isPublicOnly || needsMetaMap(data.results) || needsMetaMap(data.schedules))
+          ? await getItemMetaMap()
           : null;
 
         if (activeWing === 'Sports' && data.fest) {
           data.fest = mapFestRowForSports(data.fest, false);
         }
         if (Array.isArray(data.results)) {
-          data.results = data.results.filter(r => extractRowWing(r, wingMap) === activeWing);
+          data.results = data.results.filter(r => {
+            if (extractRowWing(r, metaMap) !== activeWing) return false;
+            if (isPublicOnly && !isRowPublished(r, metaMap)) return false;
+            return true;
+          });
         }
         if (Array.isArray(data.schedules)) {
-          data.schedules = data.schedules.filter(s => extractRowWing(s, wingMap) === activeWing);
+          data.schedules = data.schedules.filter(s => extractRowWing(s, metaMap) === activeWing);
         }
         if (Array.isArray(data.items)) {
           data.items = data.items.filter(it => (it.wing || 'Arts') === activeWing);
@@ -250,13 +285,52 @@
         // B2) Wing-scoped tables: items, registrations, results, stage_schedules
         if (tableName && WING_TABLES.has(tableName)) {
           if (method === 'GET' || method === 'HEAD') {
-            if (!/[?&]wing=/.test(rawUrl) && !/[?&]_all_wings=/.test(rawUrl)) {
-              const sep = rawUrl.includes('?') ? '&' : '?';
-              const updatedUrl = rawUrl + sep + 'wing=eq.' + encodeURIComponent(activeWing);
+            let changed = false;
+            if (!parsed.searchParams.has('wing') && !parsed.searchParams.has('_all_wings')) {
+              parsed.searchParams.set('wing', 'eq.' + activeWing);
+              changed = true;
+            }
+            // Ensure item_id is included on public results queries so we can filter strictly by Published (P)
+            if (isPublicOnly && method === 'GET' && tableName === 'results') {
+              const sel = parsed.searchParams.get('select') || '*';
+              if (sel !== '*' && !/\bitem_id\b/.test(sel)) {
+                parsed.searchParams.set('select', sel + ',item_id');
+                changed = true;
+              }
+            }
+            if (changed) {
+              const updatedUrl = parsed.toString();
               if (typeof input === 'string' || input instanceof URL) {
                 input = updatedUrl;
               } else if (input instanceof Request) {
                 input = new Request(updatedUrl, input);
+              }
+            }
+
+            // Strictly strip Draft & CP results on Public Website
+            if (isPublicOnly && method === 'GET' && tableName === 'results') {
+              const [res, metaMap] = await Promise.all([nativeFetch(input, init), getItemMetaMap()]);
+              if (!res.ok) return res;
+              try {
+                const json = await res.json();
+                const filtered = Array.isArray(json)
+                  ? json.filter(row => isRowPublished(row, metaMap))
+                  : (isRowPublished(json, metaMap) ? json : null);
+
+                const headers = new Headers({ 'Content-Type': 'application/json' });
+                if (Array.isArray(filtered)) {
+                  headers.set(
+                    'content-range',
+                    filtered.length ? `0-${filtered.length - 1}/${filtered.length}` : '*/0'
+                  );
+                }
+                return new Response(JSON.stringify(filtered), {
+                  status: res.status,
+                  statusText: res.statusText,
+                  headers
+                });
+              } catch (_) {
+                return res;
               }
             }
           } else if (method === 'POST' && init && typeof init.body === 'string') {
@@ -285,7 +359,7 @@
 
     const isSports = activeWing === 'Sports';
     const heading = Array.from(section.querySelectorAll('h2, h3')).find(
-      h => !h.closest('#customPointRulesBox')
+      h => !h.closest('#customPointRulesBox') && !h.closest('#psDashboardBox')
     );
 
     if (heading) {
@@ -314,7 +388,7 @@
     }
 
     const saveBtn = Array.from(section.querySelectorAll('button')).find(
-      b => !b.closest('#customPointRulesBox') && /save/i.test(b.textContent)
+      b => !b.closest('#customPointRulesBox') && !b.closest('#psDashboardBox') && !b.closest('#fbLogoUploaderBox') && /save/i.test(b.textContent)
     );
     if (saveBtn) {
       saveBtn.textContent = isSports ? '💾 Save Sports Details' : '💾 Save Arts Details';
@@ -390,8 +464,8 @@
     document.head.appendChild(style);
 
     const statusText = activeWing === 'Sports'
-      ? (isAdminPage ? 'Mode: SPORTS (Separate Details, Items & Points)' : 'Viewing: Sports Meet Standings & Results')
-      : (isAdminPage ? 'Mode: ARTS (Separate Details, Items & Points)' : 'Viewing: Arts Fest Standings & Results');
+      ? (isAdminPage ? 'Mode: SPORTS (Separate Details, Items & Points)' : 'Viewing: Sports Meet Official Published Results')
+      : (isAdminPage ? 'Mode: ARTS (Separate Details, Items & Points)' : 'Viewing: Arts Fest Official Published Results');
 
     const bar = document.createElement('div');
     bar.id = 'festWingSwitcherBar';

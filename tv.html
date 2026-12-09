@@ -51,7 +51,7 @@
           <span class="inline-flex items-center gap-1.5 bg-rose-600 text-white text-xs font-extrabold px-2.5 py-0.5 rounded-full tracking-wider">
             <span class="w-2 h-2 rounded-full bg-white animate-pulse"></span> LIVE
           </span>
-          <span id="tvSlideTag" class="text-xs font-bold uppercase tracking-widest text-amber-300">SCOREBOARD</span>
+          <span id="tvSlideTag" class="text-xs font-bold uppercase tracking-widest text-amber-300">OFFICIAL PUBLISHED SCOREBOARD</span>
         </div>
         <h1 id="tvFestTitle" class="text-2xl sm:text-3xl font-extrabold tracking-tight text-white truncate mt-0.5">
           Arts & Sports Fest
@@ -144,12 +144,26 @@
       return String(obj.type || obj.item_type || obj.program_type || obj.event_type || obj.kind || '').trim();
     }
 
+    // Strictly TRUE only for Published (P) items — excludes Draft & Checked to Publish (CP)
+    function isResultPublished(row) {
+      if (!row || typeof row !== 'object') return false;
+      const embedded = row.items || row.item || null;
+      const id = row.item_id || (embedded && embedded.id);
+      const fromMap = id ? state.itemsMap[String(id)] : null;
+      const st = String(
+        (fromMap && fromMap.result_status) ||
+        (embedded && embedded.result_status) ||
+        'not_entered'
+      ).toLowerCase();
+      return st === 'published';
+    }
+
     function getItemInfo(row) {
       const embedded = row.items || row.item || null;
       const id = row.item_id || (embedded && embedded.id);
-      const fromMap = id ? state.itemsMap[id] : null;
+      const fromMap = id ? state.itemsMap[String(id)] : null;
       const catId = (embedded && embedded.category_id) || (fromMap && fromMap.category_id);
-      const catObj = (embedded && embedded.categories) || state.categories.find(c => c.id === catId);
+      const catObj = (embedded && embedded.categories) || state.categories.find(c => String(c.id) === String(catId));
 
       return {
         id,
@@ -177,7 +191,7 @@
     function getParticipantInfo(row) {
       const embedded = row.participants || row.participant || null;
       const id = row.participant_id || (embedded && embedded.id);
-      const fromMap = id ? state.participantsMap[id] : null;
+      const fromMap = id ? state.participantsMap[String(id)] : null;
       return {
         id,
         name: (embedded && embedded.name) || (fromMap && fromMap.name) || row.participant_name || '',
@@ -190,7 +204,7 @@
       const embedded = row.teams || row.team || null;
       const part = getParticipantInfo(row);
       const id = row.team_id || (embedded && embedded.id) || part.team_id;
-      const found = state.teams.find(t => t.id === id) || embedded;
+      const found = state.teams.find(t => String(t.id) === String(id)) || embedded;
       return {
         id,
         name: (found && found.name) || 'Team',
@@ -205,22 +219,23 @@
       const map = {};
 
       state.teams.forEach(t => {
-        map[t.id] = { id: t.id, name: t.name, code: t.code || '', points: 0, gold: 0, silver: 0, bronze: 0 };
+        map[String(t.id)] = { id: t.id, name: t.name, code: t.code || '', points: 0, gold: 0, silver: 0, bronze: 0 };
       });
 
       wingResults.forEach(r => {
         const item = getItemInfo(r);
-        if (item.id) publishedItems.add(item.id);
+        if (item.id) publishedItems.add(String(item.id));
         const team = getTeamInfo(r);
         if (!team.id) return;
-        if (!map[team.id]) {
-          map[team.id] = { id: team.id, name: team.name, code: team.code, points: 0, gold: 0, silver: 0, bronze: 0 };
+        const tid = String(team.id);
+        if (!map[tid]) {
+          map[tid] = { id: team.id, name: team.name, code: team.code, points: 0, gold: 0, silver: 0, bronze: 0 };
         }
-        map[team.id].points += Number(r.points) || 0;
+        map[tid].points += Number(r.points) || 0;
         const pos = String(r.position || '').toLowerCase();
-        if (pos.startsWith('1')) map[team.id].gold++;
-        else if (pos.startsWith('2')) map[team.id].silver++;
-        else if (pos.startsWith('3')) map[team.id].bronze++;
+        if (pos.startsWith('1')) map[tid].gold++;
+        else if (pos.startsWith('2')) map[tid].silver++;
+        else if (pos.startsWith('3')) map[tid].bronze++;
       });
 
       const list = Object.values(map).sort((a, b) =>
@@ -240,7 +255,7 @@
       wingResults.forEach(r => {
         const part = getParticipantInfo(r);
         if (!part.id && !part.name) return;
-        const key = part.id || (part.name + '_' + part.chest_no);
+        const key = String(part.id || (part.name + '_' + part.chest_no));
         const team = getTeamInfo(r);
         if (!map[key]) {
           map[key] = {
@@ -270,7 +285,7 @@
       try {
         const [festRes, itemsRes, partsRes] = await Promise.all([
           fetch(baseUrl + '/rest/v1/fest_settings?select=*&limit=1', { headers }),
-          fetch(baseUrl + '/rest/v1/items?select=*', { headers }),
+          fetch(baseUrl + '/rest/v1/items?select=*&_all_wings=1', { headers }),
           fetch(baseUrl + '/rest/v1/participants?select=id,name,chest_no,team_id', { headers })
         ]);
         if (festRes.ok) {
@@ -280,13 +295,13 @@
         if (itemsRes.ok) {
           const items = await itemsRes.json();
           const map = {};
-          if (Array.isArray(items)) items.forEach(it => { map[it.id] = it; });
+          if (Array.isArray(items)) items.forEach(it => { map[String(it.id)] = it; });
           state.itemsMap = map;
         }
         if (partsRes.ok) {
           const parts = await partsRes.json();
           const pmap = {};
-          if (Array.isArray(parts)) parts.forEach(p => { pmap[p.id] = p; });
+          if (Array.isArray(parts)) parts.forEach(p => { pmap[String(p.id)] = p; });
           state.participantsMap = pmap;
         }
       } catch (_) {}
@@ -325,7 +340,9 @@
         state.fest = data.fest || null;
         state.teams = Array.isArray(data.teams) ? data.teams : [];
         state.categories = Array.isArray(data.categories) ? data.categories : [];
-        state.results = Array.isArray(data.results) ? data.results : [];
+        // Keep ONLY Published (P) results on TV
+        const rawResults = Array.isArray(data.results) ? data.results : [];
+        state.results = rawResults.filter(isResultPublished);
         state.schedules = Array.isArray(data.schedules) ? data.schedules : [];
 
         document.getElementById('tvUpdated').textContent = '🟢 Synced ' + new Date().toLocaleTimeString('en-IN', {
@@ -409,7 +426,7 @@
       });
 
       if (items.length === 0) {
-        items.push('🎨 Arts Fest & ⚽ Sports Meet Live Scoreboard • Points update automatically every 30 seconds');
+        items.push('🎨 Arts Fest & ⚽ Sports Meet Live Scoreboard • Official Published Results update automatically');
       }
 
       const chunk = items.map(t => `<span class="mx-8">${t}</span>`).join('•');
@@ -432,7 +449,7 @@
       updateHeaderForWing(slide.wing, slideEmoji);
 
       if (slide.type === 'standings') {
-        tag.textContent = isSports ? '⚽ SPORTS MEET — TEAM STANDINGS' : '🎨 ARTS FEST — TEAM STANDINGS';
+        tag.textContent = isSports ? '⚽ SPORTS MEET — PUBLISHED STANDINGS' : '🎨 ARTS FEST — PUBLISHED STANDINGS';
         const { list, publishedCount } = slide.data;
         const maxPts = Math.max(1, ...list.map(t => t.points));
 
@@ -454,7 +471,7 @@
                 <h2 class="text-3xl sm:text-4xl font-black text-white flex items-center gap-3">
                   <span>${wingIcon}</span> ${isSports ? 'Sports Meet' : 'Arts Fest'} — Overall Standings
                 </h2>
-                <p class="text-slate-400 text-sm mt-1">Separate ${isSports ? 'Sports' : 'Arts'} Points Leaderboard</p>
+                <p class="text-slate-400 text-sm mt-1">Official Published ${isSports ? 'Sports' : 'Arts'} Results Only</p>
               </div>
               <div class="bg-white/10 border ${accentBorder} px-4 py-2 rounded-2xl text-right">
                 <div class="text-[11px] uppercase tracking-wider text-slate-300 font-bold">Published Items</div>
@@ -501,13 +518,13 @@
             </div>
           </div>`;
       } else if (slide.type === 'results') {
-        tag.textContent = isSports ? '🏅 LATEST SPORTS RESULTS' : '🏆 LATEST ARTS RESULTS';
+        tag.textContent = isSports ? '🏅 LATEST PUBLISHED SPORTS RESULTS' : '🏆 LATEST PUBLISHED ARTS RESULTS';
         const recent = slide.data.slice(0, 6);
 
         stage.innerHTML = `
           <div class="w-full max-w-6xl mx-auto ${animate ? 'slide-fade' : ''}">
             <h2 class="text-3xl sm:text-4xl font-black text-white mb-6 flex items-center gap-3">
-              <span>${wingIcon}</span> Latest ${isSports ? 'Sports' : 'Arts'} Results
+              <span>${wingIcon}</span> Latest Published ${isSports ? 'Sports' : 'Arts'} Results
             </h2>
             <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
               ${recent.map(r => {
@@ -559,7 +576,7 @@
                 <span>⭐</span> ${isSports ? 'Sports' : 'Arts'} Top Individual Scorers
               </h2>
               <p class="text-slate-400 text-xs sm:text-sm mt-1">
-                Individual items only • Group, Team, General &amp; Kulliyya points count toward Team Standings
+                Published individual items only • Group, Team, General &amp; Kulliyya points count toward Team Standings
               </p>
             </div>
             <div class="grid md:grid-cols-2 gap-3.5">
