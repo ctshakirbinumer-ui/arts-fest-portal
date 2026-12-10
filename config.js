@@ -1,7 +1,90 @@
 const SUPABASE_URL = 'https://djudjnrvlkbosvluksbe.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_TMnqiHGnZH1l6WIZ8uZ0BQ_zRbOK0_u';
 
-const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+// Strict Fresh Login on Every Page Open / Refresh (Admin Panel & Team Portal)
+const __fpPath = window.location.pathname.toLowerCase();
+const __isAdminPanel = __fpPath.includes('admin');
+const __isTeamPanel = __fpPath.includes('team-portal');
+const __isStaffPortal = __fpPath.includes('portal') && !__isTeamPanel;
+
+(function enforceFreshLogin() {
+  if (!__isAdminPanel && !__isTeamPanel && !__isStaffPortal) return;
+
+  const KEEP_KEYS = new Set([
+    'fest_active_wing',
+    'fest_dark_mode',
+    'admin_sidebar_collapsed'
+  ]);
+
+  function clearSavedLogins(store) {
+    try {
+      const toRemove = [];
+      for (let i = 0; i < store.length; i++) {
+        const k = store.key(i);
+        if (!k || KEEP_KEYS.has(k)) continue;
+        if (__isAdminPanel) {
+          if (k.startsWith('sb-') || /supabase|auth|token|admin/i.test(k)) {
+            toRemove.push(k);
+          }
+        } else if (__isTeamPanel) {
+          if (!k.startsWith('sb-')) {
+            toRemove.push(k);
+          }
+        } else {
+          // /portal: clear both Admin and Team Leader saved sessions
+          toRemove.push(k);
+        }
+      }
+      toRemove.forEach(function (k) { store.removeItem(k); });
+    } catch (_) {}
+  }
+
+  clearSavedLogins(localStorage);
+  clearSavedLogins(sessionStorage);
+
+  // Prevent browser Back/Forward cache from bypassing the login screen
+  window.addEventListener('pageshow', function (e) {
+    if (e.persisted) window.location.reload();
+  });
+
+  // Keep visible login fields clean on page load (without erasing active typing)
+  function clearVisibleLoginFields() {
+    document.querySelectorAll('input[type="password"]').forEach(function (pwd) {
+      if (pwd.offsetParent === null) return;
+      const box = pwd.closest('form') || (pwd.parentElement && pwd.parentElement.parentElement);
+      if (!box) return;
+      if (box.tagName === 'FORM') box.setAttribute('autocomplete', 'off');
+      box.querySelectorAll('input[type="email"], input[type="text"], input[type="password"]').forEach(function (inp) {
+        inp.setAttribute('autocomplete', 'off');
+        if (document.activeElement !== inp) inp.value = '';
+      });
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+      clearVisibleLoginFields();
+      setTimeout(clearVisibleLoginFields, 250);
+    });
+  } else {
+    clearVisibleLoginFields();
+    setTimeout(clearVisibleLoginFields, 250);
+  }
+})();
+
+const db = window.supabase.createClient(
+  SUPABASE_URL,
+  SUPABASE_KEY,
+  (__isAdminPanel || __isStaffPortal)
+    ? {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: true,
+          detectSessionInUrl: false
+        }
+      }
+    : undefined
+);
 
 // Smooth Anti-Flicker Loader for All Portal Modules
 (function () {
