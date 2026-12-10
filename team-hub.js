@@ -1,6 +1,6 @@
 // team-hub.js - Full Team Leader Portal Sidebar & Features:
-// Program Registration, Item Registration (Song/Topic), Change Candidate, Search,
-// My Dashboard, View Other Teams (Published P Only) & Team Participants
+// Program Registration, Admin-Controlled Item Registration (Song/Topic), Change Candidate,
+// Search, My Dashboard, View Other Teams (Published P Only) & Team Participants
 (function () {
   if (!window.location.pathname.toLowerCase().includes('team-portal')) return;
 
@@ -43,12 +43,13 @@
     itemRegCat: '',
     itemRegSearch: '',
     itemRegOnlyPending: false,
+    itemRegShowAll: false,
     changeCat: '',
     changeSearch: '',
     changeOnlyEditable: false,
     activeSwapRegId: '',
     searchQuery: '',
-    searchMode: 'all', // all | students | programs
+    searchMode: 'all',
     otherTeamSelectedId: ''
   };
 
@@ -153,7 +154,7 @@
   }
 
   // =========================================================
-  // 1. STYLES (Matching the Dark Team Sidebar Design)
+  // 1. STYLES
   // =========================================================
   function injectStyles() {
     if (document.getElementById('thPortalStyles')) return;
@@ -176,7 +177,6 @@
         .th-shell { grid-template-columns: 1fr; gap: 14px; }
       }
 
-      /* Left Dark Sidebar matching Team Portal screenshot */
       .th-sidebar {
         background: #1b2532;
         border: 1px solid rgba(148, 163, 184, 0.16);
@@ -277,6 +277,11 @@
         color: #f8fafc !important;
         -webkit-text-fill-color: #f8fafc !important;
       }
+      .th-nav-badge.warn {
+        background: #f59e0b !important;
+        color: #0f172a !important;
+        -webkit-text-fill-color: #0f172a !important;
+      }
 
       @media (max-width: 880px) {
         .th-sidebar { position: sticky; top: 50px; z-index: 40; border-radius: 14px; }
@@ -298,7 +303,6 @@
         .th-nav-badge { display: none; }
       }
 
-      /* Main Content Area */
       .th-main { min-width: 0; }
       .th-card {
         background: #ffffff;
@@ -390,12 +394,6 @@
         background-color: #059669 !important;
         background-image: linear-gradient(135deg, #059669, #0d9488) !important;
       }
-      html body button.th-btn.warn[type="button"] {
-        border: 1px solid #fcd34d !important;
-        background-color: #fef3c7 !important;
-        color: #92400e !important;
-        -webkit-text-fill-color: #92400e !important;
-      }
       html body button.th-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
       .th-badge {
@@ -451,15 +449,8 @@
       }
       body.fest-dark .th-swap-box { background: #0f172a; border-color: #3b82f6; }
 
-      /* Ensure moved #srTeamStudio fits seamlessly inside Program Registration tab */
-      #thProgRegMount #srTeamStudio {
-        margin: 0 !important;
-        max-width: 100% !important;
-      }
-      #thBannerSlot #racTeamBanner {
-        margin: 0 0 14px 0 !important;
-        max-width: 100% !important;
-      }
+      #thProgRegMount #srTeamStudio { margin: 0 !important; max-width: 100% !important; }
+      #thBannerSlot #racTeamBanner { margin: 0 0 14px 0 !important; max-width: 100% !important; }
     `;
     document.head.appendChild(style);
   }
@@ -548,7 +539,6 @@
         if (ch && !st.partsByCode[ch]) st.partsByCode[ch] = p;
       });
 
-      // Keep ONLY Published (P) results in Team Portal (protects Draft & CP)
       st.wingPublishedResults = (Array.isArray(results) ? results : []).filter(r =>
         isItemPublished(st.itemsById[String(r.item_id)])
       );
@@ -569,7 +559,7 @@
   }
 
   // =========================================================
-  // 3. ANALYTICS HELPERS FOR TEAM HUB
+  // 3. ANALYTICS HELPERS
   // =========================================================
   function getMyTeamRegistrations() {
     if (!st.team) return [];
@@ -579,6 +569,14 @@
       const p = st.partsById[String(r.participant_id)];
       const tid = String(r.team_id || (p && p.team_id) || '');
       return tid === String(st.team.id);
+    });
+  }
+
+  function getMyRequiredItemRegs() {
+    const myRegs = getMyTeamRegistrations();
+    return myRegs.filter(r => {
+      const it = st.itemsById[String(r.item_id)];
+      return Boolean(it && it.requires_item_details);
     });
   }
 
@@ -679,12 +677,15 @@
   // 4. VIEW RENDERERS FOR EACH SIDEBAR TAB
   // =========================================================
 
-  // TAB 2: ITEM REGISTRATION (Song / Poem / Topic / Stage Details + Print Backstage Sheet)
+  // TAB 2: ITEM REGISTRATION (Strictly follows Admin's requires_item_details setup!)
   function renderItemRegistrationView() {
-    const myRegs = getMyTeamRegistrations();
+    const allMyRegs = getMyTeamRegistrations();
+    const adminConfiguredCount = st.wingItems.filter(it => it.requires_item_details).length;
+    const requiredRegs = getMyRequiredItemRegs();
+    const sourceRegs = ui.itemRegShowAll ? allMyRegs : requiredRegs;
     const q = ui.itemRegSearch.trim().toLowerCase();
 
-    const rows = myRegs
+    const rows = sourceRegs
       .map(r => {
         const item = st.itemsById[String(r.item_id)];
         const part = st.partsById[String(r.participant_id)];
@@ -703,14 +704,16 @@
       })
       .sort((a, b) => String(a.item.name).localeCompare(String(b.item.name)));
 
-    const submittedCount = myRegs.filter(r => String(r.item_title || '').trim()).length;
+    const submittedReq = requiredRegs.filter(r => String(r.item_title || '').trim()).length;
 
     return `
       <div class="th-card">
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
           <div>
-            <h2 class="th-h2">🎵 Item Registration — Song / Poem / Topic Details</h2>
-            <p class="th-sub">Submit song name, poem title, speech topic, or stage notes for your registered ${activeWing} entries (${submittedCount}/${myRegs.length} submitted)</p>
+            <h2 class="th-h2">🎵 Item Registration — Song / Poem / Speech Topic</h2>
+            <p class="th-sub">
+              Submit advance item details for programs enabled by Admin (${submittedReq} / ${requiredRegs.length} required entries submitted) — these appear directly on the Judge's Sheet!
+            </p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button type="button" id="thPrintItemListBtn" class="th-btn">🖨️ Print Item List</button>
@@ -729,16 +732,23 @@
             <input id="thItemRegPendingChk" type="checkbox" ${ui.itemRegOnlyPending ? 'checked' : ''} style="width:15px;height:15px;" />
             Pending Only
           </label>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;cursor:pointer;">
+            <input id="thItemRegAllChk" type="checkbox" ${ui.itemRegShowAll ? 'checked' : ''} style="width:15px;height:15px;" />
+            Show All Programs
+          </label>
         </div>
 
         ${rows.length === 0
-          ? `<div style="text-align:center;padding:34px 12px;opacity:0.72;font-size:13px;">
-               ${myRegs.length === 0
-                 ? `No ${activeWing} programs registered yet. Go to <strong>Program Registration</strong> first to assign candidates!`
-                 : 'No matching entries found for this filter.'}
+          ? `<div style="text-align:center;padding:34px 14px;border:1.5px dashed #cbd5e1;border-radius:14px;opacity:0.78;font-size:13px;">
+               ${adminConfiguredCount === 0 && !ui.itemRegShowAll
+                 ? `Admin has not marked any ${activeWing} program for advance Song / Topic registration yet.`
+                 : (requiredRegs.length === 0 && !ui.itemRegShowAll
+                     ? `Your team has not registered candidates in any Song / Topic-required ${activeWing} program yet. Go to <strong>Program Registration</strong> first.`
+                     : 'No matching entries found for this filter.')}
              </div>`
           : rows.map(row => {
               const hasTitle = Boolean(String(row.reg.item_title || '').trim());
+              const lbl = row.item.item_detail_label || 'Song Title / Poem Name / Speech Topic';
               return `
                 <div class="th-item-reg-row ${hasTitle ? 'saved' : ''}" data-ir-row="${esc(row.reg.id)}">
                   <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:9px;">
@@ -747,6 +757,7 @@
                         ${row.item.item_code ? `<span class="th-badge th-b-blue" style="margin-right:5px;">${esc(row.item.item_code)}</span>` : ''}
                         ${esc(row.item.name)}
                         ${row.cat ? `<span class="th-badge th-b-slate" style="margin-left:5px;">${esc(row.cat.name)}</span>` : ''}
+                        ${row.item.requires_item_details ? `<span class="th-badge th-b-amber" style="margin-left:4px;">🎵 Required for Judge</span>` : ''}
                       </div>
                       <div style="font-size:12px;opacity:0.8;margin-top:3px;">
                         👤 <strong>${row.part ? esc(row.part.name) : esc(st.team.name)}</strong>
@@ -759,14 +770,14 @@
                     </span>
                   </div>
 
-                  <div style="display:grid;grid-template-columns:1.2fr 1fr auto;gap:8px;align-items:center;">
+                  <div style="display:grid;grid-template-columns:1.25fr 1fr auto;gap:8px;align-items:center;">
                     <input type="text" class="th-inp" data-ir-title="${esc(row.reg.id)}"
                       value="${esc(row.reg.item_title || '')}"
-                      placeholder="${isSports ? 'Event note / Heat / Jersey info...' : 'Song Title / Poem Name / Speech Topic...'}"
+                      placeholder="${esc(lbl)}..."
                       ${row.editable ? '' : 'disabled'} />
                     <input type="text" class="th-inp" data-ir-details="${esc(row.reg.id)}"
                       value="${esc(row.reg.item_details || '')}"
-                      placeholder="Poet / Author / Language / Stage Needs (Optional)"
+                      placeholder="Poet / Author / Language / Notes (Optional)"
                       ${row.editable ? '' : 'disabled'} />
                     <button type="button" class="th-btn primary" data-ir-save="${esc(row.reg.id)}" ${row.editable ? '' : 'disabled'}>
                       ${row.editable ? '💾 Save' : '🔒 Locked'}
@@ -780,7 +791,7 @@
     `;
   }
 
-  // TAB 3: CHANGE CANDIDATE (Swap / Replace Sick Participant + Audit History)
+  // TAB 3: CHANGE CANDIDATE
   function renderChangeCandidateView() {
     const myRegs = getMyTeamRegistrations();
     const acc = getTeamAccess(st.team);
@@ -837,7 +848,6 @@
           ? `<div style="text-align:center;padding:30px;opacity:0.72;font-size:13px;">No registered ${activeWing} candidates match this filter.</div>`
           : rows.map(row => {
               const isOpenSwap = ui.activeSwapRegId === String(row.reg.id);
-              // Eligible team students for quick pick dropdown
               const eligibleStudents = getMyTeamStudents().filter(p => {
                 if (row.part && String(p.id) === String(row.part.id)) return false;
                 if (!isOpenCategoryItem(row.item) && row.item.category_id && String(p.category_id) !== String(row.item.category_id)) return false;
@@ -938,7 +948,7 @@
     `;
   }
 
-  // TAB 4: SEARCH (Team Students & Programs Instant Search)
+  // TAB 4: SEARCH
   function renderSearchView() {
     const q = ui.searchQuery.trim().toLowerCase();
     const stuStats = computeStudentStats();
@@ -1064,11 +1074,13 @@
     `;
   }
 
-  // TAB 5: MY DASHBOARD (Team KPIs, Category Breakdown, Compliance & Published Results)
+  // TAB 5: MY DASHBOARD
   function renderMyDashboardView() {
     const stuStats = computeStudentStats();
     const stuList = Object.values(stuStats);
     const myRegs = getMyTeamRegistrations();
+    const reqRegs = getMyRequiredItemRegs();
+    const pendingReq = reqRegs.filter(r => !String(r.item_title || '').trim()).length;
     const incompleteCnt = stuList.filter(s => s.incomplete).length;
     const standings = computePublishedTeamStandings();
     const myStand = standings.find(s => String(s.team.id) === String(st.team.id));
@@ -1080,6 +1092,13 @@
     const medals = ['🥇', '🥈', '🥉'];
 
     return `
+      ${pendingReq > 0 ? `
+        <div style="margin-bottom:14px;padding:12px 15px;border-radius:14px;background:#fffbeb;border:1.5px solid #fcd34d;color:#92400e;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;font-size:12.5px;font-weight:800;">
+          <span>🎵 ${pendingReq} Song / Speech Topic submission${pendingReq > 1 ? 's are' : ' is'} pending for Judging Sheets!</span>
+          <button type="button" class="th-btn primary" data-goto-itemreg="1">Open Item Registration →</button>
+        </div>
+      ` : ''}
+
       <div class="th-kpi-grid">
         <div class="th-kpi">
           <div class="th-kpi-lbl">Published Rank &amp; Points</div>
@@ -1096,7 +1115,7 @@
         <div class="th-kpi">
           <div class="th-kpi-lbl">${activeWing} Registrations</div>
           <div class="th-kpi-val">${myRegs.length}</div>
-          <div class="th-kpi-sub">${myRegs.filter(r => String(r.item_title || '').trim()).length} Item details submitted</div>
+          <div class="th-kpi-sub">${reqRegs.length - pendingReq}/${reqRegs.length} Song/Topic submitted</div>
         </div>
         <div class="th-kpi" style="${incompleteCnt > 0 ? 'border-color:#fca5a5;background:rgba(254,242,242,0.55);' : ''}">
           <div class="th-kpi-lbl">Incomplete Students</div>
@@ -1185,7 +1204,7 @@
     `;
   }
 
-  // TAB 6: VIEW OTHER TEAMS (Strict Published P Only Comparison — Zero Private Leak)
+  // TAB 6: VIEW OTHER TEAMS
   function renderViewOtherTeamsView() {
     const standings = computePublishedTeamStandings();
     const medals = ['🥇', '🥈', '🥉'];
@@ -1291,10 +1310,11 @@
   }
 
   // =========================================================
-  // 5. ACTIONS: SAVE ITEM DETAILS, PRINT LIST & SWAP CANDIDATE
+  // 5. ACTIONS: PRINT ITEM LIST & SWAP CANDIDATE
   // =========================================================
   function printTeamItemList() {
-    const myRegs = getMyTeamRegistrations()
+    const source = ui.itemRegShowAll ? getMyTeamRegistrations() : getMyRequiredItemRegs();
+    const myRegs = source
       .map(r => ({
         reg: r,
         item: st.itemsById[String(r.item_id)],
@@ -1364,7 +1384,6 @@
     );
     if (alreadyIn) return { ok: false, msg: `⚠️ ${student.name} is already registered for "${item.name}"!` };
 
-    // Limit check for replacement student
     const stats = computeStudentStats();
     const s = stats[String(student.id)];
     if (s) {
@@ -1404,7 +1423,6 @@
     const oldPart = st.partsById[String(reg.participant_id)];
     const newPart = check.student;
 
-    // Try direct UPDATE first; if blocked, fallback cleanly to DELETE + INSERT
     const { error: updErr } = await db
       .from('registrations')
       .update({ participant_id: newPart.id })
@@ -1424,7 +1442,6 @@
       if (insErr) throw insErr;
     }
 
-    // Save audit entry (best-effort)
     try {
       await db.from('candidate_changes').insert({
         wing: activeWing,
@@ -1444,17 +1461,15 @@
   }
 
   // =========================================================
-  // 6. MOUNT SIDEBAR SHELL & ORGANIZE NATIVE + SMART PANELS
+  // 6. MOUNT SIDEBAR SHELL
   // =========================================================
   function ensureShellStructure() {
     let root = document.getElementById('thAppRoot');
     if (root) return root;
 
-    // Collect native dashboard elements (everything except header, switcher bar, banner, smart-reg studio, scripts)
     const nativeNodes = Array.from(document.body.children).filter(el => {
       if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'HEADER') return false;
       if (['festWingSwitcherBar', 'racTeamBanner', 'srTeamStudio', 'thAppRoot'].includes(el.id)) return false;
-      // Do not move hidden login container if it contains password input
       if (el.querySelector && el.querySelector('input[type="password"]')) return false;
       return true;
     });
@@ -1510,10 +1525,13 @@
 
     const myRegsCount = getMyTeamRegistrations().length;
     const myStusCount = getMyTeamStudents().length;
+    const reqRegs = getMyRequiredItemRegs();
+    const pendingReq = reqRegs.filter(r => !String(r.item_title || '').trim()).length;
 
     const badges = {
-      'program-reg': myRegsCount,
-      'participants': myStusCount
+      'program-reg': { val: myRegsCount, warn: false },
+      'item-reg': pendingReq > 0 ? { val: `${pendingReq}!`, warn: true } : (reqRegs.length > 0 ? { val: reqRegs.length, warn: false } : null),
+      'participants': { val: myStusCount, warn: false }
     };
 
     sidebar.innerHTML = `
@@ -1525,13 +1543,16 @@
         </div>
       </div>
       <nav class="th-nav-list" aria-label="Team Portal Menu">
-        ${NAV_ITEMS.map(item => `
-          <button type="button" class="th-nav-btn ${ui.tab === item.id ? 'active' : ''}" data-th-nav="${item.id}">
-            <span class="th-nav-ico">${item.icon}</span>
-            <span>${item.label}</span>
-            ${badges[item.id] !== undefined ? `<span class="th-nav-badge">${badges[item.id]}</span>` : ''}
-          </button>
-        `).join('')}
+        ${NAV_ITEMS.map(item => {
+          const b = badges[item.id];
+          return `
+            <button type="button" class="th-nav-btn ${ui.tab === item.id ? 'active' : ''}" data-th-nav="${item.id}">
+              <span class="th-nav-ico">${item.icon}</span>
+              <span>${item.label}</span>
+              ${b ? `<span class="th-nav-badge ${b.warn ? 'warn' : ''}">${b.val}</span>` : ''}
+            </button>
+          `;
+        }).join('')}
         <button type="button" class="th-nav-btn logout" id="thLogoutBtn">
           <span class="th-nav-ico">🚪</span>
           <span>Logout</span>
@@ -1539,7 +1560,6 @@
       </nav>
     `;
 
-    // Show the active panel cleanly without destroying #srTeamStudio or native form state
     progMount.style.display = ui.tab === 'program-reg' ? 'block' : 'none';
     nativeMount.style.display = ui.tab === 'participants' ? 'block' : 'none';
     dynView.style.display = (ui.tab !== 'program-reg' && ui.tab !== 'participants') ? 'block' : 'none';
@@ -1577,6 +1597,11 @@
       };
     });
 
+    document.querySelector('[data-goto-itemreg]')?.addEventListener('click', () => {
+      ui.tab = 'item-reg';
+      mountAndRenderHub();
+    });
+
     document.getElementById('thLogoutBtn')?.addEventListener('click', () => {
       try {
         sessionStorage.removeItem('rac_active_team_id');
@@ -1594,6 +1619,7 @@
     bindLiveInput('thItemRegSearch', v => { ui.itemRegSearch = v; });
     document.getElementById('thItemRegCat')?.addEventListener('change', e => { ui.itemRegCat = e.target.value; mountAndRenderHub(); });
     document.getElementById('thItemRegPendingChk')?.addEventListener('change', e => { ui.itemRegOnlyPending = e.target.checked; mountAndRenderHub(); });
+    document.getElementById('thItemRegAllChk')?.addEventListener('change', e => { ui.itemRegShowAll = e.target.checked; mountAndRenderHub(); });
 
     document.querySelectorAll('[data-ir-save]').forEach(btn => {
       btn.onclick = async () => {
@@ -1610,7 +1636,7 @@
           if (error) throw error;
           const reg = st.allRegistrations.find(r => String(r.id) === String(regId));
           if (reg) { reg.item_title = title; reg.item_details = details; }
-          notify('✅ Item details saved!');
+          notify('✅ Item details saved for Judging Sheet!');
           mountAndRenderHub();
         } catch (err) {
           notify('Error saving item details: ' + err.message, true);
@@ -1693,7 +1719,7 @@
   }
 
   // =========================================================
-  // 7. BOOTSTRAP & POST-LOGIN DETECTION
+  // 7. BOOTSTRAP
   // =========================================================
   function boot() {
     injectStyles();

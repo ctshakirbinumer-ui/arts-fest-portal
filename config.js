@@ -111,6 +111,8 @@ const db = window.supabase.createClient(
     'smart-registration.js',
     'public-hub.js',
     'team-hub.js',
+    'schedule-manager.js',
+    'judging-manager.js',
     'theme-contrast-fix.js'
   ];
 
