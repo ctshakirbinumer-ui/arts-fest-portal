@@ -462,3 +462,197 @@
     boot();
   }
 })();
+// Fix: Keep sidebar menu labels always visible in Light & Dark modes (prevents white-on-white text)
+(function () {
+  if (!window.location.pathname.toLowerCase().includes('admin')) return;
+
+  let isSyncing = false;
+
+  function ensureFixStyle() {
+    let st = document.getElementById('asTextVisibilityFix');
+    if (!st) {
+      st = document.createElement('style');
+      st.id = 'asTextVisibilityFix';
+      st.textContent = `
+        /* Light Mode: inactive sidebar menu items always dark & readable */
+        body:not(.fest-dark) [data-as-sidebar-fix="1"] button[data-as-nav-item="1"] {
+          background-color: transparent !important;
+          color: #334155 !important;
+          -webkit-text-fill-color: #334155 !important;
+          opacity: 1 !important;
+        }
+        body:not(.fest-dark) [data-as-sidebar-fix="1"] button[data-as-nav-item="1"] span {
+          color: #334155 !important;
+          -webkit-text-fill-color: #334155 !important;
+          opacity: 1 !important;
+        }
+        body:not(.fest-dark) [data-as-sidebar-fix="1"] button[data-as-nav-item="1"]:hover {
+          background-color: #f1f5f9 !important;
+          color: #0f172a !important;
+          -webkit-text-fill-color: #0f172a !important;
+        }
+        body:not(.fest-dark) [data-as-sidebar-fix="1"] button[data-as-nav-item="1"]:hover span {
+          color: #0f172a !important;
+          -webkit-text-fill-color: #0f172a !important;
+        }
+
+        /* Light Mode: active sidebar item (Arts = Indigo, Sports = Emerald) */
+        body:not(.fest-dark) [data-as-sidebar-fix="1"] button[data-as-nav-item="1"][data-as-active-item="1"] {
+          background-color: #eef2ff !important;
+          color: #3730a3 !important;
+          -webkit-text-fill-color: #3730a3 !important;
+        }
+        body:not(.fest-dark) [data-as-sidebar-fix="1"] button[data-as-nav-item="1"][data-as-active-item="1"] span {
+          color: #3730a3 !important;
+          -webkit-text-fill-color: #3730a3 !important;
+        }
+        body:not(.fest-dark)[data-fest-wing="Sports"] [data-as-sidebar-fix="1"] button[data-as-nav-item="1"][data-as-active-item="1"] {
+          background-color: #ecfdf5 !important;
+          color: #047857 !important;
+          -webkit-text-fill-color: #047857 !important;
+        }
+        body:not(.fest-dark)[data-fest-wing="Sports"] [data-as-sidebar-fix="1"] button[data-as-nav-item="1"][data-as-active-item="1"] span {
+          color: #047857 !important;
+          -webkit-text-fill-color: #047857 !important;
+        }
+
+        /* Dark Mode: crisp light text on dark sidebar */
+        body.fest-dark [data-as-sidebar-fix="1"] button[data-as-nav-item="1"] {
+          background-color: transparent !important;
+          color: #e2e8f0 !important;
+          -webkit-text-fill-color: #e2e8f0 !important;
+          opacity: 1 !important;
+        }
+        body.fest-dark [data-as-sidebar-fix="1"] button[data-as-nav-item="1"] span {
+          color: #e2e8f0 !important;
+          -webkit-text-fill-color: #e2e8f0 !important;
+          opacity: 1 !important;
+        }
+        body.fest-dark [data-as-sidebar-fix="1"] button[data-as-nav-item="1"]:hover {
+          background-color: rgba(148, 163, 184, 0.14) !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+        }
+        body.fest-dark [data-as-sidebar-fix="1"] button[data-as-nav-item="1"][data-as-active-item="1"] {
+          background-color: rgba(79, 70, 229, 0.30) !important;
+          color: #c7d2fe !important;
+          -webkit-text-fill-color: #c7d2fe !important;
+        }
+        body.fest-dark [data-as-sidebar-fix="1"] button[data-as-nav-item="1"][data-as-active-item="1"] span {
+          color: #c7d2fe !important;
+          -webkit-text-fill-color: #c7d2fe !important;
+        }
+        body.fest-dark[data-fest-wing="Sports"] [data-as-sidebar-fix="1"] button[data-as-nav-item="1"][data-as-active-item="1"] {
+          background-color: rgba(5, 150, 105, 0.30) !important;
+          color: #6ee7b7 !important;
+          -webkit-text-fill-color: #6ee7b7 !important;
+        }
+        body.fest-dark[data-fest-wing="Sports"] [data-as-sidebar-fix="1"] button[data-as-nav-item="1"][data-as-active-item="1"] span {
+          color: #6ee7b7 !important;
+          -webkit-text-fill-color: #6ee7b7 !important;
+        }
+      `;
+    }
+    if (document.head && document.head.lastElementChild !== st) {
+      document.head.appendChild(st);
+    }
+  }
+
+  function isButtonActive(btn) {
+    const oc = btn.getAttribute('onclick') || '';
+    const m = oc.match(/['"]([a-zA-Z0-9_-]+)['"]/);
+    if (m) {
+      const sec = document.getElementById('section-' + m[1]);
+      if (sec) return !sec.classList.contains('hidden') && getComputedStyle(sec).display !== 'none';
+    }
+    const cls = btn.className || '';
+    return /\b(active|as-active|bg-indigo-50|bg-indigo-100|bg-indigo-600|bg-emerald-50|bg-emerald-600|text-indigo-700|text-indigo-600|text-emerald-700)\b/.test(cls);
+  }
+
+  function syncSidebarButtons() {
+    if (isSyncing) return;
+    isSyncing = true;
+    try {
+      ensureFixStyle();
+
+      const sidebar =
+        document.getElementById('asSidebar') ||
+        document.getElementById('adminSidebar') ||
+        document.querySelector('aside') ||
+        Array.from(document.querySelectorAll('nav, div')).find(el => {
+          const btns = el.querySelectorAll('button');
+          return btns.length >= 6 && btns.length <= 16 &&
+            /Teams\s*&\s*PIN/i.test(el.textContent || '') &&
+            /Fest\s*Info/i.test(el.textContent || '');
+        });
+
+      if (!sidebar) return;
+      if (sidebar.getAttribute('data-as-sidebar-fix') !== '1') {
+        sidebar.setAttribute('data-as-sidebar-fix', '1');
+      }
+
+      const badClasses = [
+        'text-white', 'text-transparent', 'text-slate-50', 'text-slate-100',
+        'text-gray-50', 'text-gray-100', 'text-indigo-50', 'text-indigo-100'
+      ];
+
+      sidebar.querySelectorAll('button').forEach(btn => {
+        const txt = (btn.textContent || '').trim();
+        const oc = btn.getAttribute('onclick') || '';
+        const isTabBtn =
+          /\b[1-9]\.\s/.test(txt) ||
+          /Fest Info|Teams|Categories|Items|Participants|Registrations|Results|Schedule|Account|Security/i.test(txt) ||
+          /showTab|switchTab|openTab/i.test(oc);
+
+        if (!isTabBtn) return;
+
+        if (btn.getAttribute('data-as-nav-item') !== '1') {
+          btn.setAttribute('data-as-nav-item', '1');
+        }
+
+        if (isButtonActive(btn)) {
+          btn.setAttribute('data-as-active-item', '1');
+        } else {
+          btn.removeAttribute('data-as-active-item');
+        }
+
+        badClasses.forEach(c => {
+          if (btn.classList.contains(c)) btn.classList.remove(c);
+        });
+      });
+    } finally {
+      isSyncing = false;
+    }
+  }
+
+  function startFix() {
+    syncSidebarButtons();
+    setTimeout(syncSidebarButtons, 300);
+    setTimeout(syncSidebarButtons, 900);
+
+    document.addEventListener('click', () => {
+      setTimeout(syncSidebarButtons, 30);
+    });
+
+    let t = null;
+    const obs = new MutationObserver(() => {
+      if (isSyncing) return;
+      clearTimeout(t);
+      t = setTimeout(syncSidebarButtons, 80);
+    });
+    if (document.body) {
+      obs.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class']
+      });
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', startFix);
+  } else {
+    startFix();
+  }
+})();
