@@ -109,6 +109,7 @@ const db = window.supabase.createClient(
     'admin-analytics.js',
     'bulk-items.js',
     'smart-registration.js',
+    'public-hub.js',
     'theme-contrast-fix.js'
   ];
 
