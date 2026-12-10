@@ -1,5 +1,5 @@
-// smart-registration.js - Slot-based Admission No. Registration, Category Min/Max Limits,
-// Real-time Student Stage/Non-Stage/Sports Counts, Strict Validation & Admin Red-Alert Monitor
+// smart-registration.js - Wing-Separated Category Limits (Arts vs Sports), Slot-based Admission No. Registration,
+// Real-time Student Counts, Strict Validation & Admin Red-Alert Monitor
 (function () {
   const path = window.location.pathname.toLowerCase();
   const isAdmin = path.includes('admin');
@@ -7,7 +7,8 @@
   if (!isAdmin && !isTeamPortal) return;
 
   const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
-  const wingIcon = activeWing === 'Sports' ? '⚽' : '🎨';
+  const isSportsWing = activeWing === 'Sports';
+  const wingIcon = isSportsWing ? '⚽' : '🎨';
 
   const state = {
     teams: [],
@@ -25,14 +26,12 @@
   };
 
   const ui = {
-    // Team Portal & Admin Slot Studio Filters
     catFilter: '',
     stageFilter: '',
     itemFilter: '',
     itemSearch: '',
     stuSearch: '',
     focusedSlotInputId: '',
-    // Admin Compliance Monitor Filters
     adminTeamFilter: '',
     adminCatFilter: '',
     adminStatusFilter: 'all', // all | incomplete | complete | over
@@ -133,7 +132,6 @@
       : (input instanceof URL ? input.toString() : (input && input.url ? input.url : ''));
     const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
 
-    // Attach max_per_team when Admin creates a new item
     if (isAdmin && method === 'POST' && rawUrl.includes('/rest/v1/items') && init && typeof init.body === 'string') {
       try {
         const slotsVal = Math.max(1, parseInt(document.getElementById('srNewItemSlots')?.value, 10) || 1);
@@ -149,7 +147,6 @@
 
     const res = await prevFetch(input, init);
 
-    // Detect Team Portal login
     if (isTeamPortal && method === 'GET' && /\/rest\/v1\/teams(\?|$)/.test(rawUrl) && res.ok) {
       try {
         const cloned = res.clone();
@@ -163,7 +160,6 @@
       } catch (_) {}
     }
 
-    // Auto-sync when relevant tables change
     if (res.ok && ['POST', 'PATCH', 'DELETE'].includes(method) &&
         /\/rest\/v1\/(teams|categories|items|participants|registrations)/.test(rawUrl)) {
       clearTimeout(window.__srReloadTimer);
@@ -548,9 +544,9 @@
       }
 
       .sr-limit-inp {
-        width: 62px !important;
+        width: 72px !important;
         text-align: center;
-        padding: 5px 6px !important;
+        padding: 6px 8px !important;
         font-weight: 800 !important;
       }
       .sr-stat-chips {
@@ -585,7 +581,7 @@
   }
 
   // =========================================================
-  // 3. LOAD ALL DATA (BOTH ARTS & SPORTS FOR ACCURATE COUNTS)
+  // 3. LOAD ALL DATA
   // =========================================================
   async function loadAllData(silent = false) {
     if (state.loading) return;
@@ -695,7 +691,7 @@
   }
 
   // =========================================================
-  // 4. PER-STUDENT COUNTS & COMPLIANCE ENGINE
+  // 4. PER-STUDENT COUNTS & WING-SPECIFIC COMPLIANCE ENGINE
   // =========================================================
   function computeStudentStatsMap() {
     const stats = {};
@@ -706,6 +702,7 @@
         cat: state.catsById[String(p.category_id)] || null,
         artsStage: 0,
         artsNonStage: 0,
+        artsTotal: 0,
         sports: 0,
         total: 0,
         itemIds: new Set()
@@ -722,30 +719,39 @@
       stats[pid].itemIds.add(String(item.id));
       if (wing === 'Sports') {
         stats[pid].sports++;
-      } else if (item.stage_type === 'Non-Stage') {
-        stats[pid].artsNonStage++;
       } else {
-        stats[pid].artsStage++;
+        if (item.stage_type === 'Non-Stage') stats[pid].artsNonStage++;
+        else stats[pid].artsStage++;
+        stats[pid].artsTotal++;
       }
       stats[pid].total++;
     });
 
-    // Evaluate compliance against Category Min/Max rules
+    // Evaluate compliance strictly for the currently active wing (Arts OR Sports)
     Object.values(stats).forEach(s => {
       const lim = getCatLimits(s.cat);
       const shortReasons = [];
       const overReasons = [];
 
-      const hasAnyMin = lim.minStage > 0 || lim.minNonStage > 0 || lim.minSports > 0;
-      if (lim.minStage > 0 && s.artsStage < lim.minStage) shortReasons.push(`Stage ${s.artsStage}/${lim.minStage}`);
-      if (lim.minNonStage > 0 && s.artsNonStage < lim.minNonStage) shortReasons.push(`Non-Stage ${s.artsNonStage}/${lim.minNonStage}`);
-      if (lim.minSports > 0 && s.sports < lim.minSports) shortReasons.push(`Sports ${s.sports}/${lim.minSports}`);
-      if (!hasAnyMin && s.total === 0) shortReasons.push('Not Registered (0)');
+      if (isSportsWing) {
+        if (lim.minSports > 0 && s.sports < lim.minSports) {
+          shortReasons.push(`Sports ${s.sports}/${lim.minSports}`);
+        } else if (lim.minSports === 0 && s.sports === 0) {
+          shortReasons.push('Not Registered (0)');
+        }
+        if (lim.maxSports > 0 && s.sports > lim.maxSports) {
+          overReasons.push(`Sports > ${lim.maxSports}`);
+        }
+      } else {
+        const hasArtsMin = lim.minStage > 0 || lim.minNonStage > 0;
+        if (lim.minStage > 0 && s.artsStage < lim.minStage) shortReasons.push(`Stage ${s.artsStage}/${lim.minStage}`);
+        if (lim.minNonStage > 0 && s.artsNonStage < lim.minNonStage) shortReasons.push(`Non-Stage ${s.artsNonStage}/${lim.minNonStage}`);
+        if (!hasArtsMin && s.artsTotal === 0) shortReasons.push('Not Registered (0)');
 
-      if (lim.maxStage > 0 && s.artsStage > lim.maxStage) overReasons.push(`Stage > ${lim.maxStage}`);
-      if (lim.maxNonStage > 0 && s.artsNonStage > lim.maxNonStage) overReasons.push(`Non-Stage > ${lim.maxNonStage}`);
-      if (lim.maxSports > 0 && s.sports > lim.maxSports) overReasons.push(`Sports > ${lim.maxSports}`);
-      if (lim.maxTotal > 0 && s.total > lim.maxTotal) overReasons.push(`Total > ${lim.maxTotal}`);
+        if (lim.maxStage > 0 && s.artsStage > lim.maxStage) overReasons.push(`Stage > ${lim.maxStage}`);
+        if (lim.maxNonStage > 0 && s.artsNonStage > lim.maxNonStage) overReasons.push(`Non-Stage > ${lim.maxNonStage}`);
+        if (lim.maxTotal > 0 && s.artsTotal > lim.maxTotal) overReasons.push(`Arts Total > ${lim.maxTotal}`);
+      }
 
       s.limits = lim;
       s.shortReasons = shortReasons;
@@ -758,7 +764,6 @@
     return stats;
   }
 
-  // Validate entering an Admission/Chest No into a specific item slot
   function validateStudentForItem(rawCode, item, team, statsMap, currentSlotReg) {
     const code = String(rawCode || '').trim().toLowerCase();
     if (!code) return { ok: false, empty: true, msg: '' };
@@ -767,37 +772,33 @@
     if (!student) {
       return {
         ok: false,
-        msg: `❌ Admission / Chest No "${rawCode.trim()}" കണ്ടെത്തിയില്ല!`
+        msg: `❌ Admission / Chest No "${rawCode.trim()}" not found!`
       };
     }
 
-    // 1. Wrong Team check
     if (String(student.team_id) !== String(team.id)) {
       const otherTeam = state.teamsById[String(student.team_id)];
       return {
         ok: false,
         student,
-        msg: `🚫 മറ്റൊരു ടീമിലെ കുട്ടി! (${student.name} — ${otherTeam ? otherTeam.name : 'Other Team'})`
+        msg: `🚫 Student belongs to another team! (${student.name} — ${otherTeam ? otherTeam.name : 'Other Team'})`
       };
     }
 
-    // 2. Wrong Category check (General & Kulliyya items allow all categories)
     if (!isOpenCategoryItem(item) && item.category_id && String(student.category_id) !== String(item.category_id)) {
       const itemCat = state.catsById[String(item.category_id)];
       const stuCat = state.catsById[String(student.category_id)];
       return {
         ok: false,
         student,
-        msg: `🚫 കാറ്റഗറി മാറി! ${student.name} (${stuCat ? stuCat.name : '?'}) ≠ ${itemCat ? itemCat.name : 'Required'}`
+        msg: `🚫 Category mismatch! ${student.name} (${stuCat ? stuCat.name : '?'}) ≠ ${itemCat ? itemCat.name : 'Required'}`
       };
     }
 
-    // If this slot already holds this exact student, no change needed
     if (currentSlotReg && String(currentSlotReg.participant_id) === String(student.id)) {
       return { ok: true, unchanged: true, student, msg: '' };
     }
 
-    // 3. Duplicate registration in the same item
     const alreadyInItem = state.allRegistrations.some(r =>
       String(r.item_id) === String(item.id) &&
       String(r.participant_id) === String(student.id) &&
@@ -807,11 +808,10 @@
       return {
         ok: false,
         student,
-        msg: `⚠️ ${student.name} ഈ പരിപാടിയിൽ ഇതിനകം രജിസ്റ്റർ ചെയ്തിട്ടുണ്ട്!`
+        msg: `⚠️ ${student.name} is already registered for this program!`
       };
     }
 
-    // 4. Admin Per-Category Limit Checks (Arts Stage / Arts Non-Stage / Sports / Total)
     const st = statsMap[String(student.id)];
     const lim = st ? st.limits : getCatLimits(state.catsById[String(student.category_id)]);
     const wing = item.wing || activeWing;
@@ -822,44 +822,44 @@
           return {
             ok: false,
             student,
-            msg: `🚫 പരിധി കഴിഞ്ഞു! ${student.name} ഇതിനകം ${st.sports}/${lim.maxSports} Sports പരിപാടികൾ രജിസ്റ്റർ ചെയ്തു.`
-          };
-        }
-      } else if (item.stage_type === 'Non-Stage') {
-        if (lim.maxNonStage > 0 && st.artsNonStage >= lim.maxNonStage) {
-          return {
-            ok: false,
-            student,
-            msg: `🚫 പരിധി കഴിഞ്ഞു! ${student.name} ഇതിനകം ${st.artsNonStage}/${lim.maxNonStage} Non-Stage പരിപാടികൾ രജിസ്റ്റർ ചെയ്തു.`
+            msg: `🚫 Limit exceeded! ${student.name} has already registered ${st.sports}/${lim.maxSports} Sports programs.`
           };
         }
       } else {
-        if (lim.maxStage > 0 && st.artsStage >= lim.maxStage) {
+        if (item.stage_type === 'Non-Stage') {
+          if (lim.maxNonStage > 0 && st.artsNonStage >= lim.maxNonStage) {
+            return {
+              ok: false,
+              student,
+              msg: `🚫 Limit exceeded! ${student.name} has already registered ${st.artsNonStage}/${lim.maxNonStage} Non-Stage programs.`
+            };
+          }
+        } else {
+          if (lim.maxStage > 0 && st.artsStage >= lim.maxStage) {
+            return {
+              ok: false,
+              student,
+              msg: `🚫 Limit exceeded! ${student.name} has already registered ${st.artsStage}/${lim.maxStage} Stage programs.`
+            };
+          }
+        }
+
+        if (lim.maxTotal > 0 && st.artsTotal >= lim.maxTotal) {
           return {
             ok: false,
             student,
-            msg: `🚫 പരിധി കഴിഞ്ഞു! ${student.name} ഇതിനകം ${st.artsStage}/${lim.maxStage} Stage പരിപാടികൾ രജിസ്റ്റർ ചെയ്തു.`
+            msg: `🚫 Arts total limit exceeded! ${student.name} has already registered ${st.artsTotal}/${lim.maxTotal} Arts programs.`
           };
         }
-      }
-
-      if (lim.maxTotal > 0 && st.total >= lim.maxTotal) {
-        return {
-          ok: false,
-          student,
-          msg: `🚫 ആകെ പരിധി കഴിഞ്ഞു! ${student.name} ഇതിനകം ${st.total}/${lim.maxTotal} പരിപാടികൾ രജിസ്റ്റർ ചെയ്തു.`
-        };
       }
     }
 
     return { ok: true, student, msg: '' };
   }
 
-  // Safe Registration Insert (automatically handles optional columns)
   async function saveRegistrationSlot(item, team, student, existingReg) {
     if (existingReg && String(existingReg.participant_id) === String(student.id)) return;
 
-    // Remove previous occupant in this slot first (if replacing)
     if (existingReg) {
       const { error: delErr } = await db.from('registrations').delete().eq('id', existingReg.id);
       if (delErr) throw delErr;
@@ -894,7 +894,7 @@
   }
 
   // =========================================================
-  // 5. SHARED SLOT-BASED REGISTRATION STUDIO (TEAM PORTAL + ADMIN)
+  // 5. SHARED SLOT-BASED REGISTRATION STUDIO (WING-SEPARATED)
   // =========================================================
   function renderSlotStudioInto(containerEl, team, isAdminMode) {
     if (!containerEl || !team) return;
@@ -902,11 +902,10 @@
     const statsMap = computeStudentStatsMap();
     const wingItems = state.allItems.filter(it => (it.wing || 'Arts') === activeWing);
 
-    // Filtered items for the right panel
     const qItem = ui.itemSearch.trim().toLowerCase();
     const filteredItems = wingItems.filter(it => {
       if (ui.catFilter && String(it.category_id) !== ui.catFilter) return false;
-      if (ui.stageFilter) {
+      if (!isSportsWing && ui.stageFilter) {
         const st = it.stage_type === 'Non-Stage' ? 'Non-Stage' : 'Stage';
         if (st !== ui.stageFilter) return false;
       }
@@ -919,7 +918,6 @@
       return true;
     });
 
-    // Team's students for the left directory panel (filtered by selected category & student search)
     const qStu = ui.stuSearch.trim().toLowerCase();
     const teamStudents = state.participants.filter(p => {
       if (String(p.team_id) !== String(team.id)) return false;
@@ -931,7 +929,6 @@
       return true;
     });
 
-    // Group team's registrations by item_id
     const regsByItem = {};
     state.allRegistrations.forEach(r => {
       const part = state.partsById[String(r.participant_id)];
@@ -942,7 +939,6 @@
       regsByItem[iid].push(r);
     });
 
-    // Dropdown items filtered by selected category
     const dropdownItems = ui.catFilter
       ? wingItems.filter(it => String(it.category_id) === ui.catFilter)
       : wingItems;
@@ -961,14 +957,13 @@
         <button type="button" class="sr-btn" data-sr-refresh="1">🔄 Sync Live</button>
       </div>
 
-      <!-- Filters -->
       <div class="sr-filters">
         <select id="srCatFilter" class="sr-sel">
           <option value="">All Categories</option>
           ${state.categories.map(c => `<option value="${esc(c.id)}" ${ui.catFilter === String(c.id) ? 'selected' : ''}>${esc(c.name)}${c.code ? ' (' + esc(c.code) + ')' : ''}</option>`).join('')}
         </select>
 
-        ${activeWing === 'Arts' ? `
+        ${!isSportsWing ? `
           <select id="srStageFilter" class="sr-sel">
             <option value="">Stage &amp; Non-Stage</option>
             <option value="Stage" ${ui.stageFilter === 'Stage' ? 'selected' : ''}>🎭 Stage Only</option>
@@ -977,7 +972,7 @@
         ` : ''}
 
         <select id="srItemFilter" class="sr-sel" style="max-width:230px;">
-          <option value="">All Programs (${dropdownItems.length})</option>
+          <option value="">All ${activeWing} Programs (${dropdownItems.length})</option>
           ${dropdownItems.map(it => `<option value="${esc(it.id)}" ${ui.itemFilter === String(it.id) ? 'selected' : ''}>${it.item_code ? '[' + esc(it.item_code) + '] ' : ''}${esc(it.name)}</option>`).join('')}
         </select>
 
@@ -985,18 +980,17 @@
           placeholder="Search program name or code..." style="flex:1;min-width:170px;" />
 
         ${catLim ? `
-          <div style="width:100%;font-size:11.5px;font-weight:700;color:#3730a3;background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;padding:6px 10px;">
-            📏 <strong>${esc(selectedCatObj.name)} Limits per Student:</strong>
-            🎭 Stage: ${catLim.minStage ? `Min ${catLim.minStage} / ` : ''}Max ${catLim.maxStage || '∞'} &nbsp;•&nbsp;
-            ✍️ Non-Stage: ${catLim.minNonStage ? `Min ${catLim.minNonStage} / ` : ''}Max ${catLim.maxNonStage || '∞'} &nbsp;•&nbsp;
-            ⚽ Sports: ${catLim.minSports ? `Min ${catLim.minSports} / ` : ''}Max ${catLim.maxSports || '∞'}
-            ${catLim.maxTotal > 0 ? ` &nbsp;•&nbsp; 📊 Total Max: ${catLim.maxTotal}` : ''}
+          <div style="width:100%;font-size:11.5px;font-weight:700;color:${isSportsWing ? '#065f46' : '#3730a3'};background:${isSportsWing ? '#ecfdf5' : '#eef2ff'};border:1px solid ${isSportsWing ? '#a7f3d0' : '#c7d2fe'};border-radius:10px;padding:6px 10px;">
+            📏 <strong>${esc(selectedCatObj.name)} — ${activeWing} Limits per Student:</strong>
+            ${isSportsWing
+              ? `⚽ Sports: ${catLim.minSports ? `Min ${catLim.minSports} / ` : ''}Max ${catLim.maxSports || '∞'}`
+              : `🎭 Stage: ${catLim.minStage ? `Min ${catLim.minStage} / ` : ''}Max ${catLim.maxStage || '∞'} &nbsp;•&nbsp; ✍️ Non-Stage: ${catLim.minNonStage ? `Min ${catLim.minNonStage} / ` : ''}Max ${catLim.maxNonStage || '∞'}${catLim.maxTotal > 0 ? ` &nbsp;•&nbsp; 📊 Arts Total Max: ${catLim.maxTotal}` : ''}`
+            }
           </div>
         ` : ''}
       </div>
 
       <div class="sr-studio-grid">
-        <!-- LEFT: TEAM STUDENTS DIRECTORY WITH LIVE STAGE / NON-STAGE / SPORTS / TOTAL COUNTS -->
         <div class="sr-stu-box">
           <div class="sr-stu-box-head">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:7px;">
@@ -1020,19 +1014,21 @@
                   const nsLow = lim.minNonStage > 0 && s.artsNonStage < lim.minNonStage;
                   const spLow = lim.minSports > 0 && s.sports < lim.minSports;
                   return `
-                    <div class="sr-stu-row ${s.isIncomplete ? 'incomplete' : ''}" data-pick-code="${esc(code)}" title="Click to copy or fill active slot">
+                    <div class="sr-stu-row ${s.isIncomplete ? 'incomplete' : ''}" data-pick-code="${esc(code)}" title="Click to fill active slot or copy Adm No.">
                       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                         <div style="min-width:0;">
-                          <span style="font-family:ui-monospace,monospace;font-weight:900;font-size:12px;color:#4f46e5;margin-right:5px;">#${esc(code || '-')}</span>
+                          <span style="font-family:ui-monospace,monospace;font-weight:900;font-size:12px;color:${isSportsWing ? '#059669' : '#4f46e5'};margin-right:5px;">#${esc(code || '-')}</span>
                           <span style="font-weight:800;font-size:12.5px;">${esc(p.name)}</span>
                         </div>
                         ${s.cat ? `<span style="font-size:10px;font-weight:800;padding:2px 6px;border-radius:6px;background:rgba(100,116,139,0.12);flex-shrink:0;">${esc(s.cat.code || s.cat.name)}</span>` : ''}
                       </div>
                       <div class="sr-counts-row">
-                        <span class="sr-cbadge sr-cb-stage ${stLow ? 'sr-cb-red' : ''}">🎭 Stg: ${s.artsStage}${lim.maxStage ? '/' + lim.maxStage : ''}</span>
-                        <span class="sr-cbadge sr-cb-ns ${nsLow ? 'sr-cb-red' : ''}">✍️ NS: ${s.artsNonStage}${lim.maxNonStage ? '/' + lim.maxNonStage : ''}</span>
-                        <span class="sr-cbadge sr-cb-sp ${spLow ? 'sr-cb-red' : ''}">⚽ Sp: ${s.sports}${lim.maxSports ? '/' + lim.maxSports : ''}</span>
-                        <span class="sr-cbadge sr-cb-tot ${s.total === 0 ? 'sr-cb-red' : ''}">Tot: ${s.total}</span>
+                        ${isSportsWing
+                          ? `<span class="sr-cbadge sr-cb-sp ${spLow || s.sports === 0 ? 'sr-cb-red' : ''}">⚽ Sports: ${s.sports}${lim.maxSports ? '/' + lim.maxSports : ''}</span>`
+                          : `<span class="sr-cbadge sr-cb-stage ${stLow ? 'sr-cb-red' : ''}">🎭 Stg: ${s.artsStage}${lim.maxStage ? '/' + lim.maxStage : ''}</span>
+                             <span class="sr-cbadge sr-cb-ns ${nsLow ? 'sr-cb-red' : ''}">✍️ NS: ${s.artsNonStage}${lim.maxNonStage ? '/' + lim.maxNonStage : ''}</span>
+                             <span class="sr-cbadge sr-cb-tot ${s.artsTotal === 0 ? 'sr-cb-red' : ''}">Tot: ${s.artsTotal}${lim.maxTotal ? '/' + lim.maxTotal : ''}</span>`
+                        }
                       </div>
                     </div>
                   `;
@@ -1041,7 +1037,6 @@
           </div>
         </div>
 
-        <!-- RIGHT: PROGRAM CARDS WITH ADMISSION NO. SLOT BOXES -->
         <div>
           ${filteredItems.length === 0
             ? `<div style="text-align:center;padding:34px 14px;border:1.5px dashed #cbd5e1;border-radius:16px;font-size:13px;opacity:0.75;">
@@ -1098,7 +1093,7 @@
                           </div>
                           <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;">
                             ${cat ? `<span class="sr-cbadge" style="background:rgba(100,116,139,0.12);">${esc(cat.name)}</span>` : ''}
-                            <span class="sr-cbadge ${isNS ? 'sr-cb-ns' : 'sr-cb-stage'}">${isNS ? '✍️ Non-Stage' : '🎭 Stage'}</span>
+                            ${!isSportsWing ? `<span class="sr-cbadge ${isNS ? 'sr-cb-ns' : 'sr-cb-stage'}">${isNS ? '✍️ Non-Stage' : '🎭 Stage'}</span>` : ''}
                             <span class="sr-cbadge" style="background:#f3e8ff;color:#6b21a8;">${esc(itType)}</span>
                           </div>
                         </div>
@@ -1121,7 +1116,6 @@
       </div>
     `;
 
-    // Bind Filters
     containerEl.querySelector('[data-sr-refresh]')?.addEventListener('click', () => loadAllData(false));
     containerEl.querySelector('#srCatFilter')?.addEventListener('change', e => {
       ui.catFilter = e.target.value;
@@ -1157,7 +1151,6 @@
       };
     }
 
-    // Bind live Admission No. typing + validation + Enter to save
     function previewSlotInput(inp, toastOnError) {
       const id = inp.id;
       const item = state.itemsById[inp.dataset.itemId];
@@ -1269,7 +1262,6 @@
       };
     });
 
-    // Click student on the left directory to auto-fill the focused slot input (or copy code)
     containerEl.querySelectorAll('[data-pick-code]').forEach(row => {
       row.onclick = () => {
         const code = row.dataset.pickCode;
@@ -1321,7 +1313,7 @@
   }
 
   // =========================================================
-  // 7. ADMIN PANEL: CATEGORY LIMITS SETUP (3. Categories)
+  // 7. ADMIN PANEL: WING-SEPARATED CATEGORY LIMITS (3. Categories)
   // =========================================================
   function renderAdminCategoryLimitsPanel() {
     if (!isAdmin) return;
@@ -1336,15 +1328,20 @@
       sec.appendChild(panel);
     }
 
+    const colSpan = isSportsWing ? 3 : 6;
+
     panel.innerHTML = `
       <div class="sr-head">
         <div>
-          <h3 class="sr-title">⚙️ Category Participation Limits Setup (Per Student)</h3>
+          <h3 class="sr-title">⚙️ ${wingIcon} ${activeWing} Category Participation Limits (Per Student)</h3>
           <p class="sr-sub">
-            Set Minimum (required) &amp; Maximum allowed programs per student for Stage, Non-Stage &amp; Sports. Students below Minimum are highlighted in <strong style="color:#dc2626;">RED</strong>!
+            ${isSportsWing
+              ? 'Set Minimum (required) &amp; Maximum allowed <strong>Sports</strong> programs per student. Students below Minimum are highlighted in <strong style="color:#dc2626;">RED</strong>.'
+              : 'Set Minimum (required) &amp; Maximum allowed <strong>Arts Stage, Non-Stage &amp; Total</strong> programs per student. Students below Minimum are highlighted in <strong style="color:#dc2626;">RED</strong>.'
+            }
           </p>
         </div>
-        <button type="button" id="srSaveAllLimitsBtn" class="sr-btn primary">💾 Save All Category Limits</button>
+        <button type="button" id="srSaveAllLimitsBtn" class="sr-btn primary">💾 Save ${activeWing} Limits</button>
       </div>
 
       <div class="sr-table-wrap">
@@ -1352,18 +1349,20 @@
           <thead>
             <tr>
               <th>Category</th>
-              <th class="num">🎭 Stage Min</th>
-              <th class="num">🎭 Stage Max</th>
-              <th class="num">✍️ Non-Stage Min</th>
-              <th class="num">✍️ Non-Stage Max</th>
-              <th class="num">⚽ Sports Min</th>
-              <th class="num">⚽ Sports Max</th>
-              <th class="num">📊 Total Max (0=Any)</th>
+              ${isSportsWing
+                ? `<th class="num">⚽ Sports Min</th>
+                   <th class="num">⚽ Sports Max</th>`
+                : `<th class="num">🎭 Stage Min</th>
+                   <th class="num">🎭 Stage Max</th>
+                   <th class="num">✍️ Non-Stage Min</th>
+                   <th class="num">✍️ Non-Stage Max</th>
+                   <th class="num">📊 Arts Total Max (0=Any)</th>`
+              }
             </tr>
           </thead>
           <tbody>
             ${state.categories.length === 0
-              ? `<tr><td colspan="8" style="text-align:center;padding:18px;opacity:0.7;">Add categories above first to configure participation limits.</td></tr>`
+              ? `<tr><td colspan="${colSpan}" style="text-align:center;padding:18px;opacity:0.7;">Add categories above first to configure participation limits.</td></tr>`
               : state.categories.map(c => {
                   const lim = getCatLimits(c);
                   return `
@@ -1371,13 +1370,15 @@
                       <td style="font-weight:800;">
                         ${esc(c.name)} ${c.code ? `<span style="opacity:0.65;font-size:11px;">(${esc(c.code)})</span>` : ''}
                       </td>
-                      <td class="num"><input type="number" min="0" class="sr-inp sr-limit-inp" data-f="min_stage" value="${lim.minStage}" /></td>
-                      <td class="num"><input type="number" min="0" class="sr-inp sr-limit-inp" data-f="max_stage" value="${lim.maxStage}" /></td>
-                      <td class="num"><input type="number" min="0" class="sr-inp sr-limit-inp" data-f="min_non_stage" value="${lim.minNonStage}" /></td>
-                      <td class="num"><input type="number" min="0" class="sr-inp sr-limit-inp" data-f="max_non_stage" value="${lim.maxNonStage}" /></td>
-                      <td class="num"><input type="number" min="0" class="sr-inp sr-limit-inp" data-f="min_sports" value="${lim.minSports}" /></td>
-                      <td class="num"><input type="number" min="0" class="sr-inp sr-limit-inp" data-f="max_sports" value="${lim.maxSports}" /></td>
-                      <td class="num"><input type="number" min="0" class="sr-inp sr-limit-inp" data-f="max_total" value="${lim.maxTotal}" /></td>
+                      ${isSportsWing
+                        ? `<td class="num"><input type="number" min="0" class="sr-inp sr-limit-inp" data-f="min_sports" value="${lim.minSports}" /></td>
+                           <td class="num"><input type="number" min="0" class="sr-inp sr-limit-inp" data-f="max_sports" value="${lim.maxSports}" /></td>`
+                        : `<td class="num"><input type="number" min="0" class="sr-inp sr-limit-inp" data-f="min_stage" value="${lim.minStage}" /></td>
+                           <td class="num"><input type="number" min="0" class="sr-inp sr-limit-inp" data-f="max_stage" value="${lim.maxStage}" /></td>
+                           <td class="num"><input type="number" min="0" class="sr-inp sr-limit-inp" data-f="min_non_stage" value="${lim.minNonStage}" /></td>
+                           <td class="num"><input type="number" min="0" class="sr-inp sr-limit-inp" data-f="max_non_stage" value="${lim.maxNonStage}" /></td>
+                           <td class="num"><input type="number" min="0" class="sr-inp sr-limit-inp" data-f="max_total" value="${lim.maxTotal}" /></td>`
+                      }
                     </tr>
                   `;
                 }).join('')
@@ -1398,26 +1399,30 @@
           rows.map(async tr => {
             const cid = tr.dataset.limCat;
             const val = f => Math.max(0, parseInt(tr.querySelector(`[data-f="${f}"]`)?.value, 10) || 0);
-            const payload = {
-              min_stage: val('min_stage'),
-              max_stage: val('max_stage'),
-              min_non_stage: val('min_non_stage'),
-              max_non_stage: val('max_non_stage'),
-              min_sports: val('min_sports'),
-              max_sports: val('max_sports'),
-              max_total: val('max_total')
-            };
+            // Save strictly the active wing's columns so Arts & Sports limits never overwrite each other
+            const payload = isSportsWing
+              ? {
+                  min_sports: val('min_sports'),
+                  max_sports: val('max_sports')
+                }
+              : {
+                  min_stage: val('min_stage'),
+                  max_stage: val('max_stage'),
+                  min_non_stage: val('min_non_stage'),
+                  max_non_stage: val('max_non_stage'),
+                  max_total: val('max_total')
+                };
             const { error } = await db.from('categories').update(payload).eq('id', cid);
             if (error) throw error;
           })
         );
-        notify('✅ Category participation limits saved!');
+        notify(`✅ ${activeWing} category participation limits saved!`);
         await loadAllData(true);
       } catch (err) {
         notify('Error saving limits: ' + err.message, true);
       } finally {
         this.disabled = false;
-        this.textContent = '💾 Save All Category Limits';
+        this.textContent = `💾 Save ${activeWing} Limits`;
       }
     });
   }
@@ -1430,7 +1435,6 @@
     const sec = document.getElementById('section-items');
     if (!sec) return;
 
-    // Add Max Slots number input to the Add Item form
     if (!document.getElementById('srNewItemSlots')) {
       const stageSel = document.getElementById('racItemStageType') ||
         Array.from(sec.querySelectorAll('select')).find(s => Array.from(s.options).some(o => o.value === 'Individual'));
@@ -1449,7 +1453,6 @@
       }
     }
 
-    // Add 1-click "👥 Slots: N" pill beside each item row
     const delBtns = Array.from(sec.querySelectorAll('button')).filter(b =>
       /deleteItem/i.test(b.getAttribute('onclick') || '') || /^(Delete|ഡിലീറ്റ്)$/i.test(b.textContent.trim())
     );
@@ -1493,7 +1496,7 @@
   }
 
   // =========================================================
-  // 9. ADMIN PANEL: STUDENT COMPLIANCE MONITOR (RED HIGHLIGHT) & ADMIN SLOT ENTRY (6. Registrations)
+  // 9. ADMIN PANEL: WING-SEPARATED COMPLIANCE MONITOR & SLOT ENTRY (6. Registrations)
   // =========================================================
   function renderAdminCompliancePanel() {
     if (!isAdmin) return;
@@ -1529,30 +1532,34 @@
       return true;
     });
 
-    // Sort incomplete (red) students first so Admin spots them immediately
     filtered.sort((a, b) => {
       const rank = s => (s.isOver ? 0 : (s.isIncomplete ? 1 : 2));
       if (rank(a) !== rank(b)) return rank(a) - rank(b);
       return String(getStudentCode(a.participant)).localeCompare(String(getStudentCode(b.participant)), undefined, { numeric: true });
     });
 
+    const monCols = isSportsWing ? 5 : 7;
+
     panel.innerHTML = `
       <div class="sr-head">
         <div>
-          <h3 class="sr-title">🚦 Student Registration Count &amp; Compliance Monitor</h3>
+          <h3 class="sr-title">🚦 ${wingIcon} ${activeWing} Student Registration Count &amp; Compliance Monitor</h3>
           <p class="sr-sub">
-            Track every student's Stage, Non-Stage &amp; Sports counts. Students who haven't met required minimums are highlighted in <strong style="color:#dc2626;">RED</strong>.
+            ${isSportsWing
+              ? 'Track every student\'s Sports registration counts. Students below required Sports minimum are highlighted in <strong style="color:#dc2626;">RED</strong>.'
+              : 'Track every student\'s Arts Stage &amp; Non-Stage counts. Students below required Arts minimums are highlighted in <strong style="color:#dc2626;">RED</strong>.'
+            }
           </p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" id="srJumpLimitsBtn" class="sr-btn">⚙️ Set Category Limits</button>
+          <button type="button" id="srJumpLimitsBtn" class="sr-btn">⚙️ Set ${activeWing} Limits</button>
           <button type="button" id="srAdminSyncBtn" class="sr-btn primary">🔄 Sync Counts</button>
         </div>
       </div>
 
       <div class="sr-stat-chips">
         <button type="button" class="sr-stat-chip" data-ast="all"
-          style="background:${ui.adminStatusFilter === 'all' ? '#4f46e5' : '#f1f5f9'};color:${ui.adminStatusFilter === 'all' ? '#fff' : '#334155'};">
+          style="background:${ui.adminStatusFilter === 'all' ? (isSportsWing ? '#059669' : '#4f46e5') : '#f1f5f9'};color:${ui.adminStatusFilter === 'all' ? '#fff' : '#334155'};">
           👥 All Students (${allStudents.length})
         </button>
         <button type="button" class="sr-stat-chip" data-ast="incomplete"
@@ -1591,16 +1598,18 @@
               <th>Adm / Chest No</th>
               <th>Student Name</th>
               <th>Team &amp; Category</th>
-              <th class="num">🎭 Arts Stage</th>
-              <th class="num">✍️ Arts Non-Stage</th>
-              <th class="num">⚽ Sports</th>
-              <th class="num">📊 Total</th>
+              ${isSportsWing
+                ? `<th class="num">⚽ Sports Registered</th>`
+                : `<th class="num">🎭 Arts Stage</th>
+                   <th class="num">✍️ Arts Non-Stage</th>
+                   <th class="num">📊 Arts Total</th>`
+              }
               <th>Compliance Status</th>
             </tr>
           </thead>
           <tbody>
             ${filtered.length === 0
-              ? `<tr><td colspan="8" style="text-align:center;padding:22px;opacity:0.7;">No students match this filter.</td></tr>`
+              ? `<tr><td colspan="${monCols}" style="text-align:center;padding:22px;opacity:0.7;">No students match this filter.</td></tr>`
               : filtered.slice(0, 300).map(s => {
                   const lim = s.limits;
                   const code = getStudentCode(s.participant);
@@ -1610,6 +1619,7 @@
                   const stOver = lim.maxStage > 0 && s.artsStage > lim.maxStage;
                   const nsOver = lim.maxNonStage > 0 && s.artsNonStage > lim.maxNonStage;
                   const spOver = lim.maxSports > 0 && s.sports > lim.maxSports;
+                  const totOver = lim.maxTotal > 0 && s.artsTotal > lim.maxTotal;
 
                   return `
                     <tr class="${s.isIncomplete ? 'sr-row-red' : ''}">
@@ -1619,24 +1629,28 @@
                         <div style="font-weight:700;font-size:12px;">${esc(s.team ? s.team.name : '-')}</div>
                         <div style="font-size:11px;opacity:0.75;">${esc(s.cat ? s.cat.name : '-')}</div>
                       </td>
-                      <td class="num">
-                        <span class="sr-cbadge sr-cb-stage ${stShort ? 'sr-cb-red' : (stOver ? 'sr-cb-warn' : '')}">
-                          ${s.artsStage}${lim.maxStage ? ' / ' + lim.maxStage : ''}
-                        </span>
-                      </td>
-                      <td class="num">
-                        <span class="sr-cbadge sr-cb-ns ${nsShort ? 'sr-cb-red' : (nsOver ? 'sr-cb-warn' : '')}">
-                          ${s.artsNonStage}${lim.maxNonStage ? ' / ' + lim.maxNonStage : ''}
-                        </span>
-                      </td>
-                      <td class="num">
-                        <span class="sr-cbadge sr-cb-sp ${spShort ? 'sr-cb-red' : (spOver ? 'sr-cb-warn' : '')}">
-                          ${s.sports}${lim.maxSports ? ' / ' + lim.maxSports : ''}
-                        </span>
-                      </td>
-                      <td class="num">
-                        <span class="sr-cbadge sr-cb-tot ${s.total === 0 ? 'sr-cb-red' : ''}">${s.total}</span>
-                      </td>
+                      ${isSportsWing
+                        ? `<td class="num">
+                             <span class="sr-cbadge sr-cb-sp ${spShort || s.sports === 0 ? 'sr-cb-red' : (spOver ? 'sr-cb-warn' : '')}">
+                               ${s.sports}${lim.maxSports ? ' / ' + lim.maxSports : ''}
+                             </span>
+                           </td>`
+                        : `<td class="num">
+                             <span class="sr-cbadge sr-cb-stage ${stShort ? 'sr-cb-red' : (stOver ? 'sr-cb-warn' : '')}">
+                               ${s.artsStage}${lim.maxStage ? ' / ' + lim.maxStage : ''}
+                             </span>
+                           </td>
+                           <td class="num">
+                             <span class="sr-cbadge sr-cb-ns ${nsShort ? 'sr-cb-red' : (nsOver ? 'sr-cb-warn' : '')}">
+                               ${s.artsNonStage}${lim.maxNonStage ? ' / ' + lim.maxNonStage : ''}
+                             </span>
+                           </td>
+                           <td class="num">
+                             <span class="sr-cbadge sr-cb-tot ${s.artsTotal === 0 ? 'sr-cb-red' : (totOver ? 'sr-cb-warn' : '')}">
+                               ${s.artsTotal}${lim.maxTotal ? ' / ' + lim.maxTotal : ''}
+                             </span>
+                           </td>`
+                      }
                       <td>
                         ${s.isOver
                           ? `<span class="sr-cbadge sr-cb-warn">⚠️ Over: ${esc(s.overReasons.join(', '))}</span>`
@@ -1655,7 +1669,6 @@
       </div>
     `;
 
-    // Also render Admin Slot-Based Direct Registration Box right below Compliance Monitor
     let adminSlotBox = document.getElementById('srAdminSlotBox');
     if (!adminSlotBox) {
       adminSlotBox = document.createElement('div');
@@ -1672,8 +1685,8 @@
     adminSlotBox.innerHTML = `
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid #e2e8f0;">
         <div>
-          <strong style="font-size:14.5px;">🎯 Admin Quick Slot Registration (By Team)</strong>
-          <div style="font-size:11.5px;opacity:0.75;">Select any team to view or fill Admission No. slots directly from Admin Panel</div>
+          <strong style="font-size:14.5px;">🎯 Admin Quick ${activeWing} Slot Registration (By Team)</strong>
+          <div style="font-size:11.5px;opacity:0.75;">Select any team to view or fill ${activeWing} Admission No. slots directly from Admin Panel</div>
         </div>
         <select id="srAdminSlotTeamSel" class="sr-sel" style="min-width:200px;font-weight:800;">
           ${state.teams.map(t => `<option value="${esc(t.id)}" ${chosenTeam && String(t.id) === String(chosenTeam.id) ? 'selected' : ''}>Team: ${esc(t.name)} (${esc(t.code || '')})</option>`).join('')}
@@ -1686,7 +1699,6 @@
       renderSlotStudioInto(document.getElementById('srAdminSlotMount'), chosenTeam, true);
     }
 
-    // Bind Admin Monitor Events
     document.getElementById('srAdminSyncBtn')?.addEventListener('click', () => loadAllData(false));
     document.getElementById('srJumpLimitsBtn')?.addEventListener('click', () => {
       const catTabBtn = Array.from(document.querySelectorAll('button')).find(b => /3\.\s*Categories/i.test(b.textContent || ''));
