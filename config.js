@@ -31,7 +31,6 @@ const __isStaffPortal = __fpPath.includes('portal') && !__isTeamPanel;
             toRemove.push(k);
           }
         } else {
-          // /portal: clear both Admin and Team Leader saved sessions
           toRemove.push(k);
         }
       }
@@ -42,12 +41,10 @@ const __isStaffPortal = __fpPath.includes('portal') && !__isTeamPanel;
   clearSavedLogins(localStorage);
   clearSavedLogins(sessionStorage);
 
-  // Prevent browser Back/Forward cache from bypassing the login screen
   window.addEventListener('pageshow', function (e) {
     if (e.persisted) window.location.reload();
   });
 
-  // Keep visible login fields clean on page load (without erasing active typing)
   function clearVisibleLoginFields() {
     document.querySelectorAll('input[type="password"]').forEach(function (pwd) {
       if (pwd.offsetParent === null) return;
@@ -111,7 +108,8 @@ const db = window.supabase.createClient(
     'program-status.js',
     'admin-analytics.js',
     'bulk-items.js',
-    'smart-registration.js'
+    'smart-registration.js',
+    'theme-contrast-fix.js'
   ];
 
   let done = 0;
@@ -148,6 +146,5 @@ const db = window.supabase.createClient(
     (document.head || document.documentElement).appendChild(s);
   });
 
-  // Fail-safe so the page always shows smoothly even on slow connections
   setTimeout(revealPage, 650);
 })();
