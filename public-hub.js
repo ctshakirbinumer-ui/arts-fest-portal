@@ -1,5 +1,4 @@
-// public-hub.js - Complete 7-Section Public Portal (Overview, Latest Feed, Programs, Toppers,
-// Profile Search, Gallery, Schedule) + Admin Gallery Upload Manager
+// public-hub.js - Modern Edge-to-Edge Left Sidebar Public Portal (7 Sections) + Admin Photo Gallery Manager
 (function () {
   const path = window.location.pathname.toLowerCase();
   const isAdmin = path.includes('admin');
@@ -369,16 +368,58 @@
   }
 
   // =========================================================================
-  // PART B: PUBLIC PORTAL — 7-SECTION INTERACTIVE HUB
+  // PART B: PUBLIC PORTAL — MODERN EDGE-TO-EDGE LEFT SIDEBAR HUB
   // =========================================================================
   const NAV_ITEMS = [
-    { id: 'overview', label: 'Overview', icon: '◔' },
-    { id: 'feed', label: 'Latest Feed', icon: '☰' },
-    { id: 'programs', label: 'Programs', icon: '▤' },
-    { id: 'toppers', label: 'Toppers', icon: '🏆' },
-    { id: 'profile', label: 'Profile Search', icon: '🔍' },
-    { id: 'gallery', label: 'Gallery', icon: '🖼️' },
-    { id: 'schedule', label: 'Schedule', icon: '📅' }
+    {
+      id: 'overview',
+      label: 'Overview',
+      desc: 'Live Standings',
+      tint: 'indigo',
+      svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>'
+    },
+    {
+      id: 'feed',
+      label: 'Latest Feed',
+      desc: 'New Results',
+      tint: 'rose',
+      svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>'
+    },
+    {
+      id: 'programs',
+      label: 'Programs',
+      desc: 'All Events',
+      tint: 'sky',
+      svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="18" height="4" rx="1"/><rect x="3" y="16" width="18" height="4" rx="1"/></svg>'
+    },
+    {
+      id: 'toppers',
+      label: 'Toppers',
+      desc: 'Champions',
+      tint: 'amber',
+      svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>'
+    },
+    {
+      id: 'profile',
+      label: 'Profile Search',
+      desc: 'Student Pass',
+      tint: 'violet',
+      svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>'
+    },
+    {
+      id: 'gallery',
+      label: 'Gallery',
+      desc: 'Event Photos',
+      tint: 'emerald',
+      svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>'
+    },
+    {
+      id: 'schedule',
+      label: 'Schedule',
+      desc: 'Stage Timings',
+      tint: 'teal',
+      svg: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></svg>'
+    }
   ];
 
   const pub = {
@@ -405,6 +446,7 @@
 
   const ui = {
     tab: 'overview',
+    collapsed: localStorage.getItem('ph_sidebar_collapsed') === '1',
     overviewCatView: false,
     feedSearch: '',
     feedCat: '',
@@ -427,116 +469,439 @@
     const st = document.createElement('style');
     st.id = 'phPublicStyles';
     st.textContent = `
+      /* Edge-to-Edge Full Width Wrapper — Zero Left Gap! */
       #phAppRoot {
-        max-width: 1320px;
-        margin: 18px auto 36px;
-        padding: 0 14px;
+        width: 100%;
+        max-width: 100%;
+        margin: 0;
+        padding: 0;
         font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
       }
       .ph-shell {
-        display: grid;
-        grid-template-columns: 238px minmax(0, 1fr);
-        gap: 20px;
-        align-items: start;
-      }
-      @media (max-width: 920px) {
-        .ph-shell { grid-template-columns: 1fr; gap: 14px; }
+        display: flex;
+        align-items: stretch;
+        width: 100%;
+        min-height: calc(100vh - 140px);
       }
 
-      /* Left Sidebar matching the sleek dark/light navigation style */
+      /* Left-Anchored Luxury Frosted Sidebar */
       .ph-sidebar {
-        background: #0f172a;
-        border: 1px solid rgba(148, 163, 184, 0.16);
-        border-radius: 20px;
-        padding: 12px;
-        position: sticky;
-        top: 66px;
-        box-shadow: 0 18px 40px -16px rgba(2, 6, 23, 0.45);
+        width: 268px;
+        flex-shrink: 0;
+        margin: 0;
+        border-radius: 0;
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 250, 252, 0.98) 100%);
+        border-right: 1px solid rgba(203, 213, 225, 0.75);
+        box-shadow: 6px 0 28px -14px rgba(15, 23, 42, 0.08);
+        transition: width 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+        position: relative;
+        z-index: 25;
       }
+      body.fest-dark .ph-sidebar {
+        background: linear-gradient(180deg, rgba(15, 23, 42, 0.97) 0%, rgba(2, 6, 23, 0.99) 100%);
+        border-right: 1px solid rgba(51, 65, 85, 0.72);
+        box-shadow: 8px 0 32px -12px rgba(0, 0, 0, 0.55);
+      }
+      .ph-sidebar.collapsed {
+        width: 80px;
+      }
+      .ph-sidebar-inner {
+        position: sticky;
+        top: 56px;
+        max-height: calc(100vh - 60px);
+        overflow-y: auto;
+        padding: 18px 13px 26px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        scrollbar-width: thin;
+      }
+
+      /* Sidebar Header Status Card */
+      .ph-sb-hero {
+        position: relative;
+        padding: 13px 13px 12px;
+        border-radius: 16px;
+        background: linear-gradient(135deg, rgba(79, 70, 229, 0.09) 0%, rgba(124, 58, 237, 0.05) 100%);
+        border: 1px solid rgba(99, 102, 241, 0.22);
+      }
+      body[data-fest-wing="Sports"] .ph-sb-hero {
+        background: linear-gradient(135deg, rgba(5, 150, 105, 0.10) 0%, rgba(13, 148, 136, 0.05) 100%);
+        border-color: rgba(16, 185, 129, 0.25);
+      }
+      body.fest-dark .ph-sb-hero {
+        background: linear-gradient(135deg, rgba(79, 70, 229, 0.22) 0%, rgba(15, 23, 42, 0.6) 100%);
+        border-color: rgba(129, 140, 248, 0.28);
+      }
+      body.fest-dark[data-fest-wing="Sports"] .ph-sb-hero {
+        background: linear-gradient(135deg, rgba(5, 150, 105, 0.22) 0%, rgba(15, 23, 42, 0.6) 100%);
+        border-color: rgba(52, 211, 153, 0.28);
+      }
+      .ph-sb-top-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .ph-live-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 10.5px;
+        font-weight: 900;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        color: #059669;
+      }
+      body.fest-dark .ph-live-tag { color: #34d399; }
+      .ph-live-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: #10b981;
+        box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25);
+        animation: phPulseDot 1.6s infinite;
+      }
+      @keyframes phPulseDot {
+        0%, 100% { transform: scale(1); opacity: 1; }
+        50% { transform: scale(1.25); opacity: 0.6; }
+      }
+
+      html body button.ph-collapse-btn[type="button"] {
+        width: 28px;
+        height: 28px;
+        border-radius: 9px;
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        background-color: rgba(255, 255, 255, 0.9) !important;
+        color: #334155 !important;
+        -webkit-text-fill-color: #334155 !important;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: 900;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: all 0.15s ease;
+      }
+      body.fest-dark button.ph-collapse-btn[type="button"] {
+        background-color: rgba(30, 41, 59, 0.9) !important;
+        color: #e2e8f0 !important;
+        -webkit-text-fill-color: #e2e8f0 !important;
+        border-color: rgba(148, 163, 184, 0.25);
+      }
+      html body button.ph-collapse-btn[type="button"]:hover {
+        border-color: #4f46e5;
+        transform: scale(1.06);
+      }
+
+      .ph-sb-wing-title {
+        font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+        font-size: 15px;
+        font-weight: 900;
+        margin-top: 6px;
+        color: #0f172a;
+      }
+      body.fest-dark .ph-sb-wing-title { color: #f8fafc; }
+      .ph-sb-mini-prog {
+        margin-top: 9px;
+      }
+      .ph-sb-mini-row {
+        display: flex;
+        justify-content: space-between;
+        font-size: 10.5px;
+        font-weight: 700;
+        color: #475569;
+        margin-bottom: 4px;
+      }
+      body.fest-dark .ph-sb-mini-row { color: #94a3b8; }
+      .ph-sb-mini-track {
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(148, 163, 184, 0.24);
+        overflow: hidden;
+      }
+      .ph-sb-mini-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #4f46e5, #8b5cf6);
+        transition: width 0.4s ease;
+      }
+      body[data-fest-wing="Sports"] .ph-sb-mini-fill {
+        background: linear-gradient(90deg, #059669, #14b8a6);
+      }
+
+      .ph-sb-section-lbl {
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+        color: #64748b;
+        padding: 0 8px;
+        margin-bottom: -6px;
+      }
+      body.fest-dark .ph-sb-section-lbl { color: #64748b; }
+
+      /* Nav Buttons */
       .ph-nav-list {
         display: flex;
         flex-direction: column;
-        gap: 4px;
+        gap: 5px;
       }
-      @media (max-width: 920px) {
-        .ph-sidebar {
-          position: sticky;
-          top: 52px;
-          z-index: 40;
-          padding: 8px;
-          border-radius: 16px;
-        }
-        .ph-nav-list {
-          flex-direction: row;
-          overflow-x: auto;
-          scrollbar-width: none;
-        }
-        .ph-nav-list::-webkit-scrollbar { display: none; }
-      }
-
       html body button.ph-nav-btn[type="button"] {
         width: 100%;
-        border: none;
+        border: 1px solid transparent !important;
         background-color: transparent !important;
-        color: #94a3b8 !important;
-        -webkit-text-fill-color: #94a3b8 !important;
+        color: #1e293b !important;
+        -webkit-text-fill-color: #1e293b !important;
         display: flex;
         align-items: center;
-        gap: 12px;
-        padding: 11px 14px;
-        border-radius: 13px;
-        font-size: 14px;
+        gap: 11px;
+        padding: 8px 10px;
+        border-radius: 14px;
+        font-size: 13.5px;
         font-weight: 700;
         cursor: pointer;
         text-align: left;
         white-space: nowrap;
-        transition: all 0.16s ease;
+        position: relative;
+        transition: all 0.18s cubic-bezier(0.4, 0, 0.2, 1);
+      }
+      body.fest-dark button.ph-nav-btn[type="button"] {
+        color: #cbd5e1 !important;
+        -webkit-text-fill-color: #cbd5e1 !important;
       }
       html body button.ph-nav-btn[type="button"]:hover {
-        background-color: rgba(255, 255, 255, 0.08) !important;
-        color: #f8fafc !important;
-        -webkit-text-fill-color: #f8fafc !important;
+        background-color: rgba(79, 70, 229, 0.07) !important;
+        border-color: rgba(99, 102, 241, 0.16) !important;
+        transform: translateX(3px);
       }
-      html body button.ph-nav-btn.active[type="button"] {
-        background-color: #3b82f6 !important;
-        background-image: linear-gradient(135deg, #3b82f6, #2563eb) !important;
+      body[data-fest-wing="Sports"] button.ph-nav-btn[type="button"]:hover {
+        background-color: rgba(5, 150, 105, 0.08) !important;
+        border-color: rgba(16, 185, 129, 0.18) !important;
+      }
+      body.fest-dark button.ph-nav-btn[type="button"]:hover {
+        background-color: rgba(255, 255, 255, 0.06) !important;
         color: #ffffff !important;
         -webkit-text-fill-color: #ffffff !important;
-        box-shadow: 0 8px 20px -6px rgba(59, 130, 246, 0.6) !important;
+      }
+
+      /* Active Gradient Pill */
+      html body button.ph-nav-btn.active[type="button"] {
+        background-color: #4f46e5 !important;
+        background-image: linear-gradient(135deg, #4f46e5 0%, #6d28d9 60%, #7c3aed 100%) !important;
+        border-color: rgba(255, 255, 255, 0.15) !important;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+        box-shadow: 0 10px 22px -8px rgba(79, 70, 229, 0.58) !important;
+        transform: translateX(2px);
       }
       html body[data-fest-wing="Sports"] button.ph-nav-btn.active[type="button"] {
         background-color: #059669 !important;
-        background-image: linear-gradient(135deg, #10b981, #059669) !important;
-        box-shadow: 0 8px 20px -6px rgba(16, 185, 129, 0.55) !important;
+        background-image: linear-gradient(135deg, #059669 0%, #0d9488 60%, #0284c7 100%) !important;
+        box-shadow: 0 10px 22px -8px rgba(5, 150, 105, 0.55) !important;
       }
+
+      /* Tinted Icon Containers */
       .ph-nav-ico {
-        font-size: 17px;
-        width: 22px;
-        text-align: center;
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         flex-shrink: 0;
+        transition: all 0.18s ease;
       }
+      .ph-t-indigo  { background: #eef2ff; color: #4f46e5; }
+      .ph-t-rose    { background: #fff1f2; color: #e11d48; }
+      .ph-t-sky     { background: #f0f9ff; color: #0284c7; }
+      .ph-t-amber   { background: #fffbeb; color: #d97706; }
+      .ph-t-violet  { background: #f5f3ff; color: #7c3aed; }
+      .ph-t-emerald { background: #ecfdf5; color: #059669; }
+      .ph-t-teal    { background: #f0fdfa; color: #0d9488; }
+
+      body.fest-dark .ph-t-indigo  { background: rgba(79, 70, 229, 0.22); color: #a5b4fc; }
+      body.fest-dark .ph-t-rose    { background: rgba(225, 29, 72, 0.22); color: #fda4af; }
+      body.fest-dark .ph-t-sky     { background: rgba(2, 132, 199, 0.22); color: #7dd3fc; }
+      body.fest-dark .ph-t-amber   { background: rgba(217, 119, 6, 0.22); color: #fcd34d; }
+      body.fest-dark .ph-t-violet  { background: rgba(124, 58, 237, 0.22); color: #d8b4fe; }
+      body.fest-dark .ph-t-emerald { background: rgba(5, 150, 105, 0.22); color: #6ee7b7; }
+      body.fest-dark .ph-t-teal    { background: rgba(13, 148, 136, 0.22); color: #5eead4; }
+
+      .ph-nav-btn.active .ph-nav-ico {
+        background: rgba(255, 255, 255, 0.20) !important;
+        color: #ffffff !important;
+      }
+
+      .ph-nav-text {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        line-height: 1.2;
+      }
+      .ph-nav-lbl {
+        font-size: 13.5px;
+        font-weight: 800;
+      }
+      .ph-nav-desc {
+        font-size: 10.5px;
+        font-weight: 600;
+        opacity: 0.62;
+        margin-top: 1px;
+      }
+      .ph-nav-btn.active .ph-nav-desc {
+        opacity: 0.86;
+        color: #e0e7ff !important;
+        -webkit-text-fill-color: #e0e7ff !important;
+      }
+
       .ph-nav-count {
         margin-left: auto;
-        font-size: 10.5px;
+        font-size: 11px;
         font-weight: 800;
-        padding: 2px 7px;
+        padding: 2px 8px;
         border-radius: 999px;
-        background: rgba(255, 255, 255, 0.12);
+        background: rgba(148, 163, 184, 0.16);
+        color: #334155 !important;
+        -webkit-text-fill-color: #334155 !important;
+      }
+      body.fest-dark .ph-nav-count {
+        background: rgba(255, 255, 255, 0.10);
+        color: #cbd5e1 !important;
+        -webkit-text-fill-color: #cbd5e1 !important;
+      }
+      .ph-nav-btn.active .ph-nav-count {
+        background: rgba(255, 255, 255, 0.22) !important;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+      }
+
+      /* Sidebar Footer Quick Links */
+      .ph-sb-footer {
+        margin-top: 4px;
+        padding-top: 12px;
+        border-top: 1px dashed rgba(148, 163, 184, 0.35);
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+      .ph-sb-cert-link {
+        text-decoration: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        padding: 9px 12px;
+        border-radius: 12px;
+        font-size: 12px;
+        font-weight: 800;
+        background: linear-gradient(135deg, #fef3c7, #fde68a);
+        color: #78350f !important;
+        -webkit-text-fill-color: #78350f !important;
+        border: 1px solid #fcd34d;
+        transition: transform 0.15s ease;
+      }
+      .ph-sb-cert-link:hover { transform: translateY(-1px); }
+      html body button.ph-sb-sync-btn[type="button"] {
+        width: 100%;
+        padding: 8px 10px;
+        border-radius: 11px;
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        background-color: rgba(241, 245, 249, 0.85) !important;
+        color: #1e293b !important;
+        -webkit-text-fill-color: #1e293b !important;
+        font-size: 11.5px;
+        font-weight: 800;
+        cursor: pointer;
+      }
+      body.fest-dark button.ph-sb-sync-btn[type="button"] {
+        background-color: rgba(30, 41, 59, 0.85) !important;
         color: #e2e8f0 !important;
         -webkit-text-fill-color: #e2e8f0 !important;
       }
-      @media (max-width: 920px) {
-        html body button.ph-nav-btn[type="button"] {
-          width: auto;
-          padding: 8px 13px;
-          font-size: 12.5px;
-          gap: 7px;
-        }
-        .ph-nav-count { display: none; }
+
+      /* Collapsed Mini Rail Mode */
+      .ph-sidebar.collapsed .ph-sb-wing-title,
+      .ph-sidebar.collapsed .ph-sb-mini-prog,
+      .ph-sidebar.collapsed .ph-live-tag,
+      .ph-sidebar.collapsed .ph-sb-section-lbl,
+      .ph-sidebar.collapsed .ph-nav-text,
+      .ph-sidebar.collapsed .ph-nav-count,
+      .ph-sidebar.collapsed .ph-sb-footer-txt {
+        display: none !important;
+      }
+      .ph-sidebar.collapsed .ph-sb-hero {
+        padding: 10px 6px;
+        display: flex;
+        justify-content: center;
+      }
+      .ph-sidebar.collapsed .ph-nav-btn {
+        justify-content: center !important;
+        padding: 8px !important;
+      }
+      .ph-sidebar.collapsed .ph-sb-cert-link {
+        padding: 9px 6px;
       }
 
-      /* Main Content Panels */
-      .ph-main { min-width: 0; }
+      /* Responsive Mobile Top Dock Bar */
+      @media (max-width: 920px) {
+        .ph-shell { flex-direction: column; }
+        .ph-sidebar, .ph-sidebar.collapsed {
+          width: 100% !important;
+          border-right: none;
+          border-bottom: 1px solid rgba(203, 213, 225, 0.75);
+          position: sticky;
+          top: 50px;
+          z-index: 45;
+          box-shadow: 0 8px 20px -12px rgba(15, 23, 42, 0.14);
+        }
+        body.fest-dark .ph-sidebar { border-bottom-color: rgba(51, 65, 85, 0.75); }
+        .ph-sidebar-inner {
+          position: static;
+          max-height: none;
+          padding: 9px 10px;
+          gap: 0;
+        }
+        .ph-sb-hero, .ph-sb-section-lbl, .ph-sb-footer { display: none !important; }
+        .ph-nav-list {
+          flex-direction: row;
+          overflow-x: auto;
+          gap: 6px;
+          scrollbar-width: none;
+        }
+        .ph-nav-list::-webkit-scrollbar { display: none; }
+        html body button.ph-nav-btn[type="button"] {
+          width: auto !important;
+          padding: 6px 12px 6px 7px !important;
+          border-radius: 999px !important;
+          gap: 7px !important;
+          transform: none !important;
+          background-color: rgba(241, 245, 249, 0.9) !important;
+        }
+        body.fest-dark button.ph-nav-btn[type="button"] {
+          background-color: rgba(30, 41, 59, 0.85) !important;
+        }
+        .ph-nav-ico { width: 26px; height: 26px; border-radius: 999px; }
+        .ph-nav-ico svg { width: 14px; height: 14px; }
+        .ph-nav-desc, .ph-nav-count { display: none !important; }
+        .ph-nav-lbl { font-size: 12.5px; }
+      }
+
+      /* Main Content Area */
+      .ph-main {
+        flex: 1;
+        min-width: 0;
+        padding: 22px 26px 40px;
+      }
+      @media (max-width: 920px) {
+        .ph-main { padding: 14px 12px 36px; }
+      }
+      .ph-main-inner {
+        max-width: 1180px;
+        margin: 0 auto;
+      }
+
       .ph-card {
         background: #ffffff;
         border: 1px solid #e2e8f0;
@@ -662,14 +1027,15 @@
         -webkit-text-fill-color: #e2e8f0 !important;
       }
       html body button.ph-pill.active[type="button"] {
-        background-color: #3b82f6 !important;
-        border-color: #3b82f6 !important;
+        background-color: #4f46e5 !important;
+        background-image: linear-gradient(135deg, #4f46e5, #7c3aed) !important;
+        border-color: transparent !important;
         color: #ffffff !important;
         -webkit-text-fill-color: #ffffff !important;
       }
       html body[data-fest-wing="Sports"] button.ph-pill.active[type="button"] {
         background-color: #059669 !important;
-        border-color: #059669 !important;
+        background-image: linear-gradient(135deg, #059669, #0d9488) !important;
       }
 
       /* Feed & Program Cards */
@@ -711,7 +1077,7 @@
         transition: all 0.15s ease;
       }
       .ph-prog-card.clickable { cursor: pointer; }
-      .ph-prog-card.clickable:hover { border-color: #3b82f6; transform: translateY(-2px); }
+      .ph-prog-card.clickable:hover { border-color: #4f46e5; transform: translateY(-2px); }
       body.fest-dark .ph-prog-card { background: #0f172a; border-color: #1e293b; }
 
       /* Gallery Grid & Lightbox */
@@ -1158,7 +1524,7 @@
 
     return `
       <div class="ph-card">
-        <h2 class="ph-h2">📰 Latest Feed — ${wingIcon} ${activeWing}</h2>
+        <h2 class="ph-h2">⚡ Latest Feed — ${wingIcon} ${activeWing}</h2>
         <p class="ph-sub">Real-time chronological feed of newly published results &amp; live updates</p>
 
         ${ann ? `
@@ -1713,7 +2079,6 @@
     let root = document.getElementById('phAppRoot');
     if (root) return root;
 
-    // Hide legacy <main> body cleanly while preserving <header>, switcher bar, alert banner & dock
     const oldMain = document.querySelector('main');
     if (oldMain) {
       oldMain.style.display = 'none';
@@ -1743,9 +2108,13 @@
     const root = ensurePublicMount();
     if (!root) return;
 
+    const pubCount = getPublishedItemsChronological().length;
+    const totalCount = pub.wingItems.length;
+    const pct = totalCount > 0 ? Math.round((pubCount / totalCount) * 100) : 0;
+
     const counts = {
-      feed: getPublishedItemsChronological().length,
-      programs: pub.wingItems.length,
+      feed: pubCount,
+      programs: totalCount,
       gallery: pub.gallery.length,
       schedule: pub.schedules.length
     };
@@ -1763,20 +2132,66 @@
 
     root.innerHTML = `
       <div class="ph-shell">
-        <aside class="ph-sidebar" aria-label="Portal Navigation">
-          <div class="ph-nav-list">
-            ${NAV_ITEMS.map(nav => `
-              <button type="button" class="ph-nav-btn ${ui.tab === nav.id ? 'active' : ''}" data-ph-nav="${nav.id}">
-                <span class="ph-nav-ico">${nav.icon}</span>
-                <span>${nav.label}</span>
-                ${counts[nav.id] !== undefined ? `<span class="ph-nav-count">${counts[nav.id]}</span>` : ''}
+        <aside class="ph-sidebar ${ui.collapsed ? 'collapsed' : ''}" aria-label="Portal Navigation">
+          <div class="ph-sidebar-inner">
+            <div class="ph-sb-hero">
+              <div class="ph-sb-top-row">
+                <span class="ph-live-tag"><span class="ph-live-dot"></span>Live Portal</span>
+                <button type="button" id="phToggleCollapse" class="ph-collapse-btn" title="${ui.collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}">
+                  ${ui.collapsed ? '»' : '«'}
+                </button>
+              </div>
+              <div class="ph-sb-wing-title">${wingIcon} ${activeWing} Center</div>
+              <div class="ph-sb-mini-prog">
+                <div class="ph-sb-mini-row">
+                  <span>Published</span>
+                  <span>${pubCount} / ${totalCount} (${pct}%)</span>
+                </div>
+                <div class="ph-sb-mini-track">
+                  <div class="ph-sb-mini-fill" style="width:${pct}%;"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="ph-sb-section-lbl">Explore</div>
+            <div class="ph-nav-list">
+              ${NAV_ITEMS.map(nav => `
+                <button type="button" class="ph-nav-btn ${ui.tab === nav.id ? 'active' : ''}" data-ph-nav="${nav.id}" title="${nav.label}">
+                  <span class="ph-nav-ico ph-t-${nav.tint}">${nav.svg}</span>
+                  <span class="ph-nav-text">
+                    <span class="ph-nav-lbl">${nav.label}</span>
+                    <span class="ph-nav-desc">${nav.desc}</span>
+                  </span>
+                  ${counts[nav.id] !== undefined ? `<span class="ph-nav-count">${counts[nav.id]}</span>` : ''}
+                </button>
+              `).join('')}
+            </div>
+
+            <div class="ph-sb-footer">
+              <a href="/certificates.html" class="ph-sb-cert-link" title="Download Digital Certificates">
+                <span>🎓</span>
+                <span class="ph-sb-footer-txt">Certificates</span>
+              </a>
+              <button type="button" id="phSbSyncBtn" class="ph-sb-sync-btn" title="Refresh Live Scores">
+                🔄 <span class="ph-sb-footer-txt">Refresh Live</span>
               </button>
-            `).join('')}
+            </div>
           </div>
         </aside>
-        <section class="ph-main">${viewHtml}</section>
+        <section class="ph-main">
+          <div class="ph-main-inner">${viewHtml}</div>
+        </section>
       </div>
     `;
+
+    // Collapse / Expand Sidebar toggle
+    document.getElementById('phToggleCollapse')?.addEventListener('click', () => {
+      ui.collapsed = !ui.collapsed;
+      try { localStorage.setItem('ph_sidebar_collapsed', ui.collapsed ? '1' : '0'); } catch (_) {}
+      renderPublicHub();
+    });
+
+    document.getElementById('phSbSyncBtn')?.addEventListener('click', () => loadPublicData());
 
     // Bind navigation
     root.querySelectorAll('[data-ph-nav]').forEach(btn => {
@@ -1890,7 +2305,6 @@
   function bootPublic() {
     injectPublicStyles();
 
-    // Support direct links like /?tab=gallery or /?chest=101
     const params = new URLSearchParams(window.location.search);
     const reqTab = (params.get('tab') || '').toLowerCase();
     if (NAV_ITEMS.some(n => n.id === reqTab)) ui.tab = reqTab;
@@ -1902,7 +2316,6 @@
 
     renderPublicHub();
     loadPublicData();
-    // Auto-refresh public data every 45 seconds
     setInterval(loadPublicData, 45000);
   }
 
