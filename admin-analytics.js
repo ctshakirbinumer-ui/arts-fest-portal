@@ -1,5 +1,5 @@
-// admin-analytics.js - Complete Team Category Matrix + Bonus/Minus, Participant Dual Ranks & Points,
-// and Items Schedule / Result Status / Published Timestamp / Team-Wise Points Control
+// admin-analytics.js - Complete Team Category Matrix (All P/CP/Entered + Individual Modes) + Bonus/Minus,
+// Participant Dual Ranks & Points, and Items Schedule / Result Status / Published Timestamp / Team-Wise Points Control
 (function () {
   if (!window.location.pathname.toLowerCase().includes('admin')) return;
 
@@ -25,13 +25,14 @@
 
   const uiState = {
     teamMode: 'published', // published | p_cp | all | cp | draft
+    catMode: 'all_split',  // all_split | all | cp | published | p_cp | draft
     teamIncludeAdj: true,
     partMode: 'published', // published | p_cp | all | cp | draft
     partIncludeAdj: true,
     partCat: '',
     partTeam: '',
     partSearch: '',
-    partSort: 'rank', // rank | chest | name
+    partSort: 'rank',      // rank | chest | name
     itemSearch: '',
     itemCat: '',
     itemType: '',
@@ -87,7 +88,6 @@
     ).trim() || 'Individual';
   }
 
-  // Strictly TRUE only for pure Individual items (Group, Team, General, Kulliyya go to Team Score only)
   function isStrictIndividual(item) {
     if (!item) return false;
     if (item.is_group === true) return false;
@@ -156,10 +156,11 @@
 
   function modeLabel(mode) {
     const map = {
+      all_split: 'All (P / CP / Entered)',
       published: 'Published (P)',
       p_cp: 'P + CP',
-      all: 'All Entered',
-      cp: 'CP Only',
+      all: 'Entered Result',
+      cp: 'CP (Checked)',
       draft: 'Draft Only'
     };
     return map[mode] || 'Published (P)';
@@ -176,7 +177,6 @@
       : (input instanceof URL ? input.toString() : (input && input.url ? input.url : ''));
     const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
 
-    // A) Attach item_code automatically when creating an item via Admin form
     if (method === 'POST' && rawUrl.includes('/rest/v1/items') && init && typeof init.body === 'string') {
       try {
         const codeVal = (document.getElementById('aaNewItemCode')?.value || '').trim().toUpperCase();
@@ -189,7 +189,6 @@
       } catch (_) {}
     }
 
-    // B) Automatically record published_at whenever result_status changes to/from 'published'
     if (method === 'PATCH' && rawUrl.includes('/rest/v1/items') && init && typeof init.body === 'string') {
       try {
         const body = JSON.parse(init.body);
@@ -202,7 +201,6 @@
 
     const res = await prevFetch(input, init);
 
-    // Clear item code input & refresh analytics after mutations on key tables
     if (res.ok && ['POST', 'PATCH', 'DELETE'].includes(method) &&
         /\/rest\/v1\/(teams|categories|items|participants|results|stage_schedules)/.test(rawUrl)) {
       if (method === 'POST' && rawUrl.includes('/rest/v1/items')) {
@@ -217,7 +215,7 @@
   };
 
   // =========================================================
-  // 2. STYLES (Clean Modern SaaS Tables, Badges & Modals)
+  // 2. STYLES
   // =========================================================
   function injectStyles() {
     if (document.getElementById('adminAnalyticsStyles')) return;
@@ -378,6 +376,42 @@
         border-color: #475569 !important;
       }
 
+      /* Stacked P / CP / Entered Cell in Category Breakdown */
+      .aa-split-cell {
+        display: inline-flex;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 72px;
+        align-items: stretch;
+      }
+      .aa-split-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding: 2px 6px;
+        border-radius: 6px;
+        font-size: 10.5px;
+        font-weight: 800;
+        line-height: 1.25;
+      }
+      .aa-split-row.p   { background: #dcfce7; color: #166534; }
+      .aa-split-row.cp  { background: #e0f2fe; color: #0369a1; }
+      .aa-split-row.ent { background: #eef2ff; color: #3730a3; }
+      .aa-split-row.dim { opacity: 0.48; }
+      body.fest-dark .aa-split-row.p   { background: rgba(6, 95, 70, 0.42); color: #6ee7b7; }
+      body.fest-dark .aa-split-row.cp  { background: rgba(7, 89, 133, 0.42); color: #7dd3fc; }
+      body.fest-dark .aa-split-row.ent { background: rgba(55, 48, 163, 0.42); color: #c7d2fe; }
+
+      .aa-cat-head-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 10px;
+      }
+
       /* Badges */
       .aa-badge {
         display: inline-flex;
@@ -478,7 +512,6 @@
         background: #0f172a; border-color: #334155; color: #94a3b8;
       }
 
-      /* Live Strategic Team Strip inside Items Tab */
       .aa-impact-strip {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
@@ -496,7 +529,6 @@
         border-color: #334155;
       }
 
-      /* Bonus/Minus Modal */
       .aa-modal-bg {
         position: fixed;
         inset: 0;
@@ -621,7 +653,6 @@
       };
     });
 
-    // Results points (ALL item types: Individual, Group, Team, General, Kulliyya)
     state.results.forEach(r => {
       const item = state.itemsById[String(r.item_id)];
       const part = state.partsById[String(r.participant_id)];
@@ -640,7 +671,6 @@
       }
     });
 
-    // Bonus & Minus adjustments for Teams
     state.adjustments.forEach(a => {
       if (a.target_type !== 'team') return;
       const tid = String(a.team_id || '');
@@ -670,7 +700,6 @@
       String(a.team.name).localeCompare(String(b.team.name))
     );
 
-    // Assign standard competition rank
     rows.forEach((row, idx) => {
       if (idx > 0 && row.activeScore === rows[idx - 1].activeScore) {
         row.rank = rows[idx - 1].rank;
@@ -738,7 +767,6 @@
       return entry;
     });
 
-    // Overall Rank (All Rank) — only ranked if score > 0
     const rankedAll = [...allRows]
       .filter(r => r.activeScore > 0)
       .sort((a, b) => b.activeScore - a.activeScore || b.firsts - a.firsts || b.indWins - a.indWins);
@@ -748,7 +776,6 @@
         : idx + 1;
     });
 
-    // Category Rank (within each participant's category)
     const byCat = {};
     allRows.forEach(r => {
       if (r.activeScore <= 0) return;
@@ -769,7 +796,7 @@
   }
 
   // =========================================================
-  // 4. BONUS / MINUS ADJUSTMENT MODAL (Teams & Participants)
+  // 4. BONUS / MINUS ADJUSTMENT MODAL
   // =========================================================
   function openAdjustmentModal(targetType, targetId) {
     document.getElementById('aaAdjModal')?.remove();
@@ -929,8 +956,18 @@
   }
 
   // =========================================================
-  // 5. PANEL 1: TEAMS & PIN — CATEGORY MATRIX + P/CP/DRAFT + BONUS/MINUS
+  // 5. PANEL 1: TEAMS & PIN — MULTI-MODE CATEGORY MATRIX + BONUS/MINUS
   // =========================================================
+  function renderSplitCell(pVal, cpVal, entVal) {
+    return `
+      <div class="aa-split-cell">
+        <span class="aa-split-row p ${pVal === 0 ? 'dim' : ''}"><span>P</span><span>${fmtNum(pVal)}</span></span>
+        <span class="aa-split-row cp ${cpVal === 0 ? 'dim' : ''}"><span>CP</span><span>${fmtNum(cpVal)}</span></span>
+        <span class="aa-split-row ent ${entVal === 0 ? 'dim' : ''}"><span>Ent</span><span>${fmtNum(entVal)}</span></span>
+      </div>
+    `;
+  }
+
   function renderTeamsPanel() {
     const sec = document.getElementById('section-teams');
     if (!sec) return;
@@ -945,26 +982,44 @@
 
     const { rows } = computeTeamAnalytics();
     const medals = ['🥇', '🥈', '🥉'];
-    const modes = [
+    const summaryModes = [
       { id: 'published', label: '🚀 Published (P)' },
       { id: 'p_cp', label: '✅ P + CP' },
-      { id: 'all', label: '📊 All Entered' },
+      { id: 'all', label: '📥 Entered Result' },
       { id: 'cp', label: '☑️ CP Only' },
       { id: 'draft', label: '✍️ Draft Only' }
     ];
+    const catModes = [
+      { id: 'all_split', label: '📊 All (P / CP / Entered)' },
+      { id: 'all', label: '📥 Entered Result' },
+      { id: 'cp', label: '☑️ CP' },
+      { id: 'published', label: '🚀 P (Published)' },
+      { id: 'p_cp', label: '✅ P + CP' },
+      { id: 'draft', label: '✍️ Draft' }
+    ];
+
+    const isSplit = uiState.catMode === 'all_split';
+
+    // Sort Category Matrix rows cleanly according to the selected Category View mode
+    const catRows = [...rows].sort((a, b) => {
+      const m = isSplit ? 'all' : uiState.catMode;
+      const sa = pickModeScore(a, m, a.adjNet, uiState.teamIncludeAdj);
+      const sb = pickModeScore(b, m, b.adjNet, uiState.teamIncludeAdj);
+      return sb - sa || String(a.team.name).localeCompare(String(b.team.name));
+    });
 
     panel.innerHTML = `
       <div class="aa-panel-head">
         <div>
           <h3 class="aa-panel-title">🏆 ${wingIcon} ${activeWing} Team Scoreboard, Category Matrix &amp; Bonus / Minus</h3>
-          <p class="aa-panel-sub">Compare Published (P), Checked to Publish (CP), Unpublished Drafts, Category totals &amp; Disciplinary Adjustments</p>
+          <p class="aa-panel-sub">Compare Published (P), Checked to Publish (CP), Entered Results, Category totals &amp; Disciplinary Adjustments</p>
         </div>
         <button type="button" id="aaTeamsRefresh" class="aa-pill">🔄 Sync Scores</button>
       </div>
 
       <div class="aa-toolbar">
         <div class="aa-pills">
-          ${modes.map(m => `
+          ${summaryModes.map(m => `
             <button type="button" class="aa-pill ${uiState.teamMode === m.id ? 'active' : ''}" data-tmode="${m.id}">
               ${m.label}
             </button>
@@ -977,7 +1032,7 @@
       </div>
 
       <!-- 1. Team P / CP / Draft / Bonus-Minus Summary -->
-      <div class="aa-table-wrap" style="margin-bottom:18px;">
+      <div class="aa-table-wrap" style="margin-bottom:20px;">
         <table class="aa-table">
           <thead>
             <tr>
@@ -1032,10 +1087,20 @@
         </table>
       </div>
 
-      <!-- 2. Category-wise Team Points Matrix -->
-      <div style="font-size:13.5px;font-weight:800;margin-bottom:8px;">
-        📑 Category-wise Points Breakdown — <span style="color:#4f46e5;">${esc(modeLabel(uiState.teamMode))}</span>
+      <!-- 2. Category-wise Team Points Matrix with Dedicated P / CP / Entered Switcher -->
+      <div class="aa-cat-head-bar">
+        <div style="font-size:14px;font-weight:800;">
+          📑 Category-wise Points Breakdown — <span style="color:${activeWing === 'Sports' ? '#059669' : '#4f46e5'};">${esc(modeLabel(uiState.catMode))}</span>
+        </div>
+        <div class="aa-pills">
+          ${catModes.map(m => `
+            <button type="button" class="aa-pill ${uiState.catMode === m.id ? 'active' : ''}" data-cmode="${m.id}">
+              ${m.label}
+            </button>
+          `).join('')}
+        </div>
       </div>
+
       <div class="aa-table-wrap">
         <table class="aa-table">
           <thead>
@@ -1047,26 +1112,38 @@
             </tr>
           </thead>
           <tbody>
-            ${rows.length === 0
+            ${catRows.length === 0
               ? `<tr><td colspan="${state.categories.length + 3}" style="text-align:center;padding:18px;opacity:0.7;">No team data available.</td></tr>`
-              : rows.map(r => `
-                  <tr>
-                    <td style="font-weight:800;white-space:nowrap;">${esc(r.team.name)}</td>
-                    ${state.categories.map(c => {
-                      const b = r.byCat[String(c.id)] || { p: 0, cp: 0, draft: 0, adj: 0 };
-                      const val = pickModeScore(b, uiState.teamMode, b.adj, uiState.teamIncludeAdj);
-                      return `<td class="num" style="font-weight:${val ? '800' : '500'};opacity:${val ? '1' : '0.45'};">${fmtNum(val)}</td>`;
-                    }).join('')}
-                    <td class="num">
-                      <span class="aa-badge ${r.overallAdj > 0 ? 'aa-b-pos' : (r.overallAdj < 0 ? 'aa-b-neg' : 'aa-b-none')}">
-                        ${fmtSigned(uiState.teamIncludeAdj ? r.overallAdj : 0)}
-                      </span>
-                    </td>
-                    <td class="num" style="font-weight:900;font-size:14.5px;color:${activeWing === 'Sports' ? '#059669' : '#4f46e5'};">
-                      ${fmtNum(r.activeScore)}
-                    </td>
-                  </tr>
-                `).join('')
+              : catRows.map(r => {
+                  const adj = uiState.teamIncludeAdj ? r.adjNet : 0;
+                  const pTot = r.p + adj;
+                  const cpTot = r.cp;
+                  const entTot = r.p + r.cp + r.draft + adj;
+                  const singleGrand = pickModeScore(r, uiState.catMode, r.adjNet, uiState.teamIncludeAdj);
+
+                  return `
+                    <tr>
+                      <td style="font-weight:800;white-space:nowrap;">${esc(r.team.name)}</td>
+                      ${state.categories.map(c => {
+                        const b = r.byCat[String(c.id)] || { p: 0, cp: 0, draft: 0, adj: 0 };
+                        const cAdj = uiState.teamIncludeAdj ? b.adj : 0;
+                        if (isSplit) {
+                          return `<td class="num">${renderSplitCell(b.p + cAdj, b.cp, b.p + b.cp + b.draft + cAdj)}</td>`;
+                        }
+                        const val = pickModeScore(b, uiState.catMode, b.adj, uiState.teamIncludeAdj);
+                        return `<td class="num" style="font-weight:${val ? '800' : '500'};opacity:${val ? '1' : '0.45'};">${fmtNum(val)}</td>`;
+                      }).join('')}
+                      <td class="num">
+                        <span class="aa-badge ${r.overallAdj > 0 ? 'aa-b-pos' : (r.overallAdj < 0 ? 'aa-b-neg' : 'aa-b-none')}">
+                          ${fmtSigned(uiState.teamIncludeAdj ? r.overallAdj : 0)}
+                        </span>
+                      </td>
+                      <td class="num" style="font-weight:900;font-size:14.5px;color:${activeWing === 'Sports' ? '#059669' : '#4f46e5'};">
+                        ${isSplit ? renderSplitCell(pTot, cpTot, entTot) : fmtNum(singleGrand)}
+                      </td>
+                    </tr>
+                  `;
+                }).join('')
             }
           </tbody>
         </table>
@@ -1076,6 +1153,9 @@
     document.getElementById('aaTeamsRefresh')?.addEventListener('click', () => loadAnalyticsData(false));
     panel.querySelectorAll('[data-tmode]').forEach(btn => {
       btn.onclick = () => { uiState.teamMode = btn.dataset.tmode; renderTeamsPanel(); };
+    });
+    panel.querySelectorAll('[data-cmode]').forEach(btn => {
+      btn.onclick = () => { uiState.catMode = btn.dataset.cmode; renderTeamsPanel(); };
     });
     document.getElementById('aaTeamIncAdj')?.addEventListener('change', e => {
       uiState.teamIncludeAdj = e.target.checked;
@@ -1130,7 +1210,7 @@
     const modes = [
       { id: 'published', label: '🚀 P Points' },
       { id: 'p_cp', label: '✅ P + CP' },
-      { id: 'all', label: '📊 All Entered' },
+      { id: 'all', label: '📥 Entered Result' },
       { id: 'cp', label: '☑️ CP Only' },
       { id: 'draft', label: '✍️ Draft Only' }
     ];
@@ -1340,7 +1420,6 @@
       return true;
     });
 
-    // Calculate visible column sums per team
     const visibleSum = {};
     state.teams.forEach(t => { visibleSum[String(t.id)] = 0; });
     filtered.forEach(row => {
@@ -1363,7 +1442,6 @@
         <button type="button" id="aaItemsRefresh" class="aa-pill">🔄 Sync Matrix</button>
       </div>
 
-      <!-- Strategic Live Standings Strip (Updates instantly as you publish/unpublish programs) -->
       ${teamTotals.length > 0 ? `
         <div class="aa-impact-strip">
           ${teamTotals.map((t, idx) => `
@@ -1377,14 +1455,13 @@
               <div style="display:flex;gap:8px;margin-top:6px;font-size:11px;font-weight:700;opacity:0.8;flex-wrap:wrap;">
                 <span style="color:#0284c7;">+CP: ${fmtNum(t.cp)}</span>
                 <span style="color:#d97706;">+Draft: ${fmtNum(t.draft)}</span>
-                <span style="color:#4f46e5;">All: ${fmtNum(t.p + t.cp + t.draft + t.adjNet)}</span>
+                <span style="color:#4f46e5;">Entered: ${fmtNum(t.p + t.cp + t.draft + t.adjNet)}</span>
               </div>
             </div>
           `).join('')}
         </div>
       ` : ''}
 
-      <!-- Filters -->
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
         <input id="aaItemSearch" class="aa-filter-inp" type="text" value="${esc(uiState.itemSearch)}"
           placeholder="Search code, program name, category..." style="flex:1;min-width:190px;" />
@@ -1417,7 +1494,6 @@
         </select>
       </div>
 
-      <!-- Master Matrix Table -->
       <div class="aa-table-wrap">
         <table class="aa-table">
           <thead>
@@ -1508,7 +1584,6 @@
       </div>
     `;
 
-    // Bind Controls
     document.getElementById('aaItemsRefresh')?.addEventListener('click', () => loadAnalyticsData(false));
 
     const searchEl = document.getElementById('aaItemSearch');
@@ -1525,7 +1600,6 @@
     document.getElementById('aaItemStatus')?.addEventListener('change', e => { uiState.itemStatus = e.target.value; renderItemsPanel(); });
     document.getElementById('aaItemSched')?.addEventListener('change', e => { uiState.itemSched = e.target.value; renderItemsPanel(); });
 
-    // Edit Item Code
     panel.querySelectorAll('[data-edit-code]').forEach(btn => {
       btn.onclick = async () => {
         const it = state.itemsById[btn.dataset.editCode];
@@ -1545,7 +1619,6 @@
       };
     });
 
-    // Instant Status Change (with automatic Published Date & Time)
     panel.querySelectorAll('[data-item-st]').forEach(sel => {
       sel.onchange = async () => {
         const it = state.itemsById[sel.dataset.itemSt];
@@ -1570,7 +1643,6 @@
       };
     });
 
-    // Double Entered & Lock quick toggles
     panel.querySelectorAll('[data-item-dbl]').forEach(btn => {
       btn.onclick = async () => {
         const it = state.itemsById[btn.dataset.itemDbl];
@@ -1624,7 +1696,6 @@
       loadAnalyticsData(true);
     }, 700);
 
-    // Auto-sync when switching to Teams, Items, or Participants tabs
     document.addEventListener('click', e => {
       const btn = e.target && e.target.closest('button');
       if (!btn) return;
