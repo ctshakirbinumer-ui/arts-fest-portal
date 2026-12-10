@@ -110,6 +110,7 @@ const db = window.supabase.createClient(
     'bulk-items.js',
     'smart-registration.js',
     'public-hub.js',
+    'team-hub.js',
     'theme-contrast-fix.js'
   ];
 
