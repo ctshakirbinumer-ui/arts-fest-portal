@@ -113,6 +113,7 @@ const db = window.supabase.createClient(
     'team-hub.js',
     'schedule-manager.js',
     'judging-manager.js',
+    'results-studio.js',
     'theme-contrast-fix.js'
   ];
 
