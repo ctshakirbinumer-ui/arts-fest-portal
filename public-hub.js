@@ -1,4 +1,5 @@
-// public-hub.js - Modern Edge-to-Edge Left Sidebar Public Portal (7 Sections) + Admin Photo Gallery Manager
+// public-hub.js - Modern Edge-to-Edge Left Sidebar Public Portal (7 Sections)
+// + Dedicated Admin "9. Gallery" Tab for Uploading Photos to Arts / Sports / Both Sites
 (function () {
   const path = window.location.pathname.toLowerCase();
   const isAdmin = path.includes('admin');
@@ -84,43 +85,165 @@
   }
 
   // =========================================================================
-  // PART A: ADMIN PANEL — PHOTO GALLERY MANAGER (Upload & Delete Photos)
+  // PART A: ADMIN PANEL — DEDICATED "9. Gallery" TAB (REMOVED FROM FEST INFO)
   // =========================================================================
   if (isAdmin) {
     let adminPhotos = [];
+    let filterWing = activeWing; // 'Arts' | 'Sports' | 'All'
+    let filterTag = 'All';
+    let galleryTabOpen = false;
+    let showTabHooked = false;
 
     function injectAdminGalleryStyles() {
       if (document.getElementById('phAdminGalleryCss')) return;
       const st = document.createElement('style');
       st.id = 'phAdminGalleryCss';
       st.textContent = `
-        #phAdminGalleryCard {
-          margin-top: 22px;
-          padding: 20px;
+        #section-gallery {
+          font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+        }
+        .ph-ag-card {
+          padding: 22px;
           border-radius: 20px;
           border: 1px solid #e2e8f0;
-          background: rgba(255, 255, 255, 0.96);
-          box-shadow: 0 10px 26px -12px rgba(15, 23, 42, 0.08);
-          font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+          background: rgba(255, 255, 255, 0.97);
+          box-shadow: 0 12px 30px -14px rgba(15, 23, 42, 0.08);
         }
-        body.fest-dark #phAdminGalleryCard {
-          background: rgba(15, 23, 42, 0.90);
+        body.fest-dark .ph-ag-card {
+          background: rgba(15, 23, 42, 0.94);
           border-color: #334155;
           color: #f8fafc;
         }
-        .ph-ag-grid {
+        .ph-ag-form {
           display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
-          gap: 12px;
+          grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+          gap: 11px;
+          padding: 16px;
+          border-radius: 16px;
+          background: #f8fafc;
+          border: 1.5px dashed #cbd5e1;
           margin-top: 14px;
         }
+        body.fest-dark .ph-ag-form {
+          background: rgba(30, 41, 59, 0.55);
+          border-color: #475569;
+        }
+        .ph-ag-inp, .ph-ag-sel {
+          width: 100%;
+          border: 1.5px solid #cbd5e1 !important;
+          border-radius: 11px !important;
+          padding: 9px 12px !important;
+          font-size: 13px !important;
+          background: #ffffff !important;
+          color: #0f172a !important;
+          outline: none;
+          box-sizing: border-box;
+        }
+        .ph-ag-inp:focus, .ph-ag-sel:focus {
+          border-color: #4f46e5 !important;
+          box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.14) !important;
+        }
+        body.fest-dark .ph-ag-inp, body.fest-dark .ph-ag-sel {
+          background: #0f172a !important;
+          border-color: #475569 !important;
+          color: #f8fafc !important;
+        }
+
+        html body button.ph-ag-btn[type="button"],
+        html body button.ph-ag-btn[type="submit"],
+        html body a.ph-ag-link {
+          border: 1px solid #cbd5e1 !important;
+          background-color: #ffffff !important;
+          color: #0f172a !important;
+          -webkit-text-fill-color: #0f172a !important;
+          padding: 9px 15px;
+          border-radius: 11px;
+          font-size: 12.5px;
+          font-weight: 800;
+          cursor: pointer;
+          text-decoration: none;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+          white-space: nowrap;
+          transition: all 0.15s ease;
+        }
+        body.fest-dark button.ph-ag-btn[type="button"],
+        body.fest-dark button.ph-ag-btn[type="submit"],
+        body.fest-dark a.ph-ag-link {
+          background-color: #1e293b !important;
+          border-color: #475569 !important;
+          color: #f8fafc !important;
+          -webkit-text-fill-color: #f8fafc !important;
+        }
+        html body button.ph-ag-btn.primary[type="submit"],
+        html body button.ph-ag-btn.primary[type="button"] {
+          border: none !important;
+          background-color: #4f46e5 !important;
+          background-image: linear-gradient(135deg, #4f46e5, #6d28d9) !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+          box-shadow: 0 8px 18px -6px rgba(79, 70, 229, 0.5) !important;
+        }
+        html body[data-fest-wing="Sports"] button.ph-ag-btn.primary[type="submit"],
+        html body[data-fest-wing="Sports"] button.ph-ag-btn.primary[type="button"] {
+          background-color: #059669 !important;
+          background-image: linear-gradient(135deg, #059669, #0d9488) !important;
+          box-shadow: 0 8px 18px -6px rgba(5, 150, 105, 0.5) !important;
+        }
+        html body button.ph-ag-btn.active[type="button"] {
+          border-color: transparent !important;
+          background-color: #4f46e5 !important;
+          background-image: linear-gradient(135deg, #4f46e5, #6d28d9) !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+        }
+        html body[data-fest-wing="Sports"] button.ph-ag-btn.active[type="button"] {
+          background-color: #059669 !important;
+          background-image: linear-gradient(135deg, #059669, #0d9488) !important;
+        }
+        html body button.ph-ag-btn.danger[type="button"] {
+          border: 1px solid #fecdd3 !important;
+          background-color: #fff1f2 !important;
+          color: #be123c !important;
+          -webkit-text-fill-color: #be123c !important;
+          padding: 6px 10px;
+          font-size: 11.5px;
+        }
+        html body button.ph-ag-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        .ph-ag-filters {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          margin: 16px 0 12px;
+        }
+        .ph-ag-pills {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+        .ph-ag-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+          gap: 14px;
+          margin-top: 10px;
+        }
         .ph-ag-item {
-          border: 1px solid #e2e8f0;
-          border-radius: 14px;
+          border: 1.5px solid #e2e8f0;
+          border-radius: 15px;
           overflow: hidden;
           background: #ffffff;
           display: flex;
           flex-direction: column;
+          transition: transform 0.16s ease, box-shadow 0.16s ease;
+        }
+        .ph-ag-item:hover {
+          transform: translateY(-2px);
+          box-shadow: 0 12px 24px -12px rgba(15, 23, 42, 0.18);
         }
         body.fest-dark .ph-ag-item {
           background: #1e293b;
@@ -128,31 +251,32 @@
         }
         .ph-ag-thumb {
           width: 100%;
-          height: 125px;
+          height: 155px;
           object-fit: cover;
           background: #0f172a;
+          cursor: pointer;
         }
         .ph-ag-meta {
-          padding: 8px 10px;
+          padding: 10px 12px;
           display: flex;
           flex-direction: column;
-          gap: 4px;
+          gap: 6px;
           flex: 1;
         }
-        .ph-ag-form {
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-          gap: 10px;
-          padding: 14px;
-          border-radius: 14px;
-          background: #f8fafc;
-          border: 1px dashed #cbd5e1;
-          margin-top: 12px;
+        .ph-ag-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          padding: 2px 8px;
+          border-radius: 999px;
+          font-size: 10.5px;
+          font-weight: 800;
+          white-space: nowrap;
         }
-        body.fest-dark .ph-ag-form {
-          background: rgba(30, 41, 59, 0.55);
-          border-color: #475569;
-        }
+        .ph-ag-b-arts { background: #eef2ff; color: #3730a3; }
+        .ph-ag-b-sports { background: #ecfdf5; color: #065f46; }
+        .ph-ag-b-tag { background: #f1f5f9; color: #475569; }
+        body.fest-dark .ph-ag-b-tag { background: #0f172a; color: #cbd5e1; }
       `;
       document.head.appendChild(st);
     }
@@ -192,85 +316,357 @@
       });
     }
 
+    function getAllAdminSections() {
+      return Array.from(document.querySelectorAll('[id^="section-"]'));
+    }
+
+    function ensureGallerySection() {
+      // Remove any old inline gallery card from Fest Info
+      document.getElementById('phAdminGalleryCard')?.remove();
+
+      let sec = document.getElementById('section-gallery');
+      if (sec) return sec;
+
+      const festSec = document.getElementById('section-fest');
+      if (!festSec || !festSec.parentElement) return null;
+
+      sec = document.createElement('div');
+      sec.id = 'section-gallery';
+      sec.className = 'hidden';
+      sec.style.display = 'none';
+
+      const allSecs = getAllAdminSections().filter(s => s.parentElement === festSec.parentElement);
+      const lastSec = allSecs[allSecs.length - 1] || festSec;
+      lastSec.insertAdjacentElement('afterend', sec);
+      return sec;
+    }
+
+    function findSidebarRefButton() {
+      const allBtns = Array.from(document.querySelectorAll('button'));
+      return (
+        allBtns.find(b => b.id !== 'phAdminGalleryTabBtn' && /8\.\s*Stage Schedule/i.test(b.textContent || '')) ||
+        allBtns.find(b => b.id !== 'phAdminGalleryTabBtn' && /7\.\s*Results/i.test(b.textContent || '')) ||
+        allBtns.find(b => b.id !== 'phAdminGalleryTabBtn' && /1\.\s*Fest Info/i.test(b.textContent || '')) ||
+        null
+      );
+    }
+
+    function setGalleryTabVisualActive(isActive) {
+      const btn = document.getElementById('phAdminGalleryTabBtn');
+      if (!btn) return;
+      const activeClasses = [
+        'active', 'as-active', 'bg-indigo-600', 'bg-indigo-50', 'bg-indigo-100',
+        'bg-emerald-600', 'bg-emerald-50', 'text-white', 'text-indigo-700', 'text-emerald-700'
+      ];
+
+      if (isActive) {
+        const container = btn.parentElement;
+        if (container) {
+          Array.from(container.querySelectorAll('button')).forEach(b => {
+            if (b === btn) return;
+            b.removeAttribute('data-as-active-item');
+            activeClasses.forEach(c => b.classList.remove(c));
+          });
+        }
+        btn.setAttribute('data-as-active-item', '1');
+        btn.classList.add('active', 'as-active');
+      } else {
+        btn.removeAttribute('data-as-active-item');
+        activeClasses.forEach(c => btn.classList.remove(c));
+      }
+    }
+
+    function closeAdminGalleryTab() {
+      galleryTabOpen = false;
+      const galSec = document.getElementById('section-gallery');
+      if (galSec) {
+        galSec.classList.add('hidden');
+        galSec.style.display = 'none';
+      }
+      // Clear inline display overrides on native sections so native showTab() works normally
+      getAllAdminSections().forEach(s => {
+        if (s.id !== 'section-gallery' && s.dataset.phHiddenByGal === '1') {
+          s.style.display = '';
+          delete s.dataset.phHiddenByGal;
+        }
+      });
+      setGalleryTabVisualActive(false);
+    }
+
+    function openAdminGalleryTab() {
+      const galSec = ensureGallerySection();
+      if (!galSec) return;
+
+      galleryTabOpen = true;
+      getAllAdminSections().forEach(s => {
+        if (s.id === 'section-gallery') return;
+        s.classList.add('hidden');
+        s.style.display = 'none';
+        s.dataset.phHiddenByGal = '1';
+      });
+
+      galSec.classList.remove('hidden');
+      galSec.style.display = 'block';
+      setGalleryTabVisualActive(true);
+      renderAdminGallerySection();
+      loadAdminGallery();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function ensureGalleryTabButton() {
+      const refBtn = findSidebarRefButton();
+      if (!refBtn || !refBtn.parentElement) return;
+
+      let btn = document.getElementById('phAdminGalleryTabBtn');
+      if (btn) {
+        // Keep it positioned right after 8. Stage Schedule even if sidebar re-mounts
+        if (btn.parentElement !== refBtn.parentElement) {
+          refBtn.insertAdjacentElement('afterend', btn);
+        }
+        return;
+      }
+
+      btn = refBtn.cloneNode(true);
+      btn.id = 'phAdminGalleryTabBtn';
+      btn.type = 'button';
+      btn.removeAttribute('onclick');
+      btn.removeAttribute('data-as-active-item');
+      btn.setAttribute('data-as-nav-item', '1');
+      btn.setAttribute('data-ph-gallery-tab', '1');
+      btn.setAttribute('title', 'Gallery — Upload & Manage Public Photos');
+
+      const activeClasses = [
+        'active', 'as-active', 'bg-indigo-600', 'bg-indigo-50', 'bg-indigo-100',
+        'bg-emerald-600', 'bg-emerald-50', 'text-white', 'text-indigo-700', 'text-emerald-700'
+      ];
+      activeClasses.forEach(c => btn.classList.remove(c));
+
+      // Preserve icon + label span structure if present in cloned sidebar button
+      const childSpans = Array.from(btn.querySelectorAll('span'));
+      if (childSpans.length >= 2) {
+        childSpans[0].textContent = '🖼️';
+        childSpans[1].textContent = '9. Gallery';
+        for (let i = 2; i < childSpans.length; i++) childSpans[i].remove();
+      } else {
+        btn.innerHTML = '🖼️ 9. Gallery';
+      }
+
+      btn.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        openAdminGalleryTab();
+      });
+
+      refBtn.insertAdjacentElement('afterend', btn);
+    }
+
+    function hookNativeTabSwitching() {
+      if (!showTabHooked && typeof window.showTab === 'function') {
+        showTabHooked = true;
+        const origShowTab = window.showTab;
+        window.showTab = function (tabName) {
+          if (String(tabName || '').toLowerCase() === 'gallery') {
+            openAdminGalleryTab();
+            return;
+          }
+          closeAdminGalleryTab();
+          return origShowTab.apply(this, arguments);
+        };
+      }
+    }
+
+    function openAdminPhotoPreview(ph) {
+      document.getElementById('phAdminPhotoModal')?.remove();
+      const wrap = document.createElement('div');
+      wrap.id = 'phAdminPhotoModal';
+      wrap.style.cssText = 'position:fixed;inset:0;z-index:10150;background:rgba(2,6,23,0.88);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:18px;font-family:system-ui,sans-serif;';
+      wrap.innerHTML = `
+        <div style="max-width:860px;width:100%;background:#0f172a;color:#f8fafc;border-radius:20px;overflow:hidden;border:1px solid rgba(255,255,255,0.14);">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,0.12);">
+            <div>
+              <strong>${esc(ph.title || 'Photo')}</strong>
+              <span style="margin-left:8px;font-size:11px;padding:2px 8px;border-radius:999px;background:rgba(99,102,241,0.3);">${esc(ph.wing)} • ${esc(ph.tag || 'Highlights')}</span>
+            </div>
+            <button type="button" id="phAdminPhotoClose" style="border:none;background:rgba(255,255,255,0.16);color:#fff;width:30px;height:30px;border-radius:999px;font-weight:800;cursor:pointer;">✕</button>
+          </div>
+          <div style="background:#020617;text-align:center;">
+            <img src="${esc(ph.image_url)}" alt="${esc(ph.title)}" style="max-height:70vh;max-width:100%;object-fit:contain;margin:0 auto;display:block;" />
+          </div>
+          ${ph.caption ? `<div style="padding:11px 16px;font-size:12.5px;color:#cbd5e1;">${esc(ph.caption)}</div>` : ''}
+        </div>
+      `;
+      wrap.addEventListener('click', e => { if (e.target === wrap) wrap.remove(); });
+      document.body.appendChild(wrap);
+      document.getElementById('phAdminPhotoClose').onclick = () => wrap.remove();
+    }
+
     async function loadAdminGallery() {
       if (typeof db === 'undefined') return;
       try {
         const { data, error } = await db
           .from('fest_gallery')
           .select('*')
-          .eq('wing', activeWing)
           .order('created_at', { ascending: false });
         if (!error && Array.isArray(data)) adminPhotos = data;
       } catch (_) {}
-      renderAdminGalleryCard();
+      if (galleryTabOpen) renderAdminGallerySection();
     }
 
-    function renderAdminGalleryCard() {
-      const sec = document.getElementById('section-fest');
+    function renderAdminGallerySection() {
+      const sec = ensureGallerySection();
       if (!sec) return;
 
-      let card = document.getElementById('phAdminGalleryCard');
-      if (!card) {
-        card = document.createElement('div');
-        card.id = 'phAdminGalleryCard';
-        sec.appendChild(card);
-      }
-
       const tags = isSports
-        ? ['Highlights', 'Track & Field', 'Winners', 'Team Events', 'Campus']
-        : ['Highlights', 'Stage Events', 'Winners', 'Backstage', 'Campus'];
+        ? ['Highlights', 'Track & Field', 'Winners', 'Team Events', 'Campus', 'Stage Events']
+        : ['Highlights', 'Stage Events', 'Winners', 'Backstage', 'Campus', 'Track & Field'];
 
-      card.innerHTML = `
-        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;">
-          <div>
-            <h3 style="margin:0;font-size:17px;font-weight:900;">🖼️ ${wingIcon} ${activeWing} Public Photo Gallery (${adminPhotos.length})</h3>
-            <p style="margin:2px 0 0;font-size:12px;opacity:0.75;">Upload event photos here — they appear instantly in the Public Portal's <strong>Gallery</strong> section.</p>
+      const wingFiltered = filterWing === 'All'
+        ? adminPhotos
+        : adminPhotos.filter(p => (p.wing || 'Arts') === filterWing);
+
+      const usedTags = ['All', ...Array.from(new Set(wingFiltered.map(p => p.tag || 'Highlights')))];
+      const visiblePhotos = filterTag === 'All'
+        ? wingFiltered
+        : wingFiltered.filter(p => (p.tag || 'Highlights') === filterTag);
+
+      const artsCnt = adminPhotos.filter(p => (p.wing || 'Arts') === 'Arts').length;
+      const sportsCnt = adminPhotos.filter(p => p.wing === 'Sports').length;
+
+      sec.innerHTML = `
+        <div class="ph-ag-card">
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;">
+            <div>
+              <h2 style="margin:0;font-size:20px;font-weight:900;">🖼️ Public Photo Gallery Manager</h2>
+              <p style="margin:3px 0 0;font-size:12.5px;opacity:0.76;">
+                Upload event photos here — they appear immediately in the Public Portal's <strong>Gallery</strong> section.
+              </p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <a href="/?tab=gallery&mode=${activeWing.toLowerCase()}" target="_blank" class="ph-ag-link">👁️ View Live Gallery ↗</a>
+              <button type="button" id="phAgRefresh" class="ph-ag-btn">🔄 Refresh</button>
+            </div>
           </div>
-          <button type="button" id="phAgRefresh" class="ps-btn-soft">🔄 Refresh</button>
-        </div>
 
-        <form id="phAgForm" class="ph-ag-form">
-          <input id="phAgTitle" type="text" placeholder="Photo Title (e.g. Oppana Final)" required
-            style="border:1.5px solid #cbd5e1;border-radius:10px;padding:8px 11px;font-size:12.5px;" />
-          <select id="phAgTag" style="border:1.5px solid #cbd5e1;border-radius:10px;padding:8px 11px;font-size:12.5px;font-weight:700;">
-            ${tags.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}
-          </select>
-          <input id="phAgCaption" type="text" placeholder="Short Caption (Optional)"
-            style="border:1.5px solid #cbd5e1;border-radius:10px;padding:8px 11px;font-size:12.5px;" />
-          <input id="phAgFile" type="file" accept="image/*" multiple
-            style="border:1.5px solid #cbd5e1;border-radius:10px;padding:6px 8px;font-size:12px;background:#fff;" />
-          <input id="phAgUrl" type="url" placeholder="OR Paste Image Link (https://...)"
-            style="border:1.5px solid #cbd5e1;border-radius:10px;padding:8px 11px;font-size:12.5px;" />
-          <button id="phAgUploadBtn" type="submit" class="ps-btn-primary" style="padding:9px 14px;">
-            📤 Upload to Gallery
-          </button>
-        </form>
+          <!-- Upload Form -->
+          <form id="phAgForm" class="ph-ag-form">
+            <div>
+              <label style="display:block;font-size:11px;font-weight:800;margin-bottom:4px;">Photo Title *</label>
+              <input id="phAgTitle" class="ph-ag-inp" type="text" placeholder="e.g. Oppana Final / 100m Winners" required />
+            </div>
 
-        <div class="ph-ag-grid">
-          ${adminPhotos.length === 0
-            ? `<div style="grid-column:1/-1;text-align:center;padding:18px;font-size:12.5px;opacity:0.7;">No ${activeWing} gallery photos uploaded yet. Select image file(s) above to upload!</div>`
-            : adminPhotos.map(ph => `
-                <div class="ph-ag-item">
-                  <img src="${esc(ph.image_url)}" alt="${esc(ph.title)}" class="ph-ag-thumb" loading="lazy" />
-                  <div class="ph-ag-meta">
-                    <div style="font-weight:800;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(ph.title || 'Photo')}</div>
-                    <div style="font-size:10.5px;opacity:0.7;">${esc(ph.tag || 'Highlights')}</div>
-                    <button type="button" data-del-photo="${esc(ph.id)}"
-                      style="margin-top:auto;border:none;background:#fee2e2;color:#b91c1c;font-size:11px;font-weight:800;padding:5px;border-radius:8px;cursor:pointer;">
-                      🗑️ Delete
-                    </button>
+            <div>
+              <label style="display:block;font-size:11px;font-weight:800;margin-bottom:4px;">Publish to Site</label>
+              <select id="phAgTargetWing" class="ph-ag-sel" style="font-weight:700;">
+                <option value="Arts" ${activeWing === 'Arts' ? 'selected' : ''}>🎨 Arts Fest Public Site</option>
+                <option value="Sports" ${activeWing === 'Sports' ? 'selected' : ''}>⚽ Sports Meet Public Site</option>
+                <option value="Both">🌐 Both Arts &amp; Sports Sites</option>
+              </select>
+            </div>
+
+            <div>
+              <label style="display:block;font-size:11px;font-weight:800;margin-bottom:4px;">Category Tag</label>
+              <select id="phAgTag" class="ph-ag-sel" style="font-weight:700;">
+                ${tags.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}
+              </select>
+            </div>
+
+            <div>
+              <label style="display:block;font-size:11px;font-weight:800;margin-bottom:4px;">Short Caption (Optional)</label>
+              <input id="phAgCaption" class="ph-ag-inp" type="text" placeholder="e.g. Stage 1 — Day 2 Highlights" />
+            </div>
+
+            <div>
+              <label style="display:block;font-size:11px;font-weight:800;margin-bottom:4px;">Choose Photo(s) from Device</label>
+              <input id="phAgFile" class="ph-ag-inp" type="file" accept="image/*" multiple style="padding:6px 9px!important;" />
+            </div>
+
+            <div>
+              <label style="display:block;font-size:11px;font-weight:800;margin-bottom:4px;">OR Paste Image Link</label>
+              <input id="phAgUrl" class="ph-ag-inp" type="url" placeholder="https://..." />
+            </div>
+
+            <div style="grid-column:1/-1;display:flex;justify-content:flex-end;padding-top:2px;">
+              <button id="phAgUploadBtn" type="submit" class="ph-ag-btn primary" style="padding:10px 22px;font-size:13px;">
+                📤 Upload to Gallery
+              </button>
+            </div>
+          </form>
+
+          <!-- Filter Bar -->
+          <div class="ph-ag-filters">
+            <div class="ph-ag-pills">
+              <button type="button" class="ph-ag-btn ${filterWing === 'Arts' ? 'active' : ''}" data-ag-wing="Arts">🎨 Arts (${artsCnt})</button>
+              <button type="button" class="ph-ag-btn ${filterWing === 'Sports' ? 'active' : ''}" data-ag-wing="Sports">⚽ Sports (${sportsCnt})</button>
+              <button type="button" class="ph-ag-btn ${filterWing === 'All' ? 'active' : ''}" data-ag-wing="All">🌐 All (${adminPhotos.length})</button>
+            </div>
+
+            ${usedTags.length > 1 ? `
+              <div class="ph-ag-pills">
+                ${usedTags.map(tg => `
+                  <button type="button" class="ph-ag-btn ${filterTag === tg ? 'active' : ''}" data-ag-tag="${esc(tg)}" style="padding:6px 11px;font-size:11.5px;">
+                    ${esc(tg)}
+                  </button>
+                `).join('')}
+              </div>
+            ` : ''}
+          </div>
+
+          <!-- Uploaded Photos Grid -->
+          <div class="ph-ag-grid">
+            ${visiblePhotos.length === 0
+              ? `<div style="grid-column:1/-1;text-align:center;padding:34px 14px;border:1.5px dashed #cbd5e1;border-radius:14px;font-size:13px;opacity:0.75;">
+                   📷 No photos found in this filter yet. Select photo(s) above and click <strong>Upload to Gallery</strong>!
+                 </div>`
+              : visiblePhotos.map((ph, idx) => `
+                  <div class="ph-ag-item">
+                    <img src="${esc(ph.image_url)}" alt="${esc(ph.title)}" class="ph-ag-thumb" data-ag-prev="${idx}" loading="lazy" />
+                    <div class="ph-ag-meta">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <span class="ph-ag-badge ${ph.wing === 'Sports' ? 'ph-ag-b-sports' : 'ph-ag-b-arts'}">
+                          ${ph.wing === 'Sports' ? '⚽ Sports' : '🎨 Arts'}
+                        </span>
+                        <span class="ph-ag-badge ph-ag-b-tag">${esc(ph.tag || 'Highlights')}</span>
+                      </div>
+                      <div style="font-weight:800;font-size:13px;line-height:1.3;">${esc(ph.title || 'Photo')}</div>
+                      ${ph.caption ? `<div style="font-size:11.5px;opacity:0.75;">${esc(ph.caption)}</div>` : ''}
+                      <div style="font-size:10.5px;opacity:0.6;">${fmtDateTime(ph.created_at)}</div>
+                      <button type="button" class="ph-ag-btn danger" data-del-photo="${esc(ph.id)}" style="margin-top:auto;width:100%;">
+                        🗑️ Delete Photo
+                      </button>
+                    </div>
                   </div>
-                </div>
-              `).join('')
-          }
+                `).join('')
+            }
+          </div>
         </div>
       `;
 
       document.getElementById('phAgRefresh')?.addEventListener('click', loadAdminGallery);
 
+      sec.querySelectorAll('[data-ag-wing]').forEach(b => {
+        b.onclick = () => {
+          filterWing = b.dataset.agWing;
+          filterTag = 'All';
+          renderAdminGallerySection();
+        };
+      });
+      sec.querySelectorAll('[data-ag-tag]').forEach(b => {
+        b.onclick = () => {
+          filterTag = b.dataset.agTag;
+          renderAdminGallerySection();
+        };
+      });
+      sec.querySelectorAll('[data-ag-prev]').forEach(img => {
+        img.onclick = () => {
+          const ph = visiblePhotos[Number(img.dataset.agPrev)];
+          if (ph) openAdminPhotoPreview(ph);
+        };
+      });
+
       document.getElementById('phAgForm')?.addEventListener('submit', async e => {
         e.preventDefault();
         const title = document.getElementById('phAgTitle').value.trim();
+        const targetWing = document.getElementById('phAgTargetWing').value;
         const tag = document.getElementById('phAgTag').value;
         const caption = document.getElementById('phAgCaption').value.trim();
         const files = Array.from(document.getElementById('phAgFile').files || []);
@@ -278,7 +674,7 @@
         const btn = document.getElementById('phAgUploadBtn');
 
         if (!files.length && !urlVal) {
-          notify('Please choose photo file(s) or paste an image URL.', true);
+          notify('Please choose photo file(s) or paste an image link.', true);
           return;
         }
 
@@ -286,25 +682,39 @@
         btn.textContent = 'Uploading...';
 
         try {
-          const rows = [];
+          const wingsToPublish = targetWing === 'Both' ? ['Arts', 'Sports'] : [targetWing];
+          const preparedImages = [];
+
           if (files.length > 0) {
             for (let i = 0; i < files.length; i++) {
               const dataUrl = await compressGalleryPhoto(files[i]);
-              rows.push({
-                wing: activeWing,
+              preparedImages.push({
                 title: files.length > 1 ? `${title} (${i + 1})` : title,
-                caption,
-                tag,
                 image_url: dataUrl
               });
             }
           } else {
-            rows.push({ wing: activeWing, title, caption, tag, image_url: urlVal });
+            preparedImages.push({ title, image_url: urlVal });
           }
+
+          const rows = [];
+          wingsToPublish.forEach(w => {
+            preparedImages.forEach(imgObj => {
+              rows.push({
+                wing: w,
+                title: imgObj.title,
+                caption,
+                tag,
+                image_url: imgObj.image_url
+              });
+            });
+          });
 
           const { error } = await db.from('fest_gallery').insert(rows);
           if (error) throw error;
-          notify(`✅ Uploaded ${rows.length} photo${rows.length > 1 ? 's' : ''} to ${activeWing} Gallery!`);
+
+          if (targetWing !== 'Both') filterWing = targetWing;
+          notify(`✅ Uploaded ${preparedImages.length} photo${preparedImages.length > 1 ? 's' : ''} to ${targetWing === 'Both' ? 'Arts & Sports' : targetWing} Gallery!`);
           await loadAdminGallery();
         } catch (err) {
           notify('Gallery upload error: ' + err.message, true);
@@ -313,7 +723,7 @@
         }
       });
 
-      card.querySelectorAll('[data-del-photo]').forEach(btn => {
+      sec.querySelectorAll('[data-del-photo]').forEach(btn => {
         btn.onclick = async () => {
           if (!confirm('Delete this photo from the Public Gallery?')) return;
           try {
@@ -336,28 +746,68 @@
       btn.type = 'button';
       btn.textContent = '🖼️ Gallery';
       btn.style.cssText = 'padding:7px 13px;border:none;border-radius:10px;background:#0284c7;color:#fff;font-size:12px;font-weight:700;cursor:pointer;';
-      btn.onclick = () => {
-        const festTab = Array.from(document.querySelectorAll('button')).find(b => /1\.\s*Fest Info/i.test(b.textContent || ''));
-        if (festTab) festTab.click();
-        setTimeout(() => {
-          document.getElementById('phAdminGalleryCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }, 120);
-      };
+      btn.onclick = () => openAdminGalleryTab();
       bar.insertBefore(btn, bar.firstChild);
     }
 
     function bootAdmin() {
       injectAdminGalleryStyles();
-      renderAdminGalleryCard();
+      ensureGallerySection();
+      ensureGalleryTabButton();
+      hookNativeTabSwitching();
       loadAdminGallery();
+
       setTimeout(() => {
+        ensureGallerySection();
+        ensureGalleryTabButton();
+        hookNativeTabSwitching();
         mountAdminPowerGalleryShortcut();
-        loadAdminGallery();
-      }, 700);
+      }, 400);
+
+      setTimeout(() => {
+        ensureGalleryTabButton();
+        hookNativeTabSwitching();
+        mountAdminPowerGalleryShortcut();
+      }, 1000);
+
+      // Automatically hide Gallery tab whenever any other sidebar tab button is clicked
+      document.addEventListener('click', e => {
+        const clickedBtn = e.target && e.target.closest('button');
+        if (!clickedBtn || clickedBtn.id === 'phAdminGalleryTabBtn' || clickedBtn.id === 'phPowerGalleryBtn') return;
+        const txt = clickedBtn.textContent || '';
+        const oc = clickedBtn.getAttribute('onclick') || '';
+        const isOtherTab =
+          /\b[1-8]\.\s/.test(txt) ||
+          /showTab|switchTab|openTab/i.test(oc) ||
+          clickedBtn.getAttribute('data-as-nav-item') === '1';
+        if (isOtherTab && galleryTabOpen) {
+          closeAdminGalleryTab();
+        }
+      }, true);
+
+      // Keep the Gallery tab button attached inside the sidebar if DOM updates
+      let obsTimer = null;
+      const obs = new MutationObserver(() => {
+        if (document.getElementById('phAdminGalleryTabBtn')) return;
+        clearTimeout(obsTimer);
+        obsTimer = setTimeout(() => {
+          ensureGallerySection();
+          ensureGalleryTabButton();
+          hookNativeTabSwitching();
+        }, 120);
+      });
+      if (document.body) obs.observe(document.body, { childList: true, subtree: true });
 
       if (typeof db !== 'undefined' && db.auth) {
         db.auth.onAuthStateChange((_e, session) => {
-          if (session) setTimeout(loadAdminGallery, 400);
+          if (session) {
+            setTimeout(() => {
+              ensureGallerySection();
+              ensureGalleryTabButton();
+              hookNativeTabSwitching();
+              loadAdminGallery();
+            }, 350);
+          }
         });
       }
     }
@@ -469,7 +919,6 @@
     const st = document.createElement('style');
     st.id = 'phPublicStyles';
     st.textContent = `
-      /* Edge-to-Edge Full Width Wrapper — Zero Left Gap! */
       #phAppRoot {
         width: 100%;
         max-width: 100%;
@@ -484,7 +933,6 @@
         min-height: calc(100vh - 140px);
       }
 
-      /* Left-Anchored Luxury Frosted Sidebar */
       .ph-sidebar {
         width: 268px;
         flex-shrink: 0;
@@ -517,7 +965,6 @@
         scrollbar-width: thin;
       }
 
-      /* Sidebar Header Status Card */
       .ph-sb-hero {
         position: relative;
         padding: 13px 13px 12px;
@@ -603,9 +1050,7 @@
         color: #0f172a;
       }
       body.fest-dark .ph-sb-wing-title { color: #f8fafc; }
-      .ph-sb-mini-prog {
-        margin-top: 9px;
-      }
+      .ph-sb-mini-prog { margin-top: 9px; }
       .ph-sb-mini-row {
         display: flex;
         justify-content: space-between;
@@ -640,9 +1085,7 @@
         padding: 0 8px;
         margin-bottom: -6px;
       }
-      body.fest-dark .ph-sb-section-lbl { color: #64748b; }
 
-      /* Nav Buttons */
       .ph-nav-list {
         display: flex;
         flex-direction: column;
@@ -686,7 +1129,6 @@
         -webkit-text-fill-color: #ffffff !important;
       }
 
-      /* Active Gradient Pill */
       html body button.ph-nav-btn.active[type="button"] {
         background-color: #4f46e5 !important;
         background-image: linear-gradient(135deg, #4f46e5 0%, #6d28d9 60%, #7c3aed 100%) !important;
@@ -702,7 +1144,6 @@
         box-shadow: 0 10px 22px -8px rgba(5, 150, 105, 0.55) !important;
       }
 
-      /* Tinted Icon Containers */
       .ph-nav-ico {
         width: 34px;
         height: 34px;
@@ -740,16 +1181,8 @@
         min-width: 0;
         line-height: 1.2;
       }
-      .ph-nav-lbl {
-        font-size: 13.5px;
-        font-weight: 800;
-      }
-      .ph-nav-desc {
-        font-size: 10.5px;
-        font-weight: 600;
-        opacity: 0.62;
-        margin-top: 1px;
-      }
+      .ph-nav-lbl { font-size: 13.5px; font-weight: 800; }
+      .ph-nav-desc { font-size: 10.5px; font-weight: 600; opacity: 0.62; margin-top: 1px; }
       .ph-nav-btn.active .ph-nav-desc {
         opacity: 0.86;
         color: #e0e7ff !important;
@@ -777,7 +1210,6 @@
         -webkit-text-fill-color: #ffffff !important;
       }
 
-      /* Sidebar Footer Quick Links */
       .ph-sb-footer {
         margin-top: 4px;
         padding-top: 12px;
@@ -821,7 +1253,6 @@
         -webkit-text-fill-color: #e2e8f0 !important;
       }
 
-      /* Collapsed Mini Rail Mode */
       .ph-sidebar.collapsed .ph-sb-wing-title,
       .ph-sidebar.collapsed .ph-sb-mini-prog,
       .ph-sidebar.collapsed .ph-live-tag,
@@ -840,11 +1271,8 @@
         justify-content: center !important;
         padding: 8px !important;
       }
-      .ph-sidebar.collapsed .ph-sb-cert-link {
-        padding: 9px 6px;
-      }
+      .ph-sidebar.collapsed .ph-sb-cert-link { padding: 9px 6px; }
 
-      /* Responsive Mobile Top Dock Bar */
       @media (max-width: 920px) {
         .ph-shell { flex-direction: column; }
         .ph-sidebar, .ph-sidebar.collapsed {
@@ -888,7 +1316,6 @@
         .ph-nav-lbl { font-size: 12.5px; }
       }
 
-      /* Main Content Area */
       .ph-main {
         flex: 1;
         min-width: 0;
@@ -897,10 +1324,7 @@
       @media (max-width: 920px) {
         .ph-main { padding: 14px 12px 36px; }
       }
-      .ph-main-inner {
-        max-width: 1180px;
-        margin: 0 auto;
-      }
+      .ph-main-inner { max-width: 1180px; margin: 0 auto; }
 
       .ph-card {
         background: #ffffff;
@@ -921,14 +1345,8 @@
         font-size: 20px;
         font-weight: 900;
       }
-      .ph-sub {
-        margin: 3px 0 0;
-        font-size: 12.5px;
-        opacity: 0.72;
-        font-weight: 500;
-      }
+      .ph-sub { margin: 3px 0 0; font-size: 12.5px; opacity: 0.72; font-weight: 500; }
 
-      /* KPI Cards */
       .ph-kpi-grid {
         display: grid;
         grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -948,7 +1366,6 @@
       .ph-kpi-val { font-family: 'Outfit', sans-serif; font-size: 26px; font-weight: 900; margin-top: 4px; line-height: 1.1; }
       .ph-kpi-hint { font-size: 11px; font-weight: 600; opacity: 0.72; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-      /* Standings Row */
       .ph-team-row {
         padding: 14px 16px;
         border-radius: 15px;
@@ -967,7 +1384,6 @@
       .ph-bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #4f46e5, #7c3aed); transition: width 0.4s ease; }
       body[data-fest-wing="Sports"] .ph-bar-fill { background: linear-gradient(90deg, #059669, #10b981); }
 
-      /* Filter Bar */
       .ph-filters {
         display: flex;
         flex-wrap: wrap;
@@ -990,7 +1406,6 @@
         color: #f8fafc !important;
       }
 
-      /* Badges & Pills */
       .ph-badge {
         display: inline-flex;
         align-items: center;
@@ -1038,7 +1453,6 @@
         background-image: linear-gradient(135deg, #059669, #0d9488) !important;
       }
 
-      /* Feed & Program Cards */
       .ph-feed-card {
         border: 1.5px solid #e2e8f0;
         border-radius: 16px;
@@ -1080,7 +1494,6 @@
       .ph-prog-card.clickable:hover { border-color: #4f46e5; transform: translateY(-2px); }
       body.fest-dark .ph-prog-card { background: #0f172a; border-color: #1e293b; }
 
-      /* Gallery Grid & Lightbox */
       .ph-gallery-grid {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -1167,7 +1580,6 @@
     pub.partsById = {};
     pub.participants.forEach(p => { pub.partsById[String(p.id)] = p; });
 
-    // Strictly enforce Published (P) ONLY across the entire Public Portal
     const rawRes = Array.isArray(allResults) ? allResults : [];
     pub.allPublishedResults = rawRes.filter(r => isItemPublished(pub.itemsById[String(r.item_id)]));
     pub.wingPublishedResults = pub.allPublishedResults.filter(r => {
@@ -1318,9 +1730,6 @@
     return [...rows].sort((a, b) => posNum(a) - posNum(b) || (Number(b.points) || 0) - (Number(a.points) || 0));
   }
 
-  // -------------------------------------------------------------------------
-  // VIEWS
-  // -------------------------------------------------------------------------
   function renderOverview() {
     const standings = computeTeamStandings();
     const pubItems = getPublishedItemsChronological();
@@ -1535,7 +1944,7 @@
 
         <div class="ph-filters">
           <input id="phFeedSearch" class="ph-inp" type="text" value="${esc(ui.feedSearch)}"
-            placeholder="Search program, winner name, chest no, or team..." style="flex:1;min-width:200px;" />
+            placeholder="Search program, winner name, admission no, or team..." style="flex:1;min-width:200px;" />
           <select id="phFeedCat" class="ph-sel">
             <option value="">All Categories</option>
             ${pub.categories.map(c => `<option value="${esc(c.id)}" ${ui.feedCat === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
@@ -1716,7 +2125,7 @@
                       <td style="text-align:center;font-weight:900;font-size:15px;">${medals[idx] || ('#' + (idx + 1))}</td>
                       <td>
                         <div style="font-weight:800;">${esc(r.participant.name)}</div>
-                        <div style="font-size:11px;opacity:0.7;">Adm / Chest #${esc(getStudentCode(r.participant))}</div>
+                        <div style="font-size:11px;opacity:0.7;">Admission No #${esc(getStudentCode(r.participant))}</div>
                       </td>
                       <td>
                         <div style="font-weight:700;">${esc(r.team ? r.team.name : '-')}</div>
@@ -1780,7 +2189,7 @@
           <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;">
             <div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
-                <span class="ph-badge ph-b-blue">ID #${esc(code || '-')}</span>
+                <span class="ph-badge ph-b-blue">Adm No #${esc(code || '-')}</span>
                 ${team ? `<span class="ph-badge ph-b-purple">${esc(team.name)}</span>` : ''}
                 ${cat ? `<span class="ph-badge ph-b-slate">${esc(cat.name)}</span>` : ''}
                 ${topEntry ? `<span class="ph-badge ph-b-amber">🏆 Overall #${topEntry.overallRank} • Cat #${topEntry.catRank}</span>` : ''}
@@ -1863,7 +2272,7 @@
     } else if (q && matches.length === 0) {
       detailHtml = `<div style="margin-top:14px;padding:16px;border-radius:12px;background:#fef2f2;color:#b91c1c;font-weight:700;text-align:center;">No participant found matching "${esc(ui.profileQuery)}".</div>`;
     } else {
-      detailHtml = `<div style="margin-top:18px;text-align:center;padding:28px 12px;opacity:0.7;font-size:13px;">Enter a student's <strong>Admission No., Chest No., or Name</strong> above to view their live points, rank, registered programs &amp; verified QR pass.</div>`;
+      detailHtml = `<div style="margin-top:18px;text-align:center;padding:28px 12px;opacity:0.7;font-size:13px;">Enter a student's <strong>Admission No. or Name</strong> above to view their live points, rank, registered programs &amp; verified QR pass.</div>`;
     }
 
     return `
@@ -1873,7 +2282,7 @@
 
         <div class="ph-filters">
           <input id="phProfSearch" class="ph-inp" type="text" value="${esc(ui.profileQuery)}"
-            placeholder="Enter Chest No / Admission No (e.g. 101) or Student Name..." style="flex:1;min-width:220px;" />
+            placeholder="Enter Admission No (e.g. 1001) or Student Name..." style="flex:1;min-width:220px;" />
           <button type="button" id="phProfSearchBtn" class="ph-pill active" style="padding:9px 18px;">Search</button>
           ${selected ? `<button type="button" id="phProfClearBtn" class="ph-pill">Clear</button>` : ''}
         </div>
@@ -1999,7 +2408,6 @@
     `;
   }
 
-  // Modals: Program Result Popup & Photo Lightbox
   function openItemResultModal(itemId) {
     const it = pub.itemsById[String(itemId)];
     if (!it) return;
@@ -2072,9 +2480,6 @@
     draw();
   }
 
-  // -------------------------------------------------------------------------
-  // MOUNT & RENDER SHELL
-  // -------------------------------------------------------------------------
   function ensurePublicMount() {
     let root = document.getElementById('phAppRoot');
     if (root) return root;
@@ -2184,7 +2589,6 @@
       </div>
     `;
 
-    // Collapse / Expand Sidebar toggle
     document.getElementById('phToggleCollapse')?.addEventListener('click', () => {
       ui.collapsed = !ui.collapsed;
       try { localStorage.setItem('ph_sidebar_collapsed', ui.collapsed ? '1' : '0'); } catch (_) {}
@@ -2193,7 +2597,6 @@
 
     document.getElementById('phSbSyncBtn')?.addEventListener('click', () => loadPublicData());
 
-    // Bind navigation
     root.querySelectorAll('[data-ph-nav]').forEach(btn => {
       btn.onclick = () => {
         ui.tab = btn.dataset.phNav;
@@ -2205,16 +2608,13 @@
       btn.onclick = () => { ui.tab = btn.dataset.gotoTab; renderPublicHub(); };
     });
 
-    // Overview toggle
     root.querySelectorAll('[data-ov-view]').forEach(btn => {
       btn.onclick = () => { ui.overviewCatView = btn.dataset.ovView === 'category'; renderPublicHub(); };
     });
 
-    // Feed filters
     bindLiveInput('phFeedSearch', v => { ui.feedSearch = v; });
     document.getElementById('phFeedCat')?.addEventListener('change', e => { ui.feedCat = e.target.value; renderPublicHub(); });
 
-    // Program filters
     bindLiveInput('phProgSearch', v => { ui.progSearch = v; });
     document.getElementById('phProgCat')?.addEventListener('change', e => { ui.progCat = e.target.value; renderPublicHub(); });
     document.getElementById('phProgStage')?.addEventListener('change', e => { ui.progStage = e.target.value; renderPublicHub(); });
@@ -2224,11 +2624,9 @@
       el.onclick = () => openItemResultModal(el.dataset.viewItem);
     });
 
-    // Toppers filters
     document.getElementById('phTopCat')?.addEventListener('change', e => { ui.topCat = e.target.value; renderPublicHub(); });
     document.getElementById('phTopTeam')?.addEventListener('change', e => { ui.topTeam = e.target.value; renderPublicHub(); });
 
-    // Open student profile from anywhere
     root.querySelectorAll('[data-open-part]').forEach(el => {
       el.onclick = () => {
         ui.selectedParticipantId = el.dataset.openPart;
@@ -2240,7 +2638,6 @@
       };
     });
 
-    // Profile search controls
     const pInp = document.getElementById('phProfSearch');
     if (pInp) {
       pInp.addEventListener('keydown', e => {
@@ -2268,7 +2665,6 @@
       }
     });
 
-    // Gallery filters & lightbox
     root.querySelectorAll('[data-gal-tag]').forEach(btn => {
       btn.onclick = () => { ui.galleryTag = btn.dataset.galTag; renderPublicHub(); };
     });
@@ -2281,7 +2677,6 @@
       };
     });
 
-    // Schedule filters
     root.querySelectorAll('[data-sc-st]').forEach(btn => {
       btn.onclick = () => { ui.schedStatus = btn.dataset.scSt; renderPublicHub(); };
     });
