@@ -107,6 +107,7 @@ const db = window.supabase.createClient(
     'reg-access-control.js',
     'program-status.js',
     'admin-analytics.js',
+    'bulk-import.js',
     'bulk-items.js',
     'smart-registration.js',
     'public-hub.js',
