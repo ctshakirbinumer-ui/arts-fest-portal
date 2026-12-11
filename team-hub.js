@@ -1,8 +1,7 @@
-// team-hub.js - Full Team Leader Portal Sidebar & Features:
-// Program Registration, Admin-Controlled Item Registration (Song/Topic), Change Candidate,
-// Search, My Dashboard, View Other Teams (Published P Only) & Team Participants
+// team-hub.js - Full Team Leader Portal Sidebar & Features (Guaranteed Auto-Mount After Login)
 (function () {
-  if (!window.location.pathname.toLowerCase().includes('team-portal')) return;
+  const path = window.location.pathname.toLowerCase();
+  if (!path.includes('team') || path.includes('admin')) return;
 
   const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
   const isSports = activeWing === 'Sports';
@@ -219,10 +218,7 @@
         margin-top: 4px;
       }
 
-      .th-nav-list {
-        display: flex;
-        flex-direction: column;
-      }
+      .th-nav-list { display: flex; flex-direction: column; }
       html body button.th-nav-btn[type="button"] {
         width: 100%;
         border: none;
@@ -261,12 +257,7 @@
         -webkit-text-fill-color: #fda4af !important;
         border-bottom: none;
       }
-      .th-nav-ico {
-        font-size: 16px;
-        width: 22px;
-        text-align: center;
-        flex-shrink: 0;
-      }
+      .th-nav-ico { font-size: 16px; width: 22px; text-align: center; flex-shrink: 0; }
       .th-nav-badge {
         margin-left: auto;
         font-size: 10.5px;
@@ -297,9 +288,7 @@
           font-size: 12.5px;
           gap: 7px;
         }
-        html body button.th-nav-btn.active[type="button"] {
-          border-bottom-color: #38bdf8 !important;
-        }
+        html body button.th-nav-btn.active[type="button"] { border-bottom-color: #38bdf8 !important; }
         .th-nav-badge { display: none; }
       }
 
@@ -312,17 +301,8 @@
         margin-bottom: 16px;
         box-shadow: 0 10px 26px -14px rgba(15, 23, 42, 0.08);
       }
-      body.fest-dark .th-card {
-        background: #0f172a;
-        border-color: #1e293b;
-        color: #f8fafc;
-      }
-      .th-h2 {
-        margin: 0;
-        font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
-        font-size: 19px;
-        font-weight: 900;
-      }
+      body.fest-dark .th-card { background: #0f172a; border-color: #1e293b; color: #f8fafc; }
+      .th-h2 { margin: 0; font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif; font-size: 19px; font-weight: 900; }
       .th-sub { margin: 3px 0 0; font-size: 12.5px; opacity: 0.72; }
 
       .th-kpi-grid {
@@ -332,24 +312,13 @@
         margin-bottom: 16px;
       }
       @media (max-width: 760px) { .th-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-      .th-kpi {
-        padding: 15px 16px;
-        border-radius: 16px;
-        border: 1px solid #e2e8f0;
-        background: #ffffff;
-      }
+      .th-kpi { padding: 15px 16px; border-radius: 16px; border: 1px solid #e2e8f0; background: #ffffff; }
       body.fest-dark .th-kpi { background: #0f172a; border-color: #1e293b; }
       .th-kpi-lbl { font-size: 11px; font-weight: 800; text-transform: uppercase; opacity: 0.68; }
       .th-kpi-val { font-family: 'Outfit', sans-serif; font-size: 27px; font-weight: 900; margin-top: 4px; line-height: 1.1; }
       .th-kpi-sub { font-size: 11px; font-weight: 600; opacity: 0.72; margin-top: 4px; }
 
-      .th-filters {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin: 14px 0;
-        align-items: center;
-      }
+      .th-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; align-items: center; }
       .th-inp, .th-sel {
         border: 1.5px solid #cbd5e1 !important;
         border-radius: 10px !important;
@@ -433,10 +402,7 @@
         background: #f8fafc;
         margin-bottom: 10px;
       }
-      .th-item-reg-row.saved {
-        border-color: #a7f3d0;
-        background: #f0fdf4;
-      }
+      .th-item-reg-row.saved { border-color: #a7f3d0; background: #f0fdf4; }
       body.fest-dark .th-item-reg-row { background: rgba(30, 41, 59, 0.55); border-color: #334155; }
       body.fest-dark .th-item-reg-row.saved { background: rgba(6, 78, 59, 0.25); border-color: rgba(16, 185, 129, 0.45); }
 
@@ -464,37 +430,13 @@
   }
 
   function detectTeam() {
-    const savedId = sessionStorage.getItem('rac_active_team_id');
-    if (savedId && st.teamsById[savedId]) return st.teamsById[savedId];
-
-    const globals = [window.currentTeam, window.loggedTeam, window.activeTeam, window.team];
-    for (const g of globals) {
-      if (g && g.id && st.teamsById[String(g.id)]) return st.teamsById[String(g.id)];
-    }
-
-    for (const store of [sessionStorage, localStorage]) {
-      try {
-        for (let i = 0; i < store.length; i++) {
-          const val = store.getItem(store.key(i));
-          if (!val || val.length > 3000) continue;
-          if (st.teamsById[val]) return st.teamsById[val];
-          if (val.startsWith('{') && val.includes('"code"')) {
-            const obj = JSON.parse(val);
-            if (obj && obj.id && st.teamsById[String(obj.id)]) return st.teamsById[String(obj.id)];
-          }
-        }
-      } catch (_) {}
-    }
-
-    if (!isLoginScreenVisible() && st.teams.length > 0) {
-      const txt = (document.querySelector('header, nav, h1, h2')?.textContent || '').toUpperCase();
-      const found = st.teams.find(t =>
-        (t.name && txt.includes(String(t.name).toUpperCase())) ||
-        (t.code && new RegExp('\\b' + String(t.code).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b').test(txt))
-      );
+    if (isLoginScreenVisible()) return null;
+    if (typeof window.fpDetectActiveTeam === 'function') {
+      const found = window.fpDetectActiveTeam(st.teams);
       if (found) return found;
     }
-
+    const savedId = window.__FP_ACTIVE_TEAM_ID || sessionStorage.getItem('rac_active_team_id');
+    if (savedId && st.teamsById[String(savedId)]) return st.teamsById[String(savedId)];
     return st.team;
   }
 
@@ -546,7 +488,8 @@
       const detected = detectTeam();
       if (detected) {
         st.team = detected;
-        sessionStorage.setItem('rac_active_team_id', String(detected.id));
+        window.__FP_ACTIVE_TEAM_ID = String(detected.id);
+        try { sessionStorage.setItem('rac_active_team_id', String(detected.id)); } catch (_) {}
       }
 
       if (st.team && !isLoginScreenVisible()) {
@@ -573,8 +516,7 @@
   }
 
   function getMyRequiredItemRegs() {
-    const myRegs = getMyTeamRegistrations();
-    return myRegs.filter(r => {
+    return getMyTeamRegistrations().filter(r => {
       const it = st.itemsById[String(r.item_id)];
       return Boolean(it && it.requires_item_details);
     });
@@ -674,10 +616,8 @@
   }
 
   // =========================================================
-  // 4. VIEW RENDERERS FOR EACH SIDEBAR TAB
+  // 4. VIEW RENDERERS
   // =========================================================
-
-  // TAB 2: ITEM REGISTRATION (Strictly follows Admin's requires_item_details setup!)
   function renderItemRegistrationView() {
     const allMyRegs = getMyTeamRegistrations();
     const adminConfiguredCount = st.wingItems.filter(it => it.requires_item_details).length;
@@ -791,7 +731,6 @@
     `;
   }
 
-  // TAB 3: CHANGE CANDIDATE
   function renderChangeCandidateView() {
     const myRegs = getMyTeamRegistrations();
     const acc = getTeamAccess(st.team);
@@ -888,7 +827,7 @@
                         Select Replacement Student for "${esc(row.item.name)}":
                       </div>
                       <div style="display:grid;grid-template-columns:160px 1fr 1fr;gap:8px;margin-bottom:8px;">
-                        <input id="thSwapCode" type="text" class="th-inp" placeholder="New Adm / Chest No." />
+                        <input id="thSwapCode" type="text" class="th-inp" placeholder="New Admission No." />
                         <select id="thSwapSelect" class="th-sel">
                           <option value="">-- Or Pick Eligible Team Student (${eligibleStudents.length}) --</option>
                           ${eligibleStudents.map(p => {
@@ -948,7 +887,6 @@
     `;
   }
 
-  // TAB 4: SEARCH
   function renderSearchView() {
     const q = ui.searchQuery.trim().toLowerCase();
     const stuStats = computeStudentStats();
@@ -972,7 +910,7 @@
     return `
       <div class="th-card">
         <h2 class="th-h2">🔍 Search — ${esc(st.team.name)}</h2>
-        <p class="th-sub">Search any team candidate (by Adm No. / Chest No. / Name) or any ${activeWing} program</p>
+        <p class="th-sub">Search any team candidate (by Admission No. / Name) or any ${activeWing} program</p>
 
         <div class="th-filters">
           <input id="thGlobalSearch" class="th-inp" type="text" value="${esc(ui.searchQuery)}"
@@ -1074,7 +1012,6 @@
     `;
   }
 
-  // TAB 5: MY DASHBOARD
   function renderMyDashboardView() {
     const stuStats = computeStudentStats();
     const stuList = Object.values(stuStats);
@@ -1204,7 +1141,6 @@
     `;
   }
 
-  // TAB 6: VIEW OTHER TEAMS
   function renderViewOtherTeamsView() {
     const standings = computePublishedTeamStandings();
     const medals = ['🥇', '🥈', '🥉'];
@@ -1310,7 +1246,7 @@
   }
 
   // =========================================================
-  // 5. ACTIONS: PRINT ITEM LIST & SWAP CANDIDATE
+  // 5. PRINT ITEM LIST & SWAP CANDIDATE
   // =========================================================
   function printTeamItemList() {
     const source = ui.itemRegShowAll ? getMyTeamRegistrations() : getMyRequiredItemRegs();
@@ -1338,7 +1274,7 @@
         <p style="margin:4px 0 12px;font-size:12px;color:#475569;">Generated ${new Date().toLocaleString('en-IN')}</p>
         <table>
           <thead>
-            <tr><th>#</th><th>Code</th><th>Program</th><th>Category</th><th>Adm/Chest No</th><th>Candidate</th><th>Song / Poem / Topic</th><th>Details</th></tr>
+            <tr><th>#</th><th>Code</th><th>Program</th><th>Category</th><th>Admission No</th><th>Candidate</th><th>Song / Poem / Topic</th><th>Details</th></tr>
           </thead>
           <tbody>
             ${myRegs.map((x, i) => `
@@ -1363,11 +1299,11 @@
 
   function validateSwapCandidate(rawCode, reg) {
     const code = String(rawCode || '').trim().toLowerCase();
-    if (!code) return { ok: false, msg: 'Enter replacement student Admission / Chest No.' };
+    if (!code) return { ok: false, msg: 'Enter replacement student Admission No.' };
 
     const item = st.itemsById[String(reg.item_id)];
     const student = st.partsByCode[code];
-    if (!student) return { ok: false, msg: `❌ Admission / Chest No "${rawCode.trim()}" not found!` };
+    if (!student) return { ok: false, msg: `❌ Admission No "${rawCode.trim()}" not found!` };
     if (String(student.team_id) !== String(st.team.id)) {
       return { ok: false, msg: `🚫 ${student.name} belongs to another team!` };
     }
@@ -1461,18 +1397,38 @@
   }
 
   // =========================================================
-  // 6. MOUNT SIDEBAR SHELL
+  // 6. MOUNT SIDEBAR SHELL (Handles Flat & Nested Native Dashboards)
   // =========================================================
+  function collectNativeDashboardNodes() {
+    const skipIds = new Set(['festWingSwitcherBar', 'racTeamBanner', 'srTeamStudio', 'thAppRoot', 'toast']);
+    const collected = [];
+
+    Array.from(document.body.children).forEach(el => {
+      if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'HEADER') return;
+      if (skipIds.has(el.id)) return;
+
+      const hasPwd = Boolean(el.querySelector && el.querySelector('input[type="password"]'));
+      if (!hasPwd) {
+        collected.push(el);
+      } else {
+        // If an outer wrapper contains both login and dashboard, extract only the non-login siblings
+        Array.from(el.children).forEach(child => {
+          if (child.tagName === 'SCRIPT' || child.tagName === 'STYLE' || child.tagName === 'HEADER') return;
+          if (skipIds.has(child.id)) return;
+          if (child.querySelector && child.querySelector('input[type="password"]')) return;
+          collected.push(child);
+        });
+      }
+    });
+
+    return collected;
+  }
+
   function ensureShellStructure() {
     let root = document.getElementById('thAppRoot');
     if (root) return root;
 
-    const nativeNodes = Array.from(document.body.children).filter(el => {
-      if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'HEADER') return false;
-      if (['festWingSwitcherBar', 'racTeamBanner', 'srTeamStudio', 'thAppRoot'].includes(el.id)) return false;
-      if (el.querySelector && el.querySelector('input[type="password"]')) return false;
-      return true;
-    });
+    const nativeNodes = collectNativeDashboardNodes();
 
     root = document.createElement('div');
     root.id = 'thAppRoot';
@@ -1496,6 +1452,15 @@
     nativeNodes.forEach(n => nativeMount.appendChild(n));
 
     st.mounted = true;
+
+    // Wake up companion modules (smart-registration.js, schedule-manager.js, portal-explorer.js)
+    setTimeout(() => {
+      if (root) root.dataset.thReady = String(Date.now());
+    }, 180);
+    setTimeout(() => {
+      if (root) root.dataset.thReady = String(Date.now());
+    }, 650);
+
     return root;
   }
 
@@ -1614,7 +1579,6 @@
       btn.onclick = () => loadTeamHubData(false);
     });
 
-    // Item Registration bindings
     document.getElementById('thPrintItemListBtn')?.addEventListener('click', printTeamItemList);
     bindLiveInput('thItemRegSearch', v => { ui.itemRegSearch = v; });
     document.getElementById('thItemRegCat')?.addEventListener('change', e => { ui.itemRegCat = e.target.value; mountAndRenderHub(); });
@@ -1646,7 +1610,6 @@
       };
     });
 
-    // Change Candidate bindings
     bindLiveInput('thChgSearch', v => { ui.changeSearch = v; });
     document.getElementById('thChgCat')?.addEventListener('change', e => { ui.changeCat = e.target.value; mountAndRenderHub(); });
     document.getElementById('thChgEditChk')?.addEventListener('change', e => { ui.changeOnlyEditable = e.target.checked; mountAndRenderHub(); });
@@ -1699,13 +1662,11 @@
       };
     }
 
-    // Search bindings
     bindLiveInput('thGlobalSearch', v => { ui.searchQuery = v; });
     document.querySelectorAll('[data-smode]').forEach(btn => {
       btn.onclick = () => { ui.searchMode = btn.dataset.smode; mountAndRenderHub(); };
     });
 
-    // View Other Teams bindings
     document.querySelectorAll('[data-inspect-team]').forEach(btn => {
       btn.onclick = () => {
         ui.otherTeamSelectedId = btn.dataset.inspectTeam;
@@ -1719,12 +1680,34 @@
   }
 
   // =========================================================
-  // 7. BOOTSTRAP
+  // 7. BOOTSTRAP & RELIABLE POST-LOGIN ACTIVATION
   // =========================================================
+  function tryActivateTeamHub() {
+    if (st.mounted || isLoginScreenVisible()) return;
+    if (st.teams.length > 0) {
+      const found = detectTeam();
+      if (found) {
+        st.team = found;
+        window.__FP_ACTIVE_TEAM_ID = String(found.id);
+        try { sessionStorage.setItem('rac_active_team_id', String(found.id)); } catch (_) {}
+        mountAndRenderHub();
+        return;
+      }
+    }
+    loadTeamHubData(true);
+  }
+
   function boot() {
     injectStyles();
     loadTeamHubData(true);
 
+    // React immediately when config.js spy captures team login
+    window.addEventListener('fp:team-detected', () => {
+      setTimeout(tryActivateTeamHub, 120);
+      setTimeout(() => loadTeamHubData(true), 350);
+    });
+
+    // React to DOM changes when login screen hides and dashboard appears
     let timer = null;
     const obs = new MutationObserver(() => {
       if (st.mounted) {
@@ -1733,9 +1716,23 @@
       }
       if (isLoginScreenVisible()) return;
       clearTimeout(timer);
-      timer = setTimeout(() => loadTeamHubData(true), 250);
+      timer = setTimeout(tryActivateTeamHub, 180);
     });
-    if (document.body) obs.observe(document.body, { childList: true, subtree: true });
+    if (document.body) {
+      obs.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class', 'style']
+      });
+    }
+
+    // Short safety poll until mounted (stops automatically once mounted)
+    const poll = setInterval(() => {
+      if (st.mounted) { clearInterval(poll); return; }
+      if (!isLoginScreenVisible()) tryActivateTeamHub();
+    }, 600);
+    setTimeout(() => clearInterval(poll), 25000);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

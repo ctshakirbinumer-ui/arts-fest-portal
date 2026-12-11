@@ -1,18 +1,22 @@
 const SUPABASE_URL = 'https://djudjnrvlkbosvluksbe.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_TMnqiHGnZH1l6WIZ8uZ0BQ_zRbOK0_u';
 
-// Fresh Login on Direct Open / Refresh + Single-Sign-In Handoff from /portal to /admin
+// Fresh Login on Direct Open / Refresh + Single-Sign-In Handoff (/portal -> /admin & /team-portal)
+// + Early Team ID Detection Spy for Team Portal Modules
 const __fpPath = window.location.pathname.toLowerCase();
 const __isAdminPanel = __fpPath.includes('admin');
-const __isTeamPanel = __fpPath.includes('team-portal');
+const __isTeamPanel = __fpPath.includes('team') && !__isAdminPanel;
 const __isStaffPortal = __fpPath.includes('portal') && !__isTeamPanel;
 
 const __HANDOFF_KEY = '__fp_admin_handoff';
+const __TEAM_HANDOFF_KEY = '__fp_team_handoff';
 let __pendingAdminHandoff = null;
+let __pendingTeamHandoff = null;
 
 (function enforceFreshLogin() {
   if (!__isAdminPanel && !__isTeamPanel && !__isStaffPortal) return;
 
+  // 1. On /admin: consume one-time login handoff from /portal (30s single-use)
   if (__isAdminPanel) {
     try {
       const raw = sessionStorage.getItem(__HANDOFF_KEY);
@@ -33,11 +37,28 @@ let __pendingAdminHandoff = null;
     }
   }
 
+  // 2. On /team-portal: consume one-time Team Leader handoff from /portal (30s single-use)
+  if (__isTeamPanel) {
+    try {
+      const rawT = sessionStorage.getItem(__TEAM_HANDOFF_KEY);
+      sessionStorage.removeItem(__TEAM_HANDOFF_KEY);
+      if (rawT) {
+        const parsedT = JSON.parse(rawT);
+        if (parsedT && (Date.now() - Number(parsedT.ts || 0)) < 30000) {
+          __pendingTeamHandoff = parsedT;
+        }
+      }
+    } catch (_) {
+      __pendingTeamHandoff = null;
+    }
+  }
+
   const KEEP_KEYS = new Set([
     'fest_active_wing',
     'fest_dark_mode',
     'admin_sidebar_collapsed',
-    __HANDOFF_KEY
+    __HANDOFF_KEY,
+    __TEAM_HANDOFF_KEY
   ]);
 
   function clearSavedLogins(store) {
@@ -51,6 +72,8 @@ let __pendingAdminHandoff = null;
             toRemove.push(k);
           }
         } else if (__isTeamPanel) {
+          // If coming right from /portal team login handoff, keep the team's session keys for this one load
+          if (__pendingTeamHandoff) continue;
           if (!k.startsWith('sb-')) {
             toRemove.push(k);
           }
@@ -65,8 +88,17 @@ let __pendingAdminHandoff = null;
   clearSavedLogins(localStorage);
   clearSavedLogins(sessionStorage);
 
+  // Restore active team ID if handed off from /portal
+  if (__isTeamPanel && __pendingTeamHandoff && __pendingTeamHandoff.teamId) {
+    window.__FP_ACTIVE_TEAM_ID = String(__pendingTeamHandoff.teamId);
+    try { sessionStorage.setItem('rac_active_team_id', String(__pendingTeamHandoff.teamId)); } catch (_) {}
+  }
+
   if (__isStaffPortal) {
-    try { sessionStorage.removeItem(__HANDOFF_KEY); } catch (_) {}
+    try {
+      sessionStorage.removeItem(__HANDOFF_KEY);
+      sessionStorage.removeItem(__TEAM_HANDOFF_KEY);
+    } catch (_) {}
   }
 
   window.addEventListener('pageshow', function (e) {
@@ -74,7 +106,7 @@ let __pendingAdminHandoff = null;
   });
 
   function clearVisibleLoginFields() {
-    if (__pendingAdminHandoff) return;
+    if (__pendingAdminHandoff || __pendingTeamHandoff) return;
     document.querySelectorAll('input[type="password"]').forEach(function (pwd) {
       if (pwd.offsetParent === null) return;
       const box = pwd.closest('form') || (pwd.parentElement && pwd.parentElement.parentElement);
@@ -96,6 +128,195 @@ let __pendingAdminHandoff = null;
     clearVisibleLoginFields();
     setTimeout(clearVisibleLoginFields, 250);
   }
+})();
+
+// =========================================================================
+// EARLY TEAM DETECTION SPY (Guarantees Team Portal Modules Always Detect Login)
+// =========================================================================
+(function installTeamLoginSpy() {
+  if (!__isTeamPanel && !__isStaffPortal) return;
+
+  function markTeamDetected(teamId, teamCode) {
+    let changed = false;
+    if (teamId) {
+      const idStr = String(teamId).trim();
+      if (idStr && window.__FP_ACTIVE_TEAM_ID !== idStr) {
+        window.__FP_ACTIVE_TEAM_ID = idStr;
+        changed = true;
+      }
+      if (idStr) {
+        try { sessionStorage.setItem('rac_active_team_id', idStr); } catch (_) {}
+        if (__isStaffPortal) {
+          try {
+            sessionStorage.setItem(__TEAM_HANDOFF_KEY, JSON.stringify({ teamId: idStr, ts: Date.now() }));
+          } catch (_) {}
+        }
+      }
+    }
+    if (teamCode) {
+      window.__FP_LOGIN_TEAM_CODE = String(teamCode).trim();
+    }
+    if (changed) {
+      try {
+        window.dispatchEvent(new CustomEvent('fp:team-detected', { detail: { teamId: window.__FP_ACTIVE_TEAM_ID } }));
+      } catch (_) {}
+    }
+  }
+
+  // 1. Intercept Supabase REST requests to capture team_id=eq.<ID> or single-team login query
+  const origFetch = window.fetch.bind(window);
+  window.fetch = async function (input, init) {
+    const rawUrl = typeof input === 'string'
+      ? input
+      : (input instanceof URL ? input.toString() : (input && input.url ? input.url : ''));
+    const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+
+    if (rawUrl.includes('/rest/v1/')) {
+      const mTeam = rawUrl.match(/[?&]team_id=eq\.([^&]+)/i);
+      if (mTeam && mTeam[1]) {
+        markTeamDetected(decodeURIComponent(mTeam[1]));
+      }
+    }
+
+    const res = await origFetch(input, init);
+
+    if (res && res.ok && method === 'GET' && /\/rest\/v1\/teams\?/i.test(rawUrl)) {
+      const hasLoginFilter = /[?&](code|pin|leader_pin|id)=/i.test(rawUrl);
+      if (hasLoginFilter) {
+        try {
+          const data = await res.clone().json();
+          const row = Array.isArray(data) ? (data.length === 1 ? data[0] : null) : (data && data.id ? data : null);
+          if (row && row.id) {
+            markTeamDetected(row.id, row.code || row.name);
+          }
+        } catch (_) {}
+      }
+    }
+
+    return res;
+  };
+
+  // 2. Capture Team Code typed on login screen right before Submit/Click
+  function captureLoginInput() {
+    document.querySelectorAll('input[type="password"]').forEach(function (pwd) {
+      if (pwd.offsetParent === null) return;
+      const box = pwd.closest('form') || (pwd.parentElement && pwd.parentElement.parentElement) || document;
+      box.querySelectorAll('input[type="text"], input:not([type])').forEach(function (inp) {
+        const val = String(inp.value || '').trim();
+        if (val && val.length <= 40) {
+          window.__FP_LOGIN_TEAM_CODE = val;
+        }
+      });
+    });
+  }
+
+  document.addEventListener('submit', captureLoginInput, true);
+  document.addEventListener('click', function (e) {
+    if (e.target && e.target.closest('button')) captureLoginInput();
+  }, true);
+
+  // 3. Universal Team Resolver Helper used by team-hub.js & companion modules
+  window.fpDetectActiveTeam = function (teamsList) {
+    const list = Array.isArray(teamsList) ? teamsList : [];
+    if (!list.length) return null;
+
+    const byId = {};
+    list.forEach(function (t) { byId[String(t.id)] = t; });
+
+    // Never detect while login screen is visibly displayed
+    const pwd = document.querySelector('input[type="password"]');
+    if (pwd && pwd.offsetParent !== null) return null;
+
+    // Layer 1: Captured ID from fetch spy / handoff / sessionStorage
+    const directId = window.__FP_ACTIVE_TEAM_ID || sessionStorage.getItem('rac_active_team_id');
+    if (directId && byId[String(directId)]) {
+      markTeamDetected(directId);
+      return byId[String(directId)];
+    }
+
+    // Layer 2: Captured Team Code typed into login form
+    if (window.__FP_LOGIN_TEAM_CODE) {
+      const q = window.__FP_LOGIN_TEAM_CODE.toLowerCase();
+      const byCode = list.find(function (t) {
+        return String(t.code || '').trim().toLowerCase() === q ||
+               String(t.name || '').trim().toLowerCase() === q;
+      });
+      if (byCode) {
+        markTeamDetected(byCode.id, byCode.code);
+        return byCode;
+      }
+    }
+
+    // Layer 3: Global JS variables
+    const globals = [window.currentTeam, window.loggedTeam, window.activeTeam, window.team];
+    for (let i = 0; i < globals.length; i++) {
+      const g = globals[i];
+      if (g && g.id && byId[String(g.id)]) {
+        markTeamDetected(g.id, g.code);
+        return byId[String(g.id)];
+      }
+    }
+
+    // Layer 4: localStorage & sessionStorage scan
+    const stores = [sessionStorage, localStorage];
+    for (let s = 0; s < stores.length; s++) {
+      try {
+        for (let i = 0; i < stores[s].length; i++) {
+          const val = stores[s].getItem(stores[s].key(i));
+          if (!val || val.length > 4000) continue;
+          if (byId[val]) {
+            markTeamDetected(val);
+            return byId[val];
+          }
+          if (val.startsWith('{')) {
+            const obj = JSON.parse(val);
+            if (obj && obj.id && byId[String(obj.id)]) {
+              markTeamDetected(obj.id, obj.code);
+              return byId[String(obj.id)];
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    // Layer 5: Full visible page text scan (checks ALL headings/badges, longest team name first)
+    let pageText = '';
+    document.querySelectorAll('header, h1, h2, h3, [id*="team" i], [class*="team" i], nav').forEach(function (el) {
+      if (el.offsetParent === null || el.id === 'festWingSwitcherBar' || el.closest('#festWingSwitcherBar')) return;
+      pageText += ' ' + (el.textContent || '');
+    });
+    const upperHead = pageText.toUpperCase();
+    const sorted = list.slice().sort(function (a, b) {
+      return String(b.name || '').length - String(a.name || '').length;
+    });
+
+    for (let i = 0; i < sorted.length; i++) {
+      const t = sorted[i];
+      const nm = String(t.name || '').trim().toUpperCase();
+      const cd = String(t.code || '').trim().toUpperCase();
+      if (nm.length >= 2 && upperHead.includes(nm)) {
+        markTeamDetected(t.id, t.code);
+        return t;
+      }
+      if (cd.length >= 2 && new RegExp('(?:^|[^A-Z0-9])' + cd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:$|[^A-Z0-9])').test(upperHead)) {
+        markTeamDetected(t.id, t.code);
+        return t;
+      }
+    }
+
+    // Final fallback: scan visible body text
+    const bodyUpper = String((document.body && document.body.innerText) || '').toUpperCase();
+    for (let i = 0; i < sorted.length; i++) {
+      const t = sorted[i];
+      const nm = String(t.name || '').trim().toUpperCase();
+      if (nm.length >= 3 && bodyUpper.includes(nm)) {
+        markTeamDetected(t.id, t.code);
+        return t;
+      }
+    }
+
+    return null;
+  };
 })();
 
 const db = window.supabase.createClient(
