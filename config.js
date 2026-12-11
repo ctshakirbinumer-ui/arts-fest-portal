@@ -13,7 +13,6 @@ let __pendingAdminHandoff = null;
 (function enforceFreshLogin() {
   if (!__isAdminPanel && !__isTeamPanel && !__isStaffPortal) return;
 
-  // On /admin: consume one-time login handoff from /portal (valid for 30s, single use only)
   if (__isAdminPanel) {
     try {
       const raw = sessionStorage.getItem(__HANDOFF_KEY);
@@ -66,7 +65,6 @@ let __pendingAdminHandoff = null;
   clearSavedLogins(localStorage);
   clearSavedLogins(sessionStorage);
 
-  // Also clear any leftover handoff token when opening /portal directly
   if (__isStaffPortal) {
     try { sessionStorage.removeItem(__HANDOFF_KEY); } catch (_) {}
   }
@@ -114,7 +112,6 @@ const db = window.supabase.createClient(
     : undefined
 );
 
-// Wire One-Time /portal -> /admin Auth Handoff so Admin never has to log in twice
 (function setupPortalAdminHandoff() {
   if (!db || !db.auth) return;
 
@@ -132,7 +129,6 @@ const db = window.supabase.createClient(
     } catch (_) {}
   }
 
-  // On /portal: capture freshly signed-in session immediately before redirect to /admin
   if (__isStaffPortal) {
     const origSignIn = db.auth.signInWithPassword.bind(db.auth);
     db.auth.signInWithPassword = async function () {
@@ -150,7 +146,6 @@ const db = window.supabase.createClient(
     });
   }
 
-  // On /admin: restore the one-time handoff session before admin.html checks getSession()
   if (__isAdminPanel && __pendingAdminHandoff) {
     const handoffPromise = db.auth
       .setSession({
@@ -205,6 +200,7 @@ const db = window.supabase.createClient(
     'schedule-manager.js',
     'judging-manager.js',
     'results-studio.js',
+    'portal-explorer.js',
     'theme-contrast-fix.js'
   ];
 
