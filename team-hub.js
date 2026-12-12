@@ -1,20 +1,73 @@
-// team-hub.js - Full Team Leader Portal Sidebar & Features (Guaranteed Auto-Mount After Login)
+// team-hub.js - Soothing Edge-to-Edge Modern Glass Team Portal Sidebar (Zero-Flicker Native Schedule Tab)
+// + Complete Legacy Dashboard Cleanup & Full Team Leader Features
 (function () {
   const path = window.location.pathname.toLowerCase();
   if (!path.includes('team') || path.includes('admin')) return;
+
+  // Tell schedule-manager.js that team-hub.js owns the Schedule nav button natively (eliminates flicker!)
+  window.__TH_OWNS_SCHEDULE_NAV = true;
 
   const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
   const isSports = activeWing === 'Sports';
   const wingIcon = isSports ? '⚽' : '🎨';
 
   const NAV_ITEMS = [
-    { id: 'program-reg', label: 'Program Registration', icon: '📋' },
-    { id: 'item-reg', label: 'Item Registration', icon: '🎵' },
-    { id: 'change-cand', label: 'Change Candidate', icon: '⇄' },
-    { id: 'search', label: 'Search', icon: '🔍' },
-    { id: 'dashboard', label: 'My Dashboard', icon: '⏱️' },
-    { id: 'other-teams', label: 'View Other Teams', icon: '🌐' },
-    { id: 'participants', label: 'Team Participants', icon: '👥' }
+    {
+      id: 'program-reg',
+      label: 'Program Registration',
+      desc: 'Assign Candidates',
+      tint: 'indigo',
+      svg: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="18" height="4" rx="1"/><rect x="3" y="16" width="18" height="4" rx="1"/></svg>'
+    },
+    {
+      id: 'item-reg',
+      label: 'Item Registration',
+      desc: 'Song & Speech Topic',
+      tint: 'amber',
+      svg: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>'
+    },
+    {
+      id: 'change-cand',
+      label: 'Change Candidate',
+      desc: 'Swap / Replace',
+      tint: 'teal',
+      svg: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>'
+    },
+    {
+      id: 'search',
+      label: 'Search',
+      desc: 'Students & Programs',
+      tint: 'sky',
+      svg: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>'
+    },
+    {
+      id: 'dashboard',
+      label: 'My Dashboard',
+      desc: 'Team Summary',
+      tint: 'violet',
+      svg: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>'
+    },
+    {
+      id: 'other-teams',
+      label: 'View Other Teams',
+      desc: 'Live Standings',
+      tint: 'blue',
+      svg: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>'
+    },
+    {
+      id: 'participants',
+      label: 'Team Participants',
+      desc: 'Members & Alerts',
+      tint: 'emerald',
+      svg: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>'
+    },
+    {
+      id: 'schedule',
+      label: 'Schedule',
+      desc: 'Date-wise & PDF',
+      tint: 'rose',
+      svg: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></svg>'
+    }
   ];
 
   const st = {
@@ -28,6 +81,7 @@
     wingPublishedResults: [],
     adjustments: [],
     changeLogs: [],
+    scheduleCount: 0,
     teamsById: {},
     catsById: {},
     itemsById: {},
@@ -39,6 +93,7 @@
 
   const ui = {
     tab: 'program-reg',
+    collapsed: localStorage.getItem('th_sidebar_collapsed') === '1',
     itemRegCat: '',
     itemRegSearch: '',
     itemRegOnlyPending: false,
@@ -153,146 +208,410 @@
   }
 
   // =========================================================
-  // 1. STYLES
+  // 1. SOOTHING MODERN FROSTED GLASS STYLES (LIGHT & DARK)
   // =========================================================
   function injectStyles() {
     if (document.getElementById('thPortalStyles')) return;
     const style = document.createElement('style');
     style.id = 'thPortalStyles';
     style.textContent = `
+      /* Edge-to-Edge Full Width Layout — Clean & Airy */
       #thAppRoot {
-        max-width: 1380px;
-        margin: 14px auto 34px;
-        padding: 0 14px;
+        width: 100%;
+        max-width: 100%;
+        margin: 0;
+        padding: 0;
         font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
       }
       .th-shell {
-        display: grid;
-        grid-template-columns: 256px minmax(0, 1fr);
-        gap: 20px;
-        align-items: start;
-      }
-      @media (max-width: 880px) {
-        .th-shell { grid-template-columns: 1fr; gap: 14px; }
+        display: flex;
+        align-items: stretch;
+        width: 100%;
+        min-height: calc(100vh - 110px);
       }
 
-      .th-sidebar {
-        background: #1b2532;
-        border: 1px solid rgba(148, 163, 184, 0.16);
-        border-radius: 18px;
-        overflow: hidden;
-        position: sticky;
-        top: 62px;
-        box-shadow: 0 18px 40px -16px rgba(2, 6, 23, 0.48);
+      /* Permanently hide any old redundant legacy UI inside #thNativeMount */
+      #thNativeMount > :not(#peTeamParticipantsMount) {
+        display: none !important;
       }
+      [data-th-legacy-hidden="1"] {
+        display: none !important;
+      }
+
+      /* Calm, Eye-Pleasing Left Frosted Glass Sidebar */
+      .th-sidebar {
+        width: 274px;
+        flex-shrink: 0;
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.97) 0%, rgba(248, 250, 252, 0.99) 100%);
+        border-right: 1px solid rgba(203, 213, 225, 0.72);
+        box-shadow: 6px 0 28px -16px rgba(15, 23, 42, 0.08);
+        transition: width 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+        position: relative;
+        z-index: 25;
+      }
+      body.fest-dark .th-sidebar {
+        background: linear-gradient(180deg, rgba(15, 23, 42, 0.97) 0%, rgba(2, 6, 23, 0.99) 100%);
+        border-right: 1px solid rgba(51, 65, 85, 0.72);
+        box-shadow: 8px 0 32px -12px rgba(0, 0, 0, 0.55);
+      }
+      .th-sidebar.collapsed {
+        width: 82px;
+      }
+      .th-sidebar-inner {
+        position: sticky;
+        top: 56px;
+        max-height: calc(100vh - 60px);
+        overflow-y: auto;
+        padding: 16px 13px 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        scrollbar-width: thin;
+      }
+
+      /* Soothing Team Hero Card */
       .th-brand-box {
-        background: #151e29;
-        padding: 20px 16px 16px;
-        text-align: center;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        padding: 13px;
+        border-radius: 17px;
+        background: linear-gradient(135deg, rgba(238, 242, 255, 0.92) 0%, rgba(240, 249, 255, 0.85) 100%);
+        border: 1px solid rgba(165, 180, 252, 0.45);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      body[data-fest-wing="Sports"] .th-brand-box {
+        background: linear-gradient(135deg, rgba(236, 253, 245, 0.92) 0%, rgba(240, 253, 250, 0.88) 100%);
+        border-color: rgba(110, 231, 183, 0.5);
+      }
+      body.fest-dark .th-brand-box {
+        background: linear-gradient(135deg, rgba(49, 46, 129, 0.34) 0%, rgba(15, 23, 42, 0.75) 100%);
+        border-color: rgba(129, 140, 248, 0.30);
+      }
+      body.fest-dark[data-fest-wing="Sports"] .th-brand-box {
+        background: linear-gradient(135deg, rgba(6, 78, 59, 0.38) 0%, rgba(15, 23, 42, 0.75) 100%);
+        border-color: rgba(52, 211, 153, 0.30);
+      }
+      .th-brand-top {
+        display: flex;
+        align-items: center;
+        gap: 11px;
       }
       .th-team-avatar {
-        width: 58px;
-        height: 58px;
-        border-radius: 16px;
-        margin: 0 auto 10px;
-        background: rgba(56, 189, 248, 0.16);
-        border: 1.5px solid rgba(56, 189, 248, 0.35);
+        width: 44px;
+        height: 44px;
+        border-radius: 13px;
+        background: linear-gradient(135deg, #4f46e5, #7c3aed);
+        color: #ffffff;
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 28px;
+        font-family: 'Outfit', sans-serif;
+        font-size: 16px;
+        font-weight: 900;
+        letter-spacing: 0.03em;
+        flex-shrink: 0;
+        box-shadow: 0 8px 16px -6px rgba(79, 70, 229, 0.5);
+      }
+      body[data-fest-wing="Sports"] .th-team-avatar {
+        background: linear-gradient(135deg, #059669, #0d9488);
+        box-shadow: 0 8px 16px -6px rgba(5, 150, 105, 0.5);
       }
       .th-team-title {
         font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
-        font-size: 16.5px;
+        font-size: 15.5px;
         font-weight: 900;
-        color: #ffffff;
-        line-height: 1.25;
+        color: #0f172a;
+        line-height: 1.2;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
-      .th-team-name-hl { color: #facc15; }
+      body.fest-dark .th-team-title { color: #f8fafc; }
       .th-team-sub {
         font-size: 11px;
         font-weight: 700;
-        color: #94a3b8;
-        margin-top: 4px;
+        color: #475569;
+        margin-top: 2px;
       }
+      body.fest-dark .th-team-sub { color: #94a3b8; }
 
-      .th-nav-list { display: flex; flex-direction: column; }
-      html body button.th-nav-btn[type="button"] {
-        width: 100%;
-        border: none;
-        border-left: 3.5px solid transparent;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-        background-color: transparent !important;
+      html body button.th-collapse-btn[type="button"] {
+        margin-left: auto;
+        width: 28px;
+        height: 28px;
+        border-radius: 9px;
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        background-color: rgba(255, 255, 255, 0.88) !important;
+        color: #334155 !important;
+        -webkit-text-fill-color: #334155 !important;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: 900;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: all 0.15s ease;
+      }
+      body.fest-dark button.th-collapse-btn[type="button"] {
+        background-color: rgba(30, 41, 59, 0.88) !important;
         color: #e2e8f0 !important;
         -webkit-text-fill-color: #e2e8f0 !important;
+        border-color: rgba(148, 163, 184, 0.28);
+      }
+      html body button.th-collapse-btn[type="button"]:hover {
+        border-color: #4f46e5;
+        transform: scale(1.06);
+      }
+
+      .th-sb-section-lbl {
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+        color: #64748b;
+        padding: 0 8px;
+        margin-bottom: -4px;
+      }
+
+      /* Soothing Navigation Pills */
+      .th-nav-list {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      html body button.th-nav-btn[type="button"] {
+        width: 100%;
+        border: 1px solid transparent !important;
+        background-color: transparent !important;
+        color: #1e293b !important;
+        -webkit-text-fill-color: #1e293b !important;
         display: flex;
         align-items: center;
-        gap: 12px;
-        padding: 13px 16px;
+        gap: 11px;
+        padding: 8px 10px;
+        border-radius: 14px;
         font-size: 13.5px;
         font-weight: 700;
         cursor: pointer;
         text-align: left;
         white-space: nowrap;
-        transition: all 0.15s ease;
+        transition: all 0.16s cubic-bezier(0.4, 0, 0.2, 1);
+      }
+      body.fest-dark button.th-nav-btn[type="button"] {
+        color: #cbd5e1 !important;
+        -webkit-text-fill-color: #cbd5e1 !important;
       }
       html body button.th-nav-btn[type="button"]:hover {
-        background-color: rgba(255, 255, 255, 0.07) !important;
+        background-color: rgba(79, 70, 229, 0.065) !important;
+        border-color: rgba(99, 102, 241, 0.14) !important;
+        transform: translateX(3px);
+      }
+      body[data-fest-wing="Sports"] button.th-nav-btn[type="button"]:hover {
+        background-color: rgba(5, 150, 105, 0.075) !important;
+        border-color: rgba(16, 185, 129, 0.16) !important;
+      }
+      body.fest-dark button.th-nav-btn[type="button"]:hover {
+        background-color: rgba(255, 255, 255, 0.06) !important;
         color: #ffffff !important;
         -webkit-text-fill-color: #ffffff !important;
       }
+
+      /* Active Soft Gradient Pill */
       html body button.th-nav-btn.active[type="button"] {
-        background-color: #2b3b4e !important;
-        border-left-color: #38bdf8 !important;
+        background-color: #4f46e5 !important;
+        background-image: linear-gradient(135deg, #4f46e5 0%, #6366f1 60%, #7c3aed 100%) !important;
+        border-color: rgba(255, 255, 255, 0.15) !important;
         color: #ffffff !important;
         -webkit-text-fill-color: #ffffff !important;
+        box-shadow: 0 10px 22px -8px rgba(79, 70, 229, 0.55) !important;
+        transform: translateX(2px);
       }
       html body[data-fest-wing="Sports"] button.th-nav-btn.active[type="button"] {
-        border-left-color: #34d399 !important;
+        background-color: #059669 !important;
+        background-image: linear-gradient(135deg, #059669 0%, #0d9488 60%, #0284c7 100%) !important;
+        box-shadow: 0 10px 22px -8px rgba(5, 150, 105, 0.52) !important;
       }
-      html body button.th-nav-btn.logout[type="button"] {
-        color: #fda4af !important;
-        -webkit-text-fill-color: #fda4af !important;
-        border-bottom: none;
+
+      /* Pastel Squircle Icon Badges */
+      .th-nav-ico {
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        transition: all 0.16s ease;
       }
-      .th-nav-ico { font-size: 16px; width: 22px; text-align: center; flex-shrink: 0; }
+      .th-t-indigo  { background: #eef2ff; color: #4f46e5; }
+      .th-t-amber   { background: #fffbeb; color: #d97706; }
+      .th-t-teal    { background: #f0fdfa; color: #0d9488; }
+      .th-t-sky     { background: #f0f9ff; color: #0284c7; }
+      .th-t-violet  { background: #f5f3ff; color: #7c3aed; }
+      .th-t-blue    { background: #eff6ff; color: #2563eb; }
+      .th-t-emerald { background: #ecfdf5; color: #059669; }
+      .th-t-rose    { background: #fff1f2; color: #e11d48; }
+
+      body.fest-dark .th-t-indigo  { background: rgba(79, 70, 229, 0.22); color: #a5b4fc; }
+      body.fest-dark .th-t-amber   { background: rgba(217, 119, 6, 0.22); color: #fcd34d; }
+      body.fest-dark .th-t-teal    { background: rgba(13, 148, 136, 0.22); color: #5eead4; }
+      body.fest-dark .th-t-sky     { background: rgba(2, 132, 199, 0.22); color: #7dd3fc; }
+      body.fest-dark .th-t-violet  { background: rgba(124, 58, 237, 0.22); color: #d8b4fe; }
+      body.fest-dark .th-t-blue    { background: rgba(37, 99, 235, 0.22); color: #93c5fd; }
+      body.fest-dark .th-t-emerald { background: rgba(5, 150, 105, 0.22); color: #6ee7b7; }
+      body.fest-dark .th-t-rose    { background: rgba(225, 29, 72, 0.22); color: #fda4af; }
+
+      .th-nav-btn.active .th-nav-ico {
+        background: rgba(255, 255, 255, 0.22) !important;
+        color: #ffffff !important;
+      }
+
+      .th-nav-text {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        line-height: 1.2;
+      }
+      .th-nav-lbl { font-size: 13.5px; font-weight: 800; }
+      .th-nav-desc { font-size: 10.5px; font-weight: 600; opacity: 0.62; margin-top: 1px; }
+      .th-nav-btn.active .th-nav-desc {
+        opacity: 0.88;
+        color: #e0e7ff !important;
+        -webkit-text-fill-color: #e0e7ff !important;
+      }
+
       .th-nav-badge {
         margin-left: auto;
-        font-size: 10.5px;
+        font-size: 11px;
         font-weight: 800;
-        padding: 2px 7px;
+        padding: 2px 8px;
         border-radius: 999px;
-        background: rgba(255, 255, 255, 0.12);
-        color: #f8fafc !important;
-        -webkit-text-fill-color: #f8fafc !important;
+        background: rgba(148, 163, 184, 0.16);
+        color: #334155 !important;
+        -webkit-text-fill-color: #334155 !important;
+      }
+      body.fest-dark .th-nav-badge {
+        background: rgba(255, 255, 255, 0.10);
+        color: #cbd5e1 !important;
+        -webkit-text-fill-color: #cbd5e1 !important;
+      }
+      .th-nav-btn.active .th-nav-badge {
+        background: rgba(255, 255, 255, 0.22) !important;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
       }
       .th-nav-badge.warn {
-        background: #f59e0b !important;
-        color: #0f172a !important;
-        -webkit-text-fill-color: #0f172a !important;
+        background: #fef3c7 !important;
+        color: #b45309 !important;
+        -webkit-text-fill-color: #b45309 !important;
+        border: 1px solid #fcd34d;
       }
 
-      @media (max-width: 880px) {
-        .th-sidebar { position: sticky; top: 50px; z-index: 40; border-radius: 14px; }
-        .th-brand-box { padding: 10px 14px; display: flex; align-items: center; gap: 10px; text-align: left; }
-        .th-team-avatar { width: 36px; height: 36px; font-size: 18px; margin: 0; border-radius: 10px; }
-        .th-nav-list { flex-direction: row; overflow-x: auto; scrollbar-width: none; }
+      /* Calm Footer Logout */
+      .th-sb-footer {
+        margin-top: 4px;
+        padding-top: 10px;
+        border-top: 1px dashed rgba(148, 163, 184, 0.35);
+      }
+      html body button.th-nav-btn.logout[type="button"] {
+        background-color: rgba(255, 241, 242, 0.72) !important;
+        border-color: rgba(253, 164, 175, 0.45) !important;
+        color: #be123c !important;
+        -webkit-text-fill-color: #be123c !important;
+      }
+      html body button.th-nav-btn.logout[type="button"]:hover {
+        background-color: #ffe4e6 !important;
+        transform: translateX(2px);
+      }
+      body.fest-dark button.th-nav-btn.logout[type="button"] {
+        background-color: rgba(159, 18, 57, 0.22) !important;
+        border-color: rgba(251, 113, 133, 0.32) !important;
+        color: #fda4af !important;
+        -webkit-text-fill-color: #fda4af !important;
+      }
+
+      /* Collapsed Rail Mode */
+      .th-sidebar.collapsed .th-brand-info,
+      .th-sidebar.collapsed .th-sb-section-lbl,
+      .th-sidebar.collapsed .th-nav-text,
+      .th-sidebar.collapsed .th-nav-badge {
+        display: none !important;
+      }
+      .th-sidebar.collapsed .th-brand-box {
+        padding: 10px 6px;
+        align-items: center;
+      }
+      .th-sidebar.collapsed .th-brand-top {
+        flex-direction: column;
+        gap: 6px;
+      }
+      .th-sidebar.collapsed .th-collapse-btn { margin-left: 0; }
+      .th-sidebar.collapsed .th-nav-btn {
+        justify-content: center !important;
+        padding: 8px !important;
+      }
+
+      /* Mobile Horizontal Pill Dock */
+      @media (max-width: 900px) {
+        .th-shell { flex-direction: column; }
+        .th-sidebar, .th-sidebar.collapsed {
+          width: 100% !important;
+          border-right: none;
+          border-bottom: 1px solid rgba(203, 213, 225, 0.75);
+          position: sticky;
+          top: 50px;
+          z-index: 45;
+          box-shadow: 0 8px 20px -12px rgba(15, 23, 42, 0.12);
+        }
+        body.fest-dark .th-sidebar { border-bottom-color: rgba(51, 65, 85, 0.75); }
+        .th-sidebar-inner {
+          position: static;
+          max-height: none;
+          padding: 9px 10px;
+          gap: 8px;
+        }
+        .th-brand-box { padding: 8px 11px; flex-direction: row; align-items: center; }
+        .th-team-avatar { width: 34px; height: 34px; font-size: 13px; border-radius: 10px; }
+        .th-collapse-btn, .th-sb-section-lbl, .th-sb-footer { display: none !important; }
+        .th-nav-list {
+          flex-direction: row;
+          overflow-x: auto;
+          gap: 6px;
+          scrollbar-width: none;
+        }
         .th-nav-list::-webkit-scrollbar { display: none; }
         html body button.th-nav-btn[type="button"] {
-          width: auto;
-          border-left: none;
-          border-bottom: 3px solid transparent;
-          padding: 10px 13px;
-          font-size: 12.5px;
-          gap: 7px;
+          width: auto !important;
+          padding: 6px 12px 6px 7px !important;
+          border-radius: 999px !important;
+          gap: 7px !important;
+          transform: none !important;
+          background-color: rgba(241, 245, 249, 0.92) !important;
         }
-        html body button.th-nav-btn.active[type="button"] { border-bottom-color: #38bdf8 !important; }
-        .th-nav-badge { display: none; }
+        body.fest-dark button.th-nav-btn[type="button"] {
+          background-color: rgba(30, 41, 59, 0.85) !important;
+        }
+        .th-nav-ico { width: 26px; height: 26px; border-radius: 999px; }
+        .th-nav-ico svg { width: 14px; height: 14px; }
+        .th-nav-desc, .th-nav-badge { display: none !important; }
+        .th-nav-lbl { font-size: 12.5px; }
       }
 
-      .th-main { min-width: 0; }
+      /* Main Content Area */
+      .th-main {
+        flex: 1;
+        min-width: 0;
+        padding: 20px 24px 38px;
+      }
+      @media (max-width: 900px) {
+        .th-main { padding: 14px 12px 34px; }
+      }
+      .th-main-inner {
+        max-width: 1200px;
+        margin: 0 auto;
+      }
+
       .th-card {
         background: #ffffff;
         border: 1px solid #e2e8f0;
@@ -354,8 +673,8 @@
       }
       html body button.th-btn.primary[type="button"] {
         border: none !important;
-        background-color: #2563eb !important;
-        background-image: linear-gradient(135deg, #2563eb, #4f46e5) !important;
+        background-color: #4f46e5 !important;
+        background-image: linear-gradient(135deg, #4f46e5, #6d28d9) !important;
         color: #ffffff !important;
         -webkit-text-fill-color: #ffffff !important;
       }
@@ -444,7 +763,7 @@
     if (st.loading) return;
     st.loading = true;
     try {
-      const [teams, cats, items, parts, regs, results, adjs, logs] = await Promise.all([
+      const [teams, cats, items, parts, regs, results, adjs, logs, scheds, sFiles] = await Promise.all([
         restGet('teams?select=*&order=name.asc'),
         restGet('categories?select=*&order=name.asc'),
         restGet('items?select=*&wing=in.(Arts,Sports)&_all_wings=1&order=name.asc'),
@@ -452,7 +771,9 @@
         restGet('registrations?select=*&wing=in.(Arts,Sports)&_all_wings=1'),
         restGet(`results?select=*&wing=eq.${activeWing}`),
         restGet(`point_adjustments?select=*&wing=eq.${activeWing}`),
-        restGet(`candidate_changes?select=*&wing=eq.${activeWing}&order=created_at.desc`)
+        restGet(`candidate_changes?select=*&wing=eq.${activeWing}&order=created_at.desc`),
+        restGet(`stage_schedules?select=id&wing=eq.${activeWing}`),
+        restGet(`schedule_files?select=id&wing=eq.${activeWing}`)
       ]);
 
       st.teams = Array.isArray(teams) ? teams : [];
@@ -463,6 +784,7 @@
       st.allRegistrations = Array.isArray(regs) ? regs : [];
       st.adjustments = Array.isArray(adjs) ? adjs : [];
       st.changeLogs = Array.isArray(logs) ? logs : [];
+      st.scheduleCount = (Array.isArray(scheds) ? scheds.length : 0) + (Array.isArray(sFiles) ? sFiles.length : 0);
 
       st.teamsById = {};
       st.teams.forEach(t => { st.teamsById[String(t.id)] = t; });
@@ -1397,49 +1719,81 @@
   }
 
   // =========================================================
-  // 6. MOUNT SIDEBAR SHELL (Handles Flat & Nested Native Dashboards)
+  // 6. LEGACY CLEANUP & SHELL MOUNTING
   // =========================================================
-  function collectNativeDashboardNodes() {
-    const skipIds = new Set(['festWingSwitcherBar', 'racTeamBanner', 'srTeamStudio', 'thAppRoot', 'toast']);
-    const collected = [];
+  function hideAllLegacyTeamUI() {
+    const appRoot = document.getElementById('thAppRoot');
+    if (!appRoot || isLoginScreenVisible()) return;
 
+    const safeIds = new Set([
+      'festWingSwitcherBar', 'thAppRoot', 'racTeamBanner', 'srTeamStudio',
+      'toast', 'peStudentModal', 'peEmailModal'
+    ]);
+
+    // 1. Hide top-level non-app siblings (except header, switcher bar, scripts, styles, active modals)
     Array.from(document.body.children).forEach(el => {
       if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'HEADER') return;
-      if (skipIds.has(el.id)) return;
+      if (safeIds.has(el.id)) return;
+      if (el.classList && (el.classList.contains('pe-modal-bg') || el.classList.contains('ms-modal'))) return;
 
       const hasPwd = Boolean(el.querySelector && el.querySelector('input[type="password"]'));
       if (!hasPwd) {
-        collected.push(el);
+        el.setAttribute('data-th-legacy-hidden', '1');
       } else {
-        // If an outer wrapper contains both login and dashboard, extract only the non-login siblings
-        Array.from(el.children).forEach(child => {
-          if (child.tagName === 'SCRIPT' || child.tagName === 'STYLE' || child.tagName === 'HEADER') return;
-          if (skipIds.has(child.id)) return;
-          if (child.querySelector && child.querySelector('input[type="password"]')) return;
-          collected.push(child);
-        });
+        // Inside any wrapper that holds the hidden login form, hide every sibling section that is NOT the login form
+        const pwd = el.querySelector('input[type="password"]');
+        let cur = pwd;
+        while (cur && cur.parentElement && cur !== el) {
+          Array.from(cur.parentElement.children).forEach(sib => {
+            if (sib === cur || sib.contains(appRoot) || sib === appRoot) return;
+            if (sib.tagName === 'HEADER' || sib.tagName === 'SCRIPT' || sib.tagName === 'STYLE') return;
+            if (safeIds.has(sib.id)) return;
+            sib.setAttribute('data-th-legacy-hidden', '1');
+          });
+          cur = cur.parentElement;
+        }
       }
     });
 
-    return collected;
+    // 2. Also target any stray legacy block containing old tabs/cards outside #thAppRoot
+    document.querySelectorAll('main, section, div').forEach(el => {
+      if (el.closest('#thAppRoot') || el.contains(appRoot) || el.tagName === 'HEADER') return;
+      if (el.hasAttribute('data-th-legacy-hidden')) return;
+      if (el.querySelector && el.querySelector('input[type="password"]')) return;
+      const txt = el.textContent || '';
+      if ((/MY PARTICIPANTS/i.test(txt) && /TEAM POINTS/i.test(txt)) ||
+          (/Add Team Participants/i.test(txt) && /Select Category/i.test(txt))) {
+        let top = el;
+        while (top.parentElement && top.parentElement !== document.body &&
+               !top.parentElement.contains(appRoot) &&
+               !top.parentElement.querySelector('input[type="password"]')) {
+          top = top.parentElement;
+        }
+        top.setAttribute('data-th-legacy-hidden', '1');
+      }
+    });
   }
 
   function ensureShellStructure() {
     let root = document.getElementById('thAppRoot');
-    if (root) return root;
-
-    const nativeNodes = collectNativeDashboardNodes();
+    if (root) {
+      hideAllLegacyTeamUI();
+      return root;
+    }
 
     root = document.createElement('div');
     root.id = 'thAppRoot';
     root.innerHTML = `
       <div class="th-shell">
-        <aside class="th-sidebar" id="thSidebar"></aside>
+        <aside class="th-sidebar ${ui.collapsed ? 'collapsed' : ''}" id="thSidebar"></aside>
         <div class="th-main">
-          <div id="thBannerSlot"></div>
-          <div id="thProgRegMount"></div>
-          <div id="thDynamicView"></div>
-          <div id="thNativeMount" style="display:none;"></div>
+          <div class="th-main-inner">
+            <div id="thBannerSlot"></div>
+            <div id="thProgRegMount"></div>
+            <div id="thDynamicView"></div>
+            <div id="thNativeMount" style="display:none;"></div>
+            <div id="smTeamScheduleMount" style="display:none;"></div>
+          </div>
         </div>
       </div>
     `;
@@ -1448,18 +1802,17 @@
     if (header && header.parentNode) header.parentNode.insertBefore(root, header.nextSibling);
     else document.body.appendChild(root);
 
-    const nativeMount = document.getElementById('thNativeMount');
-    nativeNodes.forEach(n => nativeMount.appendChild(n));
-
     st.mounted = true;
+    hideAllLegacyTeamUI();
 
-    // Wake up companion modules (smart-registration.js, schedule-manager.js, portal-explorer.js)
     setTimeout(() => {
+      hideAllLegacyTeamUI();
       if (root) root.dataset.thReady = String(Date.now());
     }, 180);
     setTimeout(() => {
+      hideAllLegacyTeamUI();
       if (root) root.dataset.thReady = String(Date.now());
-    }, 650);
+    }, 700);
 
     return root;
   }
@@ -1482,52 +1835,90 @@
     if (!st.team || isLoginScreenVisible()) return;
     ensureShellStructure();
     adoptSharedWidgets();
+    hideAllLegacyTeamUI();
 
     const sidebar = document.getElementById('thSidebar');
     const progMount = document.getElementById('thProgRegMount');
     const dynView = document.getElementById('thDynamicView');
     const nativeMount = document.getElementById('thNativeMount');
+    const schedMount = document.getElementById('smTeamScheduleMount');
+
+    sidebar.className = 'th-sidebar' + (ui.collapsed ? ' collapsed' : '');
 
     const myRegsCount = getMyTeamRegistrations().length;
     const myStusCount = getMyTeamStudents().length;
     const reqRegs = getMyRequiredItemRegs();
     const pendingReq = reqRegs.filter(r => !String(r.item_title || '').trim()).length;
+    const liveSchedCount = typeof window.__SM_SCHEDULE_COUNT === 'number'
+      ? window.__SM_SCHEDULE_COUNT
+      : st.scheduleCount;
 
     const badges = {
       'program-reg': { val: myRegsCount, warn: false },
       'item-reg': pendingReq > 0 ? { val: `${pendingReq}!`, warn: true } : (reqRegs.length > 0 ? { val: reqRegs.length, warn: false } : null),
-      'participants': { val: myStusCount, warn: false }
+      'participants': { val: myStusCount, warn: false },
+      'schedule': { val: liveSchedCount, warn: false, id: 'smTeamNavCount' }
     };
 
+    const avatarCode = String(st.team.code || st.team.name || 'TM').trim().slice(0, 3).toUpperCase();
+
     sidebar.innerHTML = `
-      <div class="th-brand-box">
-        <div class="th-team-avatar">👥</div>
-        <div>
-          <div class="th-team-title">Team: <span class="th-team-name-hl">${esc(st.team.name)}</span></div>
-          <div class="th-team-sub">${wingIcon} ${activeWing} Mode • Code: ${esc(st.team.code || '-')}</div>
+      <div class="th-sidebar-inner">
+        <div class="th-brand-box">
+          <div class="th-brand-top">
+            <div class="th-team-avatar">${esc(avatarCode)}</div>
+            <div class="th-brand-info" style="min-width:0;flex:1;">
+              <div class="th-team-title">${esc(st.team.name)}</div>
+              <div class="th-team-sub">${wingIcon} ${activeWing} • Code: ${esc(st.team.code || '-')}</div>
+            </div>
+            <button type="button" id="thToggleCollapse" class="th-collapse-btn" title="${ui.collapsed ? 'Expand Menu' : 'Collapse Menu'}">
+              ${ui.collapsed ? '»' : '«'}
+            </button>
+          </div>
+        </div>
+
+        <div class="th-sb-section-lbl">Team Menu</div>
+        <nav class="th-nav-list" aria-label="Team Portal Menu">
+          ${NAV_ITEMS.map(item => {
+            const b = badges[item.id];
+            const btnId = item.id === 'schedule' ? 'id="smTeamNavBtn"' : '';
+            return `
+              <button type="button" ${btnId} class="th-nav-btn ${ui.tab === item.id ? 'active' : ''}" data-th-nav="${item.id}" title="${item.label}">
+                <span class="th-nav-ico th-t-${item.tint}">${item.svg}</span>
+                <span class="th-nav-text">
+                  <span class="th-nav-lbl">${item.label}</span>
+                  <span class="th-nav-desc">${item.desc}</span>
+                </span>
+                ${b ? `<span ${b.id ? `id="${b.id}"` : ''} class="th-nav-badge ${b.warn ? 'warn' : ''}">${b.val}</span>` : ''}
+              </button>
+            `;
+          }).join('')}
+        </nav>
+
+        <div class="th-sb-footer">
+          <button type="button" class="th-nav-btn logout" id="thLogoutBtn" title="Sign Out">
+            <span class="th-nav-ico th-t-rose">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            </span>
+            <span class="th-nav-text">
+              <span class="th-nav-lbl">Logout</span>
+              <span class="th-nav-desc">Sign out safely</span>
+            </span>
+          </button>
         </div>
       </div>
-      <nav class="th-nav-list" aria-label="Team Portal Menu">
-        ${NAV_ITEMS.map(item => {
-          const b = badges[item.id];
-          return `
-            <button type="button" class="th-nav-btn ${ui.tab === item.id ? 'active' : ''}" data-th-nav="${item.id}">
-              <span class="th-nav-ico">${item.icon}</span>
-              <span>${item.label}</span>
-              ${b ? `<span class="th-nav-badge ${b.warn ? 'warn' : ''}">${b.val}</span>` : ''}
-            </button>
-          `;
-        }).join('')}
-        <button type="button" class="th-nav-btn logout" id="thLogoutBtn">
-          <span class="th-nav-ico">🚪</span>
-          <span>Logout</span>
-        </button>
-      </nav>
     `;
 
     progMount.style.display = ui.tab === 'program-reg' ? 'block' : 'none';
     nativeMount.style.display = ui.tab === 'participants' ? 'block' : 'none';
-    dynView.style.display = (ui.tab !== 'program-reg' && ui.tab !== 'participants') ? 'block' : 'none';
+    if (schedMount) schedMount.style.display = ui.tab === 'schedule' ? 'block' : 'none';
+    dynView.style.display = (!['program-reg', 'participants', 'schedule'].includes(ui.tab)) ? 'block' : 'none';
+
+    if (ui.tab === 'schedule') {
+      if (typeof window.smOpenTeamSchedule === 'function') window.smOpenTeamSchedule();
+    } else {
+      if (typeof window.smCloseTeamSchedule === 'function') window.smCloseTeamSchedule();
+    }
 
     if (ui.tab === 'item-reg') dynView.innerHTML = renderItemRegistrationView();
     else if (ui.tab === 'change-cand') dynView.innerHTML = renderChangeCandidateView();
@@ -1554,6 +1945,12 @@
   }
 
   function bindHubEvents() {
+    document.getElementById('thToggleCollapse')?.addEventListener('click', () => {
+      ui.collapsed = !ui.collapsed;
+      try { localStorage.setItem('th_sidebar_collapsed', ui.collapsed ? '1' : '0'); } catch (_) {}
+      mountAndRenderHub();
+    });
+
     document.querySelectorAll('[data-th-nav]').forEach(btn => {
       btn.onclick = () => {
         ui.tab = btn.dataset.thNav;
@@ -1701,17 +2098,16 @@
     injectStyles();
     loadTeamHubData(true);
 
-    // React immediately when config.js spy captures team login
     window.addEventListener('fp:team-detected', () => {
       setTimeout(tryActivateTeamHub, 120);
       setTimeout(() => loadTeamHubData(true), 350);
     });
 
-    // React to DOM changes when login screen hides and dashboard appears
     let timer = null;
     const obs = new MutationObserver(() => {
       if (st.mounted) {
         adoptSharedWidgets();
+        hideAllLegacyTeamUI();
         return;
       }
       if (isLoginScreenVisible()) return;
@@ -1727,7 +2123,6 @@
       });
     }
 
-    // Short safety poll until mounted (stops automatically once mounted)
     const poll = setInterval(() => {
       if (st.mounted) { clearInterval(poll); return; }
       if (!isLoginScreenVisible()) tryActivateTeamHub();

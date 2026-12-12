@@ -1,9 +1,9 @@
 // schedule-manager.js - Admin PDF/Excel Schedule Upload, Bulk Excel Import, Multi-Filters,
-// and Team Portal Date-wise Schedule View with PDF & Excel Downloads
+// and Zero-Flicker Team Portal Date-wise Schedule View with PDF & Excel Downloads
 (function () {
   const path = window.location.pathname.toLowerCase();
   const isAdmin = path.includes('admin');
-  const isTeamPortal = path.includes('team-portal');
+  const isTeamPortal = path.includes('team') && !isAdmin;
   if (!isAdmin && !isTeamPortal) return;
 
   const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
@@ -72,7 +72,6 @@
     return window.XLSX;
   }
 
-  // Reliable binary Blob download for uploaded PDF & Excel files
   function downloadDataUrl(dataUrl, fileName) {
     try {
       const parts = String(dataUrl || '').split(',');
@@ -105,13 +104,12 @@
   }
 
   // =========================================================
-  // 1. SMART DATE & TIME PARSERS (Chronological Date-wise Sorting)
+  // 1. SMART DATE & TIME PARSERS
   // =========================================================
   function normalizeDateInfo(rawDate) {
     const raw = String(rawDate || '').trim();
     if (!raw) return { key: '__tba__', label: 'Date TBA', sort: 9e15, raw: '' };
 
-    // 1. ISO format YYYY-MM-DD
     const isoM = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
     if (isoM) {
       const d = new Date(Number(isoM[1]), Number(isoM[2]) - 1, Number(isoM[3]));
@@ -123,7 +121,6 @@
       }
     }
 
-    // 2. DD/MM/YYYY or DD-MM-YYYY
     const dmyM = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
     if (dmyM) {
       const yr = dmyM[3].length === 2 ? 2000 + Number(dmyM[3]) : Number(dmyM[3]);
@@ -137,23 +134,17 @@
       }
     }
 
-    // 3. Natural month name (e.g. "Dec 15", "15 Dec 2026", "Day 1 / Dec 15")
     const monM = raw.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:[,\s]+(\d{4}))?|\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:[,\s]+(\d{4}))?/i);
     if (monM) {
       const parseStr = monM[1]
         ? `${monM[1]} ${monM[2]}, ${monM[3] || new Date().getFullYear()}`
         : `${monM[5]} ${monM[4]}, ${monM[6] || new Date().getFullYear()}`;
       const ts = Date.parse(parseStr);
-      if (!isNaN(ts)) {
-        return { key: raw.toLowerCase(), label: raw, sort: ts, raw };
-      }
+      if (!isNaN(ts)) return { key: raw.toLowerCase(), label: raw, sort: ts, raw };
     }
 
-    // 4. Day N (e.g. "Day 1", "Day 2")
     const dayM = raw.match(/day\s*(\d+)/i);
-    if (dayM) {
-      return { key: raw.toLowerCase(), label: raw, sort: 5e15 + Number(dayM[1]), raw };
-    }
+    if (dayM) return { key: raw.toLowerCase(), label: raw, sort: 5e15 + Number(dayM[1]), raw };
 
     return { key: raw.toLowerCase(), label: raw, sort: 8e15, raw };
   }
@@ -172,7 +163,7 @@
   }
 
   // =========================================================
-  // 2. NETWORK HELPERS & AUTO-SYNC INTERCEPTOR
+  // 2. NETWORK HELPERS & AUTO-SYNC
   // =========================================================
   const prevFetch = window.fetch.bind(window);
 
@@ -207,7 +198,7 @@
   };
 
   // =========================================================
-  // 3. STYLES (Light & Dark Mode + Tailwind Button Protection)
+  // 3. STYLES
   // =========================================================
   function injectStyles() {
     if (document.getElementById('smManagerStyles')) return;
@@ -236,12 +227,7 @@
         gap: 10px;
         margin-bottom: 14px;
       }
-      .sm-title {
-        margin: 0;
-        font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
-        font-size: 18px;
-        font-weight: 900;
-      }
+      .sm-title { margin: 0; font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif; font-size: 18px; font-weight: 900; }
       .sm-sub { margin: 2px 0 0; font-size: 12px; opacity: 0.74; font-weight: 500; }
 
       .sm-two-col {
@@ -250,19 +236,14 @@
         gap: 14px;
         margin-bottom: 16px;
       }
-      @media (max-width: 900px) {
-        .sm-two-col { grid-template-columns: 1fr; }
-      }
+      @media (max-width: 900px) { .sm-two-col { grid-template-columns: 1fr; } }
       .sm-subcard {
         padding: 15px 16px;
         border-radius: 16px;
         border: 1.5px dashed #cbd5e1;
         background: #f8fafc;
       }
-      body.fest-dark .sm-subcard {
-        background: rgba(30, 41, 59, 0.55);
-        border-color: #475569;
-      }
+      body.fest-dark .sm-subcard { background: rgba(30, 41, 59, 0.55); border-color: #475569; }
 
       .sm-form-grid {
         display: grid;
@@ -348,13 +329,7 @@
       }
       html body button.sm-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
-      /* Date Selector Pills */
-      .sm-date-pills {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 7px;
-        margin-bottom: 12px;
-      }
+      .sm-date-pills { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 12px; }
       html body button.sm-date-pill[type="button"] {
         border: 1.5px solid #cbd5e1 !important;
         background-color: #ffffff !important;
@@ -384,7 +359,6 @@
         background-image: linear-gradient(135deg, #059669, #0d9488) !important;
       }
 
-      /* Filter Bar */
       .sm-filters {
         display: flex;
         flex-wrap: wrap;
@@ -396,12 +370,8 @@
         margin-bottom: 16px;
         align-items: center;
       }
-      body.fest-dark .sm-filters {
-        background: rgba(30, 41, 59, 0.55);
-        border-color: #334155;
-      }
+      body.fest-dark .sm-filters { background: rgba(30, 41, 59, 0.55); border-color: #334155; }
 
-      /* Uploaded Schedule Files Grid */
       .sm-files-grid {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
@@ -417,12 +387,8 @@
         flex-direction: column;
         gap: 8px;
       }
-      body.fest-dark .sm-file-card {
-        background: #1e293b;
-        border-color: #334155;
-      }
+      body.fest-dark .sm-file-card { background: #1e293b; border-color: #334155; }
 
-      /* Date Group Section */
       .sm-date-group {
         margin-bottom: 18px;
         border: 1.5px solid #e2e8f0;
@@ -430,10 +396,7 @@
         overflow: hidden;
         background: #ffffff;
       }
-      body.fest-dark .sm-date-group {
-        background: #0f172a;
-        border-color: #334155;
-      }
+      body.fest-dark .sm-date-group { background: #0f172a; border-color: #334155; }
       .sm-date-banner {
         padding: 11px 16px;
         background: linear-gradient(90deg, #eef2ff, #f8fafc);
@@ -444,9 +407,7 @@
         justify-content: space-between;
         gap: 8px;
       }
-      body[data-fest-wing="Sports"] .sm-date-banner {
-        background: linear-gradient(90deg, #ecfdf5, #f8fafc);
-      }
+      body[data-fest-wing="Sports"] .sm-date-banner { background: linear-gradient(90deg, #ecfdf5, #f8fafc); }
       body.fest-dark .sm-date-banner {
         background: linear-gradient(90deg, rgba(49, 46, 129, 0.45), rgba(15, 23, 42, 0.9));
         border-color: #334155;
@@ -467,11 +428,7 @@
         border-bottom: 1px solid #e2e8f0;
         white-space: nowrap;
       }
-      .sm-table td {
-        padding: 10px 12px;
-        border-bottom: 1px solid #f1f5f9;
-        vertical-align: middle;
-      }
+      .sm-table td { padding: 10px 12px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
       body.fest-dark .sm-table th { background: #1e293b; border-color: #334155; }
       body.fest-dark .sm-table td { border-color: rgba(51, 65, 85, 0.5); }
 
@@ -494,7 +451,6 @@
       .sm-b-slate { background: #f1f5f9; color: #475569; }
       body.fest-dark .sm-b-slate { background: #1e293b; color: #cbd5e1; }
 
-      /* Bulk Import Preview Modal */
       .sm-modal-bg {
         position: fixed;
         inset: 0;
@@ -519,11 +475,7 @@
         overflow: hidden;
         box-shadow: 0 28px 64px rgba(0, 0, 0, 0.48);
       }
-      body.fest-dark .sm-modal-box {
-        background: #0f172a;
-        color: #f8fafc;
-        border: 1px solid #334155;
-      }
+      body.fest-dark .sm-modal-box { background: #0f172a; color: #f8fafc; border: 1px solid #334155; }
     `;
     document.head.appendChild(style);
   }
@@ -537,13 +489,13 @@
   }
 
   function detectActiveTeam() {
-    if (!isTeamPortal) return null;
-    const saved = sessionStorage.getItem('rac_active_team_id');
-    if (saved && st.teamsById[saved]) return st.teamsById[saved];
-    const globals = [window.currentTeam, window.loggedTeam, window.activeTeam, window.team];
-    for (const g of globals) {
-      if (g && g.id && st.teamsById[String(g.id)]) return st.teamsById[String(g.id)];
+    if (!isTeamPortal || isTeamLoginVisible()) return null;
+    if (typeof window.fpDetectActiveTeam === 'function') {
+      const found = window.fpDetectActiveTeam(st.teams);
+      if (found) return found;
     }
+    const saved = window.__FP_ACTIVE_TEAM_ID || sessionStorage.getItem('rac_active_team_id');
+    if (saved && st.teamsById[String(saved)]) return st.teamsById[String(saved)];
     return st.activeTeam;
   }
 
@@ -580,9 +532,11 @@
       st.partsById = {};
       st.participants.forEach(p => { st.partsById[String(p.id)] = p; });
 
+      window.__SM_SCHEDULE_COUNT = st.schedules.length + st.files.length;
+
       if (isTeamPortal) {
         st.activeTeam = detectActiveTeam();
-        ensureTeamSidebarNav();
+        updateTeamScheduleBadge();
         if (st.teamTabActive) renderTeamScheduleView();
       }
       if (isAdmin) {
@@ -595,7 +549,7 @@
   }
 
   // =========================================================
-  // 5. ENRICH, FILTER & GROUP SCHEDULES BY DATE
+  // 5. ENRICH, FILTER & GROUP BY DATE
   // =========================================================
   function getEnrichedSchedules() {
     const teamId = st.activeTeam ? String(st.activeTeam.id) : '';
@@ -635,14 +589,12 @@
   function getFilteredAndGroupedSchedules() {
     const all = getEnrichedSchedules();
 
-    // Collect distinct dates & stages for filter dropdowns/pills
     const dateMap = new Map();
     const stageSet = new Set();
     all.forEach(r => {
       if (!dateMap.has(r.dateInfo.key)) dateMap.set(r.dateInfo.key, r.dateInfo);
       stageSet.add(r.stage);
     });
-    // Also include dates from uploaded PDF/Excel files so date pills cover uploaded files too!
     st.files.forEach(f => {
       if (f.schedule_date) {
         const dInfo = normalizeDateInfo(f.schedule_date);
@@ -668,14 +620,12 @@
       return true;
     });
 
-    // Sort chronologically by Date, then Time, then Stage
     filtered.sort((a, b) =>
       a.dateInfo.sort - b.dateInfo.sort ||
       a.timeMin - b.timeMin ||
       a.stage.localeCompare(b.stage, undefined, { numeric: true })
     );
 
-    // Group by Date
     const groupsMap = new Map();
     filtered.forEach(r => {
       if (!groupsMap.has(r.dateInfo.key)) {
@@ -685,7 +635,6 @@
     });
     const groups = Array.from(groupsMap.values());
 
-    // Filter uploaded official files by date & search as well
     const filteredFiles = st.files
       .map(f => ({ file: f, dateInfo: normalizeDateInfo(f.schedule_date) }))
       .filter(x => {
@@ -702,7 +651,7 @@
   }
 
   // =========================================================
-  // 6. GENERATED EXCEL (.xlsx) & PRINT-READY PDF EXPORTS
+  // 6. EXCEL & PDF EXPORTS
   // =========================================================
   async function exportScheduleExcel(rows, teamMode) {
     if (!rows.length) {
@@ -754,9 +703,7 @@
     }
 
     const f = st.fest || {};
-    const festName = isSports
-      ? (f.sports_name || f.name || 'Sports Meet')
-      : (f.name || 'Arts Fest');
+    const festName = isSports ? (f.sports_name || f.name || 'Sports Meet') : (f.name || 'Arts Fest');
     const festSub = [
       isSports ? (f.sports_venue || f.venue) : f.venue,
       isSports ? (f.sports_year || f.year) : f.year
@@ -768,10 +715,7 @@
       : 'Official Master Stage Schedule';
 
     const w = window.open('', '_blank');
-    if (!w) {
-      notify('Please allow pop-ups in your browser to download/print the PDF.', true);
-      return;
-    }
+    if (!w) { notify('Please allow pop-ups in your browser to download/print the PDF.', true); return; }
 
     w.document.write(`
       <!DOCTYPE html>
@@ -921,9 +865,7 @@
       });
       if (exactBoth) return exactBoth;
     }
-    if (name) {
-      return st.items.find(it => String(it.name || '').trim().toLowerCase() === name) || null;
-    }
+    if (name) return st.items.find(it => String(it.name || '').trim().toLowerCase() === name) || null;
     return null;
   }
 
@@ -978,16 +920,7 @@
         const status = /ongoing|live/i.test(rawSt) ? 'Ongoing' : (/completed|done/i.test(rawSt) ? 'Completed' : 'Upcoming');
 
         const item = matchItemFromRow(code, name, cat);
-        return {
-          rowNo: idx + 1,
-          item,
-          rawName: String(name || code || '—'),
-          stage,
-          date,
-          time,
-          status,
-          ok: Boolean(item)
-        };
+        return { rowNo: idx + 1, item, rawName: String(name || code || '—'), stage, date, time, status, ok: Boolean(item) };
       });
 
       const valid = parsed.filter(x => x.ok);
@@ -1094,7 +1027,7 @@
   }
 
   // =========================================================
-  // 8. ADMIN FILE UPLOAD (PDF & EXCEL) TO SUPABASE
+  // 8. ADMIN FILE UPLOAD (PDF & EXCEL)
   // =========================================================
   function readFileAsDataUrl(file) {
     return new Promise((resolve, reject) => {
@@ -1111,12 +1044,8 @@
     const isPdf = ext === 'pdf' || file.type === 'application/pdf';
     const isExcel = ['xlsx', 'xls', 'csv'].includes(ext) || /spreadsheet|excel|csv/i.test(file.type || '');
 
-    if (!isPdf && !isExcel) {
-      throw new Error('Only PDF (.pdf) and Excel (.xlsx, .xls, .csv) files are supported.');
-    }
-    if (file.size > 4.5 * 1024 * 1024) {
-      throw new Error('File is larger than 4.5 MB. Please compress the PDF/Excel file slightly and try again.');
-    }
+    if (!isPdf && !isExcel) throw new Error('Only PDF (.pdf) and Excel (.xlsx, .xls, .csv) files are supported.');
+    if (file.size > 4.5 * 1024 * 1024) throw new Error('File is larger than 4.5 MB. Please compress it slightly.');
 
     const dataUrl = await readFileAsDataUrl(file);
     const payload = {
@@ -1135,7 +1064,7 @@
   }
 
   // =========================================================
-  // 9. SHARED RENDERERS (UPLOADED FILES + DATE-WISE TABLE + FILTERS)
+  // 9. SHARED RENDERERS
   // =========================================================
   function renderUploadedFilesSection(filteredFiles, allowDelete) {
     if (!filteredFiles.length && !allowDelete) return '';
@@ -1342,7 +1271,7 @@
   }
 
   // =========================================================
-  // 10. PART A: ADMIN SCHEDULE PANEL (Upload PDF/Excel + Bulk Import + Date-wise Filters)
+  // 10. PART A: ADMIN SCHEDULE PANEL
   // =========================================================
   function findAdminScheduleSection() {
     return (
@@ -1383,9 +1312,7 @@
         </div>
       </div>
 
-      <!-- TWO-COLUMN UPLOAD HUB -->
       <div class="sm-two-col">
-        <!-- 1. Official PDF & Excel File Upload for Teams -->
         <div class="sm-subcard">
           <div style="font-weight:900;font-size:14px;">📤 Upload Schedule File (PDF / Excel) for Teams</div>
           <div style="font-size:11.5px;opacity:0.75;margin-top:2px;">Uploaded PDF &amp; Excel files appear directly in the Team Portal under <strong>Schedule</strong> by Date.</div>
@@ -1400,7 +1327,6 @@
           </form>
         </div>
 
-        <!-- 2. Bulk Import Excel Directly Into Live Schedule Slots -->
         <div class="sm-subcard">
           <div style="font-weight:900;font-size:14px;">📊 Bulk Import Excel into Live Schedule</div>
           <div style="font-size:11.5px;opacity:0.75;margin-top:2px;">
@@ -1427,7 +1353,6 @@
       ${renderDateGroupedTablesHtml(groups, true)}
     `;
 
-    // Bind Upload Official PDF / Excel Form
     document.getElementById('smFileUploadForm')?.addEventListener('submit', async e => {
       e.preventDefault();
       const title = document.getElementById('smFileTitle').value.trim();
@@ -1449,7 +1374,6 @@
       }
     });
 
-    // Bind Bulk Excel Import
     document.getElementById('smDlTplBtn')?.addEventListener('click', downloadSampleScheduleExcel);
     document.getElementById('smPickBulkBtn')?.addEventListener('click', () => document.getElementById('smBulkExcelInput')?.click());
     document.getElementById('smBulkExcelInput')?.addEventListener('change', e => {
@@ -1458,7 +1382,6 @@
       e.target.value = '';
     });
 
-    // Bind Delete Uploaded File
     panel.querySelectorAll('[data-del-file]').forEach(btn => {
       btn.onclick = async () => {
         if (!confirm('Delete this uploaded schedule file?')) return;
@@ -1473,7 +1396,6 @@
       };
     });
 
-    // Bind Quick Status Update & Slot Delete
     panel.querySelectorAll('[data-sm-edit-st]').forEach(sel => {
       sel.onchange = async () => {
         const id = sel.dataset.smEditSt;
@@ -1512,73 +1434,22 @@
   }
 
   // =========================================================
-  // 11. PART B: TEAM PORTAL — SIDEBAR "📅 Schedule" TAB (Date-wise + PDF/Excel Download)
+  // 11. PART B: TEAM PORTAL — ZERO-FLICKER SCHEDULE TAB INTEGRATION
   // =========================================================
-  function ensureTeamSidebarNav() {
-    if (!isTeamPortal || isTeamLoginVisible()) return;
-    const navList = document.querySelector('#thSidebar .th-nav-list');
-    const thMain = document.querySelector('#thAppRoot .th-main');
-    if (!navList || !thMain) return;
-
-    // Ensure dedicated schedule mount container inside .th-main
-    let mount = document.getElementById('smTeamScheduleMount');
-    if (!mount) {
-      mount = document.createElement('div');
-      mount.id = 'smTeamScheduleMount';
-      mount.style.display = 'none';
-      thMain.appendChild(mount);
-    }
-
-    // Ensure "📅 Schedule" button exists in Team Sidebar (placed cleanly before Logout)
-    let btn = document.getElementById('smTeamNavBtn');
-    if (!btn) {
-      btn = document.createElement('button');
-      btn.id = 'smTeamNavBtn';
-      btn.type = 'button';
-      btn.className = 'th-nav-btn';
-      btn.innerHTML = `
-        <span class="th-nav-ico">📅</span>
-        <span>Schedule</span>
-        <span class="th-nav-badge" id="smTeamNavCount">${st.schedules.length + st.files.length}</span>
-      `;
-      const logoutBtn = document.getElementById('thLogoutBtn');
-      if (logoutBtn && logoutBtn.parentElement === navList) {
-        navList.insertBefore(btn, logoutBtn);
-      } else {
-        navList.appendChild(btn);
-      }
-
-      btn.onclick = e => {
-        e.preventDefault();
-        e.stopPropagation();
-        st.teamTabActive = true;
-        activateTeamScheduleTab();
-      };
-    } else {
-      const cnt = btn.querySelector('#smTeamNavCount');
-      if (cnt) cnt.textContent = String(st.schedules.length + st.files.length);
-    }
-
-    if (st.teamTabActive) {
-      activateTeamScheduleTab();
-    }
+  function updateTeamScheduleBadge() {
+    const cnt = document.getElementById('smTeamNavCount');
+    if (cnt) cnt.textContent = String(st.schedules.length + st.files.length);
   }
 
-  function activateTeamScheduleTab() {
-    const navBtns = document.querySelectorAll('#thSidebar .th-nav-btn');
-    navBtns.forEach(b => b.classList.toggle('active', b.id === 'smTeamNavBtn'));
+  window.smOpenTeamSchedule = function () {
+    st.teamTabActive = true;
+    renderTeamScheduleView();
+    if (!st.schedules.length && !st.files.length) loadScheduleData(true);
+  };
 
-    ['thProgRegMount', 'thDynamicView', 'thNativeMount'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) el.style.display = 'none';
-    });
-
-    const mount = document.getElementById('smTeamScheduleMount');
-    if (mount) {
-      mount.style.display = 'block';
-      renderTeamScheduleView();
-    }
-  }
+  window.smCloseTeamSchedule = function () {
+    st.teamTabActive = false;
+  };
 
   function renderTeamScheduleView() {
     if (!isTeamPortal) return;
@@ -1614,7 +1485,7 @@
   }
 
   // =========================================================
-  // 12. BOOTSTRAP
+  // 12. BOOTSTRAP (NO SIDEBAR DOM FIGHTING!)
   // =========================================================
   function boot() {
     injectStyles();
@@ -1637,28 +1508,9 @@
     }
 
     if (isTeamPortal) {
-      // Deactivate our Schedule tab smoothly when any other Team Sidebar item is clicked
-      document.addEventListener('click', e => {
-        const nav = e.target && e.target.closest('#thSidebar [data-th-nav]');
-        if (nav && nav.id !== 'smTeamNavBtn') {
-          st.teamTabActive = false;
-          const mount = document.getElementById('smTeamScheduleMount');
-          if (mount) mount.style.display = 'none';
-        }
-      }, true);
-
-      let obsTimer = null;
-      const obs = new MutationObserver(() => {
-        if (isTeamLoginVisible()) return;
-        if (!document.getElementById('smTeamNavBtn') && document.querySelector('#thSidebar .th-nav-list')) {
-          clearTimeout(obsTimer);
-          obsTimer = setTimeout(() => {
-            ensureTeamSidebarNav();
-            if (!st.activeTeam) loadScheduleData(true);
-          }, 80);
-        }
+      window.addEventListener('fp:team-detected', () => {
+        setTimeout(() => loadScheduleData(true), 250);
       });
-      if (document.body) obs.observe(document.body, { childList: true, subtree: true });
     }
   }
 
