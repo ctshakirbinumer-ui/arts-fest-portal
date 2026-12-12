@@ -1,10 +1,10 @@
 // team-hub.js - Soothing Edge-to-Edge Modern Glass Team Portal Sidebar (Zero-Flicker Native Schedule Tab)
-// + Complete Legacy Dashboard Cleanup & Full Team Leader Features
+// Fixed: Always mounts #thAppRoot & <header> directly on document.body so legacy hiding never blanks the page
 (function () {
   const path = window.location.pathname.toLowerCase();
   if (!path.includes('team') || path.includes('admin')) return;
 
-  // Tell schedule-manager.js that team-hub.js owns the Schedule nav button natively (eliminates flicker!)
+  // Tell schedule-manager.js that team-hub.js owns the Schedule nav button natively (eliminates flicker)
   window.__TH_OWNS_SCHEDULE_NAV = true;
 
   const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
@@ -215,7 +215,6 @@
     const style = document.createElement('style');
     style.id = 'thPortalStyles';
     style.textContent = `
-      /* Edge-to-Edge Full Width Layout — Clean & Airy */
       #thAppRoot {
         width: 100%;
         max-width: 100%;
@@ -230,7 +229,6 @@
         min-height: calc(100vh - 110px);
       }
 
-      /* Permanently hide any old redundant legacy UI inside #thNativeMount */
       #thNativeMount > :not(#peTeamParticipantsMount) {
         display: none !important;
       }
@@ -238,7 +236,6 @@
         display: none !important;
       }
 
-      /* Calm, Eye-Pleasing Left Frosted Glass Sidebar */
       .th-sidebar {
         width: 274px;
         flex-shrink: 0;
@@ -254,9 +251,7 @@
         border-right: 1px solid rgba(51, 65, 85, 0.72);
         box-shadow: 8px 0 32px -12px rgba(0, 0, 0, 0.55);
       }
-      .th-sidebar.collapsed {
-        width: 82px;
-      }
+      .th-sidebar.collapsed { width: 82px; }
       .th-sidebar-inner {
         position: sticky;
         top: 56px;
@@ -269,7 +264,6 @@
         scrollbar-width: thin;
       }
 
-      /* Soothing Team Hero Card */
       .th-brand-box {
         padding: 13px;
         border-radius: 17px;
@@ -291,11 +285,7 @@
         background: linear-gradient(135deg, rgba(6, 78, 59, 0.38) 0%, rgba(15, 23, 42, 0.75) 100%);
         border-color: rgba(52, 211, 153, 0.30);
       }
-      .th-brand-top {
-        display: flex;
-        align-items: center;
-        gap: 11px;
-      }
+      .th-brand-top { display: flex; align-items: center; gap: 11px; }
       .th-team-avatar {
         width: 44px;
         height: 44px;
@@ -327,12 +317,7 @@
         text-overflow: ellipsis;
       }
       body.fest-dark .th-team-title { color: #f8fafc; }
-      .th-team-sub {
-        font-size: 11px;
-        font-weight: 700;
-        color: #475569;
-        margin-top: 2px;
-      }
+      .th-team-sub { font-size: 11px; font-weight: 700; color: #475569; margin-top: 2px; }
       body.fest-dark .th-team-sub { color: #94a3b8; }
 
       html body button.th-collapse-btn[type="button"] {
@@ -359,10 +344,7 @@
         -webkit-text-fill-color: #e2e8f0 !important;
         border-color: rgba(148, 163, 184, 0.28);
       }
-      html body button.th-collapse-btn[type="button"]:hover {
-        border-color: #4f46e5;
-        transform: scale(1.06);
-      }
+      html body button.th-collapse-btn[type="button"]:hover { border-color: #4f46e5; transform: scale(1.06); }
 
       .th-sb-section-lbl {
         font-size: 10px;
@@ -374,12 +356,7 @@
         margin-bottom: -4px;
       }
 
-      /* Soothing Navigation Pills */
-      .th-nav-list {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-      }
+      .th-nav-list { display: flex; flex-direction: column; gap: 4px; }
       html body button.th-nav-btn[type="button"] {
         width: 100%;
         border: 1px solid transparent !important;
@@ -417,7 +394,6 @@
         -webkit-text-fill-color: #ffffff !important;
       }
 
-      /* Active Soft Gradient Pill */
       html body button.th-nav-btn.active[type="button"] {
         background-color: #4f46e5 !important;
         background-image: linear-gradient(135deg, #4f46e5 0%, #6366f1 60%, #7c3aed 100%) !important;
@@ -433,7 +409,6 @@
         box-shadow: 0 10px 22px -8px rgba(5, 150, 105, 0.52) !important;
       }
 
-      /* Pastel Squircle Icon Badges */
       .th-nav-ico {
         width: 34px;
         height: 34px;
@@ -467,12 +442,7 @@
         color: #ffffff !important;
       }
 
-      .th-nav-text {
-        display: flex;
-        flex-direction: column;
-        min-width: 0;
-        line-height: 1.2;
-      }
+      .th-nav-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
       .th-nav-lbl { font-size: 13.5px; font-weight: 800; }
       .th-nav-desc { font-size: 10.5px; font-weight: 600; opacity: 0.62; margin-top: 1px; }
       .th-nav-btn.active .th-nav-desc {
@@ -508,7 +478,6 @@
         border: 1px solid #fcd34d;
       }
 
-      /* Calm Footer Logout */
       .th-sb-footer {
         margin-top: 4px;
         padding-top: 10px;
@@ -531,28 +500,15 @@
         -webkit-text-fill-color: #fda4af !important;
       }
 
-      /* Collapsed Rail Mode */
       .th-sidebar.collapsed .th-brand-info,
       .th-sidebar.collapsed .th-sb-section-lbl,
       .th-sidebar.collapsed .th-nav-text,
-      .th-sidebar.collapsed .th-nav-badge {
-        display: none !important;
-      }
-      .th-sidebar.collapsed .th-brand-box {
-        padding: 10px 6px;
-        align-items: center;
-      }
-      .th-sidebar.collapsed .th-brand-top {
-        flex-direction: column;
-        gap: 6px;
-      }
+      .th-sidebar.collapsed .th-nav-badge { display: none !important; }
+      .th-sidebar.collapsed .th-brand-box { padding: 10px 6px; align-items: center; }
+      .th-sidebar.collapsed .th-brand-top { flex-direction: column; gap: 6px; }
       .th-sidebar.collapsed .th-collapse-btn { margin-left: 0; }
-      .th-sidebar.collapsed .th-nav-btn {
-        justify-content: center !important;
-        padding: 8px !important;
-      }
+      .th-sidebar.collapsed .th-nav-btn { justify-content: center !important; padding: 8px !important; }
 
-      /* Mobile Horizontal Pill Dock */
       @media (max-width: 900px) {
         .th-shell { flex-direction: column; }
         .th-sidebar, .th-sidebar.collapsed {
@@ -565,21 +521,11 @@
           box-shadow: 0 8px 20px -12px rgba(15, 23, 42, 0.12);
         }
         body.fest-dark .th-sidebar { border-bottom-color: rgba(51, 65, 85, 0.75); }
-        .th-sidebar-inner {
-          position: static;
-          max-height: none;
-          padding: 9px 10px;
-          gap: 8px;
-        }
+        .th-sidebar-inner { position: static; max-height: none; padding: 9px 10px; gap: 8px; }
         .th-brand-box { padding: 8px 11px; flex-direction: row; align-items: center; }
         .th-team-avatar { width: 34px; height: 34px; font-size: 13px; border-radius: 10px; }
         .th-collapse-btn, .th-sb-section-lbl, .th-sb-footer { display: none !important; }
-        .th-nav-list {
-          flex-direction: row;
-          overflow-x: auto;
-          gap: 6px;
-          scrollbar-width: none;
-        }
+        .th-nav-list { flex-direction: row; overflow-x: auto; gap: 6px; scrollbar-width: none; }
         .th-nav-list::-webkit-scrollbar { display: none; }
         html body button.th-nav-btn[type="button"] {
           width: auto !important;
@@ -589,28 +535,16 @@
           transform: none !important;
           background-color: rgba(241, 245, 249, 0.92) !important;
         }
-        body.fest-dark button.th-nav-btn[type="button"] {
-          background-color: rgba(30, 41, 59, 0.85) !important;
-        }
+        body.fest-dark button.th-nav-btn[type="button"] { background-color: rgba(30, 41, 59, 0.85) !important; }
         .th-nav-ico { width: 26px; height: 26px; border-radius: 999px; }
         .th-nav-ico svg { width: 14px; height: 14px; }
         .th-nav-desc, .th-nav-badge { display: none !important; }
         .th-nav-lbl { font-size: 12.5px; }
       }
 
-      /* Main Content Area */
-      .th-main {
-        flex: 1;
-        min-width: 0;
-        padding: 20px 24px 38px;
-      }
-      @media (max-width: 900px) {
-        .th-main { padding: 14px 12px 34px; }
-      }
-      .th-main-inner {
-        max-width: 1200px;
-        margin: 0 auto;
-      }
+      .th-main { flex: 1; min-width: 0; padding: 20px 24px 38px; }
+      @media (max-width: 900px) { .th-main { padding: 14px 12px 34px; } }
+      .th-main-inner { max-width: 1200px; margin: 0 auto; }
 
       .th-card {
         background: #ffffff;
@@ -1719,20 +1653,23 @@
   }
 
   // =========================================================
-  // 6. LEGACY CLEANUP & SHELL MOUNTING
+  // 6. SAFE LEGACY CLEANUP & TOP-LEVEL SHELL MOUNTING
   // =========================================================
   function hideAllLegacyTeamUI() {
     const appRoot = document.getElementById('thAppRoot');
     if (!appRoot || isLoginScreenVisible()) return;
 
+    const header = document.querySelector('header');
     const safeIds = new Set([
       'festWingSwitcherBar', 'thAppRoot', 'racTeamBanner', 'srTeamStudio',
       'toast', 'peStudentModal', 'peEmailModal'
     ]);
 
-    // 1. Hide top-level non-app siblings (except header, switcher bar, scripts, styles, active modals)
     Array.from(document.body.children).forEach(el => {
       if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE' || el.tagName === 'HEADER') return;
+      // CRITICAL GUARD: never hide #thAppRoot, <header>, or any wrapper containing them!
+      if (el === appRoot || el.contains(appRoot)) return;
+      if (header && (el === header || el.contains(header))) return;
       if (safeIds.has(el.id)) return;
       if (el.classList && (el.classList.contains('pe-modal-bg') || el.classList.contains('ms-modal'))) return;
 
@@ -1740,12 +1677,12 @@
       if (!hasPwd) {
         el.setAttribute('data-th-legacy-hidden', '1');
       } else {
-        // Inside any wrapper that holds the hidden login form, hide every sibling section that is NOT the login form
         const pwd = el.querySelector('input[type="password"]');
         let cur = pwd;
         while (cur && cur.parentElement && cur !== el) {
           Array.from(cur.parentElement.children).forEach(sib => {
-            if (sib === cur || sib.contains(appRoot) || sib === appRoot) return;
+            if (sib === cur || sib === appRoot || sib.contains(appRoot)) return;
+            if (header && (sib === header || sib.contains(header))) return;
             if (sib.tagName === 'HEADER' || sib.tagName === 'SCRIPT' || sib.tagName === 'STYLE') return;
             if (safeIds.has(sib.id)) return;
             sib.setAttribute('data-th-legacy-hidden', '1');
@@ -1754,29 +1691,34 @@
         }
       }
     });
-
-    // 2. Also target any stray legacy block containing old tabs/cards outside #thAppRoot
-    document.querySelectorAll('main, section, div').forEach(el => {
-      if (el.closest('#thAppRoot') || el.contains(appRoot) || el.tagName === 'HEADER') return;
-      if (el.hasAttribute('data-th-legacy-hidden')) return;
-      if (el.querySelector && el.querySelector('input[type="password"]')) return;
-      const txt = el.textContent || '';
-      if ((/MY PARTICIPANTS/i.test(txt) && /TEAM POINTS/i.test(txt)) ||
-          (/Add Team Participants/i.test(txt) && /Select Category/i.test(txt))) {
-        let top = el;
-        while (top.parentElement && top.parentElement !== document.body &&
-               !top.parentElement.contains(appRoot) &&
-               !top.parentElement.querySelector('input[type="password"]')) {
-          top = top.parentElement;
-        }
-        top.setAttribute('data-th-legacy-hidden', '1');
-      }
-    });
   }
 
   function ensureShellStructure() {
+    const switcherBar = document.getElementById('festWingSwitcherBar');
+    const header = document.querySelector('header');
+
+    // Promote <header> to be a direct child of document.body so hiding the legacy dashboard keeps the header visible
+    if (header && header.parentElement && header.parentElement !== document.body && !header.closest('#thAppRoot')) {
+      header.removeAttribute('data-th-legacy-hidden');
+      if (switcherBar && switcherBar.parentElement === document.body) {
+        switcherBar.insertAdjacentElement('afterend', header);
+      } else {
+        document.body.insertBefore(header, document.body.firstChild);
+      }
+    }
+
+    const topAnchor = (header && header.parentElement === document.body)
+      ? header
+      : (switcherBar && switcherBar.parentElement === document.body ? switcherBar : null);
+
     let root = document.getElementById('thAppRoot');
     if (root) {
+      // Ensure #thAppRoot is ALWAYS a direct child of document.body (never trapped inside a legacy container)
+      if (root.parentElement !== document.body) {
+        if (topAnchor) topAnchor.insertAdjacentElement('afterend', root);
+        else document.body.appendChild(root);
+      }
+      root.removeAttribute('data-th-legacy-hidden');
       hideAllLegacyTeamUI();
       return root;
     }
@@ -1798,8 +1740,7 @@
       </div>
     `;
 
-    const header = document.querySelector('header') || document.getElementById('festWingSwitcherBar');
-    if (header && header.parentNode) header.parentNode.insertBefore(root, header.nextSibling);
+    if (topAnchor) topAnchor.insertAdjacentElement('afterend', root);
     else document.body.appendChild(root);
 
     st.mounted = true;
@@ -1820,14 +1761,16 @@
   function adoptSharedWidgets() {
     const bannerSlot = document.getElementById('thBannerSlot');
     const racBanner = document.getElementById('racTeamBanner');
-    if (bannerSlot && racBanner && racBanner.parentElement !== bannerSlot) {
-      bannerSlot.appendChild(racBanner);
+    if (bannerSlot && racBanner) {
+      racBanner.removeAttribute('data-th-legacy-hidden');
+      if (racBanner.parentElement !== bannerSlot) bannerSlot.appendChild(racBanner);
     }
 
     const progMount = document.getElementById('thProgRegMount');
     const srStudio = document.getElementById('srTeamStudio');
-    if (progMount && srStudio && srStudio.parentElement !== progMount) {
-      progMount.appendChild(srStudio);
+    if (progMount && srStudio) {
+      srStudio.removeAttribute('data-th-legacy-hidden');
+      if (srStudio.parentElement !== progMount) progMount.appendChild(srStudio);
     }
   }
 
