@@ -16,7 +16,6 @@ let __pendingTeamHandoff = null;
 (function enforceFreshLogin() {
   if (!__isAdminPanel && !__isTeamPanel && !__isStaffPortal) return;
 
-  // 1. On /admin: consume one-time login handoff from /portal (30s single-use)
   if (__isAdminPanel) {
     try {
       const raw = sessionStorage.getItem(__HANDOFF_KEY);
@@ -37,7 +36,6 @@ let __pendingTeamHandoff = null;
     }
   }
 
-  // 2. On /team-portal: consume one-time Team Leader handoff from /portal (30s single-use)
   if (__isTeamPanel) {
     try {
       const rawT = sessionStorage.getItem(__TEAM_HANDOFF_KEY);
@@ -72,7 +70,6 @@ let __pendingTeamHandoff = null;
             toRemove.push(k);
           }
         } else if (__isTeamPanel) {
-          // If coming right from /portal team login handoff, keep the team's session keys for this one load
           if (__pendingTeamHandoff) continue;
           if (!k.startsWith('sb-')) {
             toRemove.push(k);
@@ -88,7 +85,6 @@ let __pendingTeamHandoff = null;
   clearSavedLogins(localStorage);
   clearSavedLogins(sessionStorage);
 
-  // Restore active team ID if handed off from /portal
   if (__isTeamPanel && __pendingTeamHandoff && __pendingTeamHandoff.teamId) {
     window.__FP_ACTIVE_TEAM_ID = String(__pendingTeamHandoff.teamId);
     try { sessionStorage.setItem('rac_active_team_id', String(__pendingTeamHandoff.teamId)); } catch (_) {}
@@ -130,9 +126,6 @@ let __pendingTeamHandoff = null;
   }
 })();
 
-// =========================================================================
-// EARLY TEAM DETECTION SPY (Guarantees Team Portal Modules Always Detect Login)
-// =========================================================================
 (function installTeamLoginSpy() {
   if (!__isTeamPanel && !__isStaffPortal) return;
 
@@ -163,7 +156,6 @@ let __pendingTeamHandoff = null;
     }
   }
 
-  // 1. Intercept Supabase REST requests to capture team_id=eq.<ID> or single-team login query
   const origFetch = window.fetch.bind(window);
   window.fetch = async function (input, init) {
     const rawUrl = typeof input === 'string'
@@ -196,7 +188,6 @@ let __pendingTeamHandoff = null;
     return res;
   };
 
-  // 2. Capture Team Code typed on login screen right before Submit/Click
   function captureLoginInput() {
     document.querySelectorAll('input[type="password"]').forEach(function (pwd) {
       if (pwd.offsetParent === null) return;
@@ -215,7 +206,6 @@ let __pendingTeamHandoff = null;
     if (e.target && e.target.closest('button')) captureLoginInput();
   }, true);
 
-  // 3. Universal Team Resolver Helper used by team-hub.js & companion modules
   window.fpDetectActiveTeam = function (teamsList) {
     const list = Array.isArray(teamsList) ? teamsList : [];
     if (!list.length) return null;
@@ -223,18 +213,15 @@ let __pendingTeamHandoff = null;
     const byId = {};
     list.forEach(function (t) { byId[String(t.id)] = t; });
 
-    // Never detect while login screen is visibly displayed
     const pwd = document.querySelector('input[type="password"]');
     if (pwd && pwd.offsetParent !== null) return null;
 
-    // Layer 1: Captured ID from fetch spy / handoff / sessionStorage
     const directId = window.__FP_ACTIVE_TEAM_ID || sessionStorage.getItem('rac_active_team_id');
     if (directId && byId[String(directId)]) {
       markTeamDetected(directId);
       return byId[String(directId)];
     }
 
-    // Layer 2: Captured Team Code typed into login form
     if (window.__FP_LOGIN_TEAM_CODE) {
       const q = window.__FP_LOGIN_TEAM_CODE.toLowerCase();
       const byCode = list.find(function (t) {
@@ -247,7 +234,6 @@ let __pendingTeamHandoff = null;
       }
     }
 
-    // Layer 3: Global JS variables
     const globals = [window.currentTeam, window.loggedTeam, window.activeTeam, window.team];
     for (let i = 0; i < globals.length; i++) {
       const g = globals[i];
@@ -257,7 +243,6 @@ let __pendingTeamHandoff = null;
       }
     }
 
-    // Layer 4: localStorage & sessionStorage scan
     const stores = [sessionStorage, localStorage];
     for (let s = 0; s < stores.length; s++) {
       try {
@@ -279,7 +264,6 @@ let __pendingTeamHandoff = null;
       } catch (_) {}
     }
 
-    // Layer 5: Full visible page text scan (checks ALL headings/badges, longest team name first)
     let pageText = '';
     document.querySelectorAll('header, h1, h2, h3, [id*="team" i], [class*="team" i], nav').forEach(function (el) {
       if (el.offsetParent === null || el.id === 'festWingSwitcherBar' || el.closest('#festWingSwitcherBar')) return;
@@ -304,7 +288,6 @@ let __pendingTeamHandoff = null;
       }
     }
 
-    // Final fallback: scan visible body text
     const bodyUpper = String((document.body && document.body.innerText) || '').toUpperCase();
     for (let i = 0; i < sorted.length; i++) {
       const t = sorted[i];
@@ -422,6 +405,7 @@ const db = window.supabase.createClient(
     'judging-manager.js',
     'results-studio.js',
     'portal-explorer.js',
+    'double-entry-monitor.js',
     'theme-contrast-fix.js'
   ];
 
