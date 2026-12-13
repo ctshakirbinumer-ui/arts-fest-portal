@@ -1,5 +1,5 @@
 // double-entry-monitor.js - Upgrades the Admin "Double Entered" Card to Automatically Detect:
-// 1) Duplicate Result Entries (same student/team or same 1st/2nd/3rd position entered 2+ times in a program)
+// 1) Duplicate Result Entries (same student/team entered 2+ times in the same program; ties for 1st/2nd/3rd are allowed)
 // 2) Duplicate Program Names (same program name added 2+ times in the same category, or duplicate Item Code)
 (function () {
   if (!window.location.pathname.toLowerCase().includes('admin')) return;
@@ -263,10 +263,11 @@
   }
 
   // =========================================================
-  // 3. DUPLICATE DETECTION ENGINE (RESULTS + PROGRAM NAMES)
+  // 3. DUPLICATE DETECTION ENGINE (SAME WINNER + DUPLICATE PROGRAM NAMES)
   // =========================================================
   function computeDuplicateGroups() {
-    // --- A. DUPLICATE RESULT ENTRIES (Same Winner or Same 1st/2nd/3rd Position in the Same Program) ---
+    // --- A. DUPLICATE RESULT ENTRIES (Only if the SAME Student or SAME Team is entered 2+ times in a program) ---
+    // Ties (e.g. two different students sharing 1st/2nd/3rd place with A Grade) are NOT flagged!
     const resultsByItem = {};
     st.results.forEach(r => {
       const k = String(r.item_id || '');
@@ -283,19 +284,12 @@
       if (!item || rows.length < 2) return;
 
       const winnerCount = {};
-      const posCount = {};
 
       rows.forEach(r => {
         const wKey = r.participant_id
           ? `p:${r.participant_id}`
           : (r.team_id ? `t:${r.team_id}` : '');
         if (wKey) winnerCount[wKey] = (winnerCount[wKey] || 0) + 1;
-
-        const rawPos = String(r.position || '').trim().toLowerCase();
-        const posKey = rawPos.startsWith('1') ? '1st'
-          : (rawPos.startsWith('2') ? '2nd'
-          : (rawPos.startsWith('3') ? '3rd' : ''));
-        if (posKey) posCount[posKey] = (posCount[posKey] || 0) + 1;
       });
 
       const reasons = [];
@@ -309,21 +303,11 @@
         }
       });
 
-      Object.keys(posCount).forEach(pKey => {
-        if (posCount[pKey] >= 2) {
-          reasons.push(`Position "${pKey}" entered ${posCount[pKey]} times`);
-        }
-      });
-
       rows.forEach(r => {
         const wKey = r.participant_id
           ? `p:${r.participant_id}`
           : (r.team_id ? `t:${r.team_id}` : '');
-        const rawPos = String(r.position || '').trim().toLowerCase();
-        const posKey = rawPos.startsWith('1') ? '1st'
-          : (rawPos.startsWith('2') ? '2nd'
-          : (rawPos.startsWith('3') ? '3rd' : ''));
-        if ((wKey && winnerCount[wKey] >= 2) || (posKey && posCount[posKey] >= 2)) {
+        if (wKey && winnerCount[wKey] >= 2) {
           flaggedIds.add(String(r.id));
         }
       });
@@ -581,7 +565,7 @@
           <div>
             <h3 style="margin:0;font-size:19px;font-weight:900;">🔁 ${wingIcon} ${activeWing} Double Entry Inspector</h3>
             <p style="margin:3px 0 0;font-size:12px;opacity:0.75;">
-              Detects programs with <strong>Duplicate Result Entries</strong> &amp; <strong>Duplicate Program Names / Codes</strong>
+              Detects programs where the <strong>same student/team</strong> is entered 2+ times &amp; <strong>Duplicate Program Names / Codes</strong> (shared 1st/2nd/3rd ties are allowed)
             </p>
           </div>
           <button type="button" id="demCloseX"
@@ -701,7 +685,7 @@
           <div style="font-size:34px;margin-bottom:6px;">✅</div>
           <div style="font-weight:900;font-size:15px;color:#065f46;">No Duplicate Results Found!</div>
           <div style="font-size:12px;opacity:0.75;margin-top:4px;">
-            If any student/team or any 1st/2nd/3rd position is entered twice in the same ${activeWing} program, it will appear here immediately.
+            If the same student or team is entered twice in the same ${activeWing} program, it will appear here immediately. (Ties like two students sharing 1st / 2nd / 3rd place are allowed.)
           </div>
         </div>
       `;
@@ -839,7 +823,6 @@
     loadMonitorData(true);
     setTimeout(() => loadMonitorData(true), 800);
 
-    // Keep the card synced if program-status.js or admin-analytics.js re-renders the dashboard
     let obsTimer = null;
     const obs = new MutationObserver(() => {
       if (isUpdatingCards || !st.loaded) return;
