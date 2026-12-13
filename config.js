@@ -2,7 +2,7 @@ const SUPABASE_URL = 'https://djudjnrvlkbosvluksbe.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_TMnqiHGnZH1l6WIZ8uZ0BQ_zRbOK0_u';
 
 // Fresh Login on Direct Open / Refresh + Single-Sign-In Handoff (/portal -> /admin & /team-portal)
-// + Early Team ID Detection Spy for Team Portal Modules
+// + Early Team ID Detection Spy + Auto Cache-Busting & Live Auto-Update on New Deployments
 const __fpPath = window.location.pathname.toLowerCase();
 const __isAdminPanel = __fpPath.includes('admin');
 const __isTeamPanel = __fpPath.includes('team') && !__isAdminPanel;
@@ -10,6 +10,7 @@ const __isStaffPortal = __fpPath.includes('portal') && !__isTeamPanel;
 
 const __HANDOFF_KEY = '__fp_admin_handoff';
 const __TEAM_HANDOFF_KEY = '__fp_team_handoff';
+const __DEPLOY_VER_KEY = '__fp_deploy_ver';
 let __pendingAdminHandoff = null;
 let __pendingTeamHandoff = null;
 
@@ -56,7 +57,8 @@ let __pendingTeamHandoff = null;
     'fest_dark_mode',
     'admin_sidebar_collapsed',
     __HANDOFF_KEY,
-    __TEAM_HANDOFF_KEY
+    __TEAM_HANDOFF_KEY,
+    __DEPLOY_VER_KEY
   ]);
 
   function clearSavedLogins(store) {
@@ -372,7 +374,7 @@ const db = window.supabase.createClient(
   }
 })();
 
-// Smooth Anti-Flicker Loader for All Portal Modules
+// Smooth Anti-Flicker Loader + Zero-Cache Script Loading
 (function () {
   const isTV = window.location.pathname.toLowerCase().includes('tv');
   if (!isTV) {
@@ -384,6 +386,13 @@ const db = window.supabase.createClient(
     (document.head || document.documentElement).appendChild(st);
     document.documentElement.classList.add('fp-booting');
   }
+
+  // Always bust browser cache on fresh load / auto-update
+  let cacheTag = String(Date.now());
+  try {
+    const savedVer = sessionStorage.getItem(__DEPLOY_VER_KEY);
+    if (savedVer) cacheTag = savedVer;
+  } catch (_) {}
 
   const scripts = [
     'lang-en.js',
@@ -436,7 +445,7 @@ const db = window.supabase.createClient(
 
   scripts.forEach(function (src) {
     const s = document.createElement('script');
-    s.src = src;
+    s.src = src + '?v=' + encodeURIComponent(cacheTag);
     s.async = false;
     s.onload = onStepDone;
     s.onerror = onStepDone;
@@ -444,4 +453,159 @@ const db = window.supabase.createClient(
   });
 
   setTimeout(revealPage, 650);
+})();
+
+// =========================================================================
+// LIVE AUTO-UPDATE WATCHER (No Ctrl+F5 Needed — Auto-Reloads Safely on Deploy)
+// =========================================================================
+(function setupAutoLiveUpdate() {
+  if (!/^https?:$/i.test(window.location.protocol)) return;
+
+  const CHECK_INTERVAL_MS = 12000;
+  let knownVersion = null;
+  let updateTriggered = false;
+  const rawFetch = window.fetch.bind(window);
+
+  function isUserActivelyTyping() {
+    const el = document.activeElement;
+    if (!el) return false;
+    const tag = (el.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) {
+      return true;
+    }
+    return false;
+  }
+
+  async function preserveLoginAndReload(newVersion) {
+    try {
+      sessionStorage.setItem(__DEPLOY_VER_KEY, String(newVersion));
+    } catch (_) {}
+
+    // Preserve Admin login seamlessly across auto-update reload
+    if (__isAdminPanel && typeof db !== 'undefined' && db.auth) {
+      try {
+        const res = await db.auth.getSession();
+        const sess = res && res.data && res.data.session;
+        if (sess && sess.access_token && sess.refresh_token) {
+          sessionStorage.setItem(
+            __HANDOFF_KEY,
+            JSON.stringify({
+              access_token: sess.access_token,
+              refresh_token: sess.refresh_token,
+              ts: Date.now()
+            })
+          );
+        }
+      } catch (_) {}
+    }
+
+    // Preserve Team Portal login seamlessly across auto-update reload
+    if (__isTeamPanel) {
+      const pwd = document.querySelector('input[type="password"]');
+      const loginVisible = Boolean(pwd && pwd.offsetParent !== null);
+      const activeTeamId = window.__FP_ACTIVE_TEAM_ID || sessionStorage.getItem('rac_active_team_id');
+      if (!loginVisible && activeTeamId) {
+        try {
+          sessionStorage.setItem(
+            __TEAM_HANDOFF_KEY,
+            JSON.stringify({ teamId: String(activeTeamId), ts: Date.now() })
+          );
+        } catch (_) {}
+      }
+    }
+
+    window.location.reload();
+  }
+
+  function showAutoUpdateBanner(newVersion, waitForClick) {
+    document.getElementById('fpAutoUpdateBanner')?.remove();
+    const bar = document.createElement('div');
+    bar.id = 'fpAutoUpdateBanner';
+    bar.style.cssText = [
+      'position:fixed',
+      'top:14px',
+      'left:50%',
+      'transform:translateX(-50%)',
+      'z-index:10250',
+      'background:linear-gradient(135deg,#0f172a,#312e81)',
+      'color:#ffffff',
+      'padding:10px 16px',
+      'border-radius:999px',
+      'box-shadow:0 16px 36px rgba(2,6,23,0.45)',
+      'border:1px solid rgba(165,180,252,0.4)',
+      'display:flex',
+      'align-items:center',
+      'gap:10px',
+      'font-family:"Plus Jakarta Sans",system-ui,sans-serif',
+      'font-size:12.5px',
+      'font-weight:800',
+      'white-space:nowrap'
+    ].join(';');
+
+    if (waitForClick) {
+      bar.innerHTML =
+        '<span>🚀 പുതിയ അപ്‌ഡേറ്റ് എത്തി!</span>' +
+        '<button type="button" id="fpApplyNowBtn" style="border:none;background:#22c55e;color:#052e16;padding:5px 12px;border-radius:999px;font-size:11.5px;font-weight:900;cursor:pointer;">🔄 ഇപ്പോൾ അപ്‌ഡേറ്റ് ചെയ്യുക</button>';
+      document.body.appendChild(bar);
+      document.getElementById('fpApplyNowBtn').onclick = function () {
+        this.disabled = true;
+        this.textContent = 'Updating...';
+        preserveLoginAndReload(newVersion);
+      };
+    } else {
+      bar.innerHTML = '<span>🚀 പുതിയ അപ്‌ഡേറ്റ് എത്തി — ഓട്ടോമാറ്റിക്കായി അപ്‌ഡേറ്റ് ചെയ്യുന്നു...</span>';
+      document.body.appendChild(bar);
+      setTimeout(function () {
+        preserveLoginAndReload(newVersion);
+      }, 1500);
+    }
+  }
+
+  async function fetchCurrentDeployVersion() {
+    // 1. Primary: /api/version serverless endpoint (detects ANY file change on Vercel)
+    try {
+      const res = await rawFetch('/api/version?_t=' + Date.now(), { cache: 'no-store' });
+      if (res && res.ok) {
+        const ct = res.headers.get('content-type') || '';
+        if (ct.includes('application/json')) {
+          const data = await res.json();
+          if (data && data.version) return String(data.version);
+        }
+      }
+    } catch (_) {}
+
+    // 2. Fallback: check config.js ETag / Last-Modified header
+    try {
+      const res = await rawFetch('/config.js?_t=' + Date.now(), { method: 'HEAD', cache: 'no-store' });
+      if (res && res.ok) {
+        const tag = res.headers.get('etag') || res.headers.get('last-modified');
+        if (tag) return String(tag);
+      }
+    } catch (_) {}
+
+    return null;
+  }
+
+  async function checkForLiveUpdate() {
+    if (updateTriggered || document.visibilityState === 'hidden') return;
+    const ver = await fetchCurrentDeployVersion();
+    if (!ver) return;
+
+    if (knownVersion === null) {
+      knownVersion = ver;
+      try { sessionStorage.setItem(__DEPLOY_VER_KEY, ver); } catch (_) {}
+      return;
+    }
+
+    if (ver !== knownVersion) {
+      updateTriggered = true;
+      showAutoUpdateBanner(ver, isUserActivelyTyping());
+    }
+  }
+
+  setTimeout(checkForLiveUpdate, 2500);
+  setInterval(checkForLiveUpdate, CHECK_INTERVAL_MS);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') checkForLiveUpdate();
+  });
 })();
