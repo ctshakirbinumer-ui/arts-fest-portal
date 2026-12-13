@@ -1,6 +1,8 @@
-
 // fest-branding.js - Separate Arts & Sports Logo Upload + Site-wide Branding (Headers, Certificates, Print Sheets, Portals, Favicon)
 (function () {
+  if (window.__fbBrandingLoaded) return;
+  window.__fbBrandingLoaded = true;
+
   const path = window.location.pathname.toLowerCase();
   const isAdmin = path.includes('admin');
   const isTV = path.includes('tv');
@@ -434,16 +436,28 @@
     }
   }
 
-  // Helper to insert/update logo inside a header container beside an H1
-  function attachLogoToHeading(h1, logoUrl, sizeClass = 'fb-header-logo') {
+  // Helper to insert/update a SINGLE logo inside a header container beside an H1 (prevents duplicates)
+  function attachLogoToHeading(h1, logoUrl, sizeClass = 'fb-header-logo', container = null) {
     if (!h1) return;
-    const existing = h1.closest('header, nav, .fp-hero-header, section, div')?.querySelector('.fb-brand-logo-node');
+    const scope =
+      container ||
+      h1.closest('.fp-hero-header, header, nav, .fb-logo-flex-wrapped') ||
+      h1.parentElement;
+
+    const existingNodes = scope
+      ? Array.from(scope.querySelectorAll('.fb-brand-logo-node'))
+      : [];
+
     if (!logoUrl) {
-      if (existing) existing.remove();
+      existingNodes.forEach(node => node.remove());
       return;
     }
-    if (existing) {
-      existing.src = logoUrl;
+
+    if (existingNodes.length > 0) {
+      existingNodes[0].src = logoUrl;
+      for (let i = 1; i < existingNodes.length; i++) {
+        existingNodes[i].remove();
+      }
       return;
     }
 
@@ -457,13 +471,20 @@
       h1.parentNode.insertBefore(img, h1);
     } else {
       const parent = h1.parentElement;
-      if (parent && parent.children.length <= 3 && !parent.classList.contains('fb-logo-flex-wrapped')) {
+      const alreadyWrapped =
+        !parent ||
+        parent.classList.contains('fb-logo-flex-wrapped') ||
+        (parent.parentElement && parent.parentElement.classList.contains('fb-logo-flex-wrapped'));
+
+      if (parent && parent.children.length <= 3 && !alreadyWrapped) {
         const wrapper = document.createElement('div');
         wrapper.className = 'fb-logo-flex-wrapped';
         wrapper.style.cssText = 'display:flex;align-items:center;gap:14px;';
         parent.parentNode.insertBefore(wrapper, parent);
         wrapper.appendChild(img);
         wrapper.appendChild(parent);
+      } else if (parent && parent.parentElement && parent.parentElement.classList.contains('fb-logo-flex-wrapped')) {
+        parent.parentElement.insertBefore(img, parent);
       } else {
         h1.parentNode.insertBefore(img, h1);
       }
@@ -493,7 +514,7 @@
         const h1 = hero.querySelector('h1, h2');
         if (h1) {
           if (displayName) h1.textContent = displayName;
-          attachLogoToHeading(h1, brand.logo, 'fb-header-logo');
+          attachLogoToHeading(h1, brand.logo, 'fb-header-logo', hero);
         }
       }
       return;
@@ -505,7 +526,7 @@
       const h1 = hero.querySelector('h1');
       if (h1) {
         if (displayName) h1.textContent = displayName;
-        attachLogoToHeading(h1, brand.logo, 'fb-header-logo');
+        attachLogoToHeading(h1, brand.logo, 'fb-header-logo', hero !== document.body ? hero : null);
       }
       return;
     }
@@ -558,7 +579,7 @@
       const dashHeader = document.querySelector('header');
       if (dashHeader) {
         const h1 = dashHeader.querySelector('h1, h2');
-        if (h1) attachLogoToHeading(h1, brand.logo, 'fb-header-logo-sm');
+        if (h1) attachLogoToHeading(h1, brand.logo, 'fb-header-logo-sm', dashHeader);
       }
       return;
     }
