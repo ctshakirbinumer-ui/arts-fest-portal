@@ -1,6 +1,8 @@
 // double-entry-monitor.js - Upgrades the Admin "Double Entered" Card to Automatically Detect:
 // 1) Duplicate Result Entries (same student/team entered 2+ times in the same program; ties for 1st/2nd/3rd are allowed)
 // 2) Duplicate Program Names (same program name added 2+ times in the same category, or duplicate Item Code)
+// + Renames manual "🔁 Double" check buttons in Program Status Manager to "✅ 2nd Check"
+// + Auto-promotes "Not entered" -> "Entering... (Draft)" when a result is saved
 (function () {
   if (!window.location.pathname.toLowerCase().includes('admin')) return;
   if (window.__demMonitorLoaded) return;
@@ -27,7 +29,7 @@
   };
 
   let activeModalTab = 'results'; // 'results' | 'programs'
-  let isUpdatingCards = false;
+  let isUpdatingDom = false;
 
   function esc(v) {
     return String(v ?? '').replace(/[&<>"']/g, m => ({
@@ -66,7 +68,7 @@
   }
 
   // =========================================================
-  // 1. NETWORK HELPER & AUTO-RESCAN INTERCEPTOR
+  // 1. NETWORK HELPER, AUTO-DRAFT PROMOTION & AUTO-RESCAN
   // =========================================================
   const prevFetch = window.fetch.bind(window);
 
@@ -84,16 +86,45 @@
     }
   }
 
+  async function autoPromoteToEntering(itemIds) {
+    if (typeof db === 'undefined' || !itemIds.length) return;
+    for (const id of itemIds) {
+      const item = st.itemsById[String(id)];
+      if (!item) continue;
+      const curStatus = String(item.result_status || '').trim().toLowerCase();
+      if (!curStatus || curStatus === 'not_entered') {
+        item.result_status = 'entering';
+        try {
+          await db.from('items').update({ result_status: 'entering' }).eq('id', item.id);
+        } catch (_) {}
+      }
+    }
+  }
+
   window.fetch = async function (input, init) {
     const rawUrl = typeof input === 'string'
       ? input
       : (input instanceof URL ? input.toString() : (input && input.url ? input.url : ''));
     const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
 
+    let savedResultItemIds = [];
+    if (method === 'POST' && /\/rest\/v1\/results(\?|$)/.test(rawUrl) && init && typeof init.body === 'string') {
+      try {
+        const parsed = JSON.parse(init.body);
+        const list = Array.isArray(parsed) ? parsed : [parsed];
+        const idSet = new Set();
+        list.forEach(r => { if (r && r.item_id) idSet.add(String(r.item_id)); });
+        savedResultItemIds = Array.from(idSet);
+      } catch (_) {}
+    }
+
     const res = await prevFetch(input, init);
 
     if (res.ok && ['POST', 'PATCH', 'DELETE'].includes(method) &&
         /\/rest\/v1\/(items|results|registrations)/.test(rawUrl)) {
+      if (savedResultItemIds.length > 0) {
+        autoPromoteToEntering(savedResultItemIds);
+      }
       clearTimeout(window.__demRescanTimer);
       window.__demRescanTimer = setTimeout(() => loadMonitorData(true), 450);
     }
@@ -267,7 +298,7 @@
   // =========================================================
   function computeDuplicateGroups() {
     // --- A. DUPLICATE RESULT ENTRIES (Only if the SAME Student or SAME Team is entered 2+ times in a program) ---
-    // Ties (e.g. two different students sharing 1st/2nd/3rd place with A Grade) are NOT flagged!
+    // Ties (two different students sharing 1st/2nd/3rd) and different students from the same team are NOT flagged!
     const resultsByItem = {};
     st.results.forEach(r => {
       const k = String(r.item_id || '');
@@ -422,7 +453,7 @@
 
       computeDuplicateGroups();
       st.loaded = true;
-      updateDoubleEnteredCards();
+      syncDomUpgrades();
 
       if (document.getElementById('demModalWrap')) {
         renderDuplicateModalContent();
@@ -434,7 +465,57 @@
   }
 
   // =========================================================
-  // 4. LOCATE & LIVE-UPDATE THE "Double Entered" CARD IN DOM
+  // 4. RENAME "🔁 Double" -> "✅ 2nd Check" IN PROGRAM STATUS MANAGER
+  // =========================================================
+  function renameStatusManagerDoubleButtons() {
+    const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, div')).filter(el => {
+      if (el.closest('#demModalWrap')) return false;
+      const t = (el.textContent || '').trim();
+      return t.length < 70 && /Program\s*Status\s*Manager/i.test(t);
+    });
+
+    if (!headings.length) return;
+
+    const containers = new Set();
+    headings.forEach(h => {
+      let cur = h.parentElement;
+      while (cur && cur !== document.body) {
+        if (cur.querySelectorAll('button').length >= 6) {
+          containers.add(cur);
+          break;
+        }
+        cur = cur.parentElement;
+      }
+    });
+
+    containers.forEach(box => {
+      // 1. Update Subtitle text
+      box.querySelectorAll('p, div, span').forEach(el => {
+        if (el.children.length === 0 && /toggle\s+Double\s+Entered/i.test(el.textContent || '')) {
+          el.textContent = el.textContent.replace(/Double\s+Entered/i, '2nd Check');
+        }
+      });
+
+      // 2. Rename Filter Pill ("🔁 Double Entered (0)" -> "✅ 2nd Check (0)")
+      //    and Row Buttons ("🔁 Double" -> "✅ 2nd Check")
+      box.querySelectorAll('button').forEach(btn => {
+        const raw = (btn.textContent || '').trim();
+        const pillMatch = raw.match(/^(?:🔁\s*)?Double\s*Entered\s*(\(\d+\))$/i);
+        if (pillMatch) {
+          const next = `✅ 2nd Check ${pillMatch[1]}`;
+          if (btn.textContent !== next) btn.textContent = next;
+          return;
+        }
+        if (/^(?:🔁\s*|✅\s*)?Double(?:\s*✓|\s*Entered|\s*Done)?$/i.test(raw)) {
+          const next = raw.includes('✓') ? '✅ 2nd Check ✓' : '✅ 2nd Check';
+          if (btn.textContent !== next) btn.textContent = next;
+        }
+      });
+    });
+  }
+
+  // =========================================================
+  // 5. LOCATE & LIVE-UPDATE THE "Double Entered" CARD IN DOM
   // =========================================================
   function findDoubleEnteredCards() {
     const cards = [];
@@ -460,7 +541,7 @@
   }
 
   function updateDoubleEnteredCards() {
-    if (!st.loaded || isUpdatingCards) return;
+    if (!st.loaded) return;
     const cards = findDoubleEnteredCards();
     if (!cards.length) return;
 
@@ -473,85 +554,86 @@
       ? `Results: ${resDupCnt} • Programs: ${progDupCnt} (Click to Fix)`
       : 'Results & Programs Check (0 Duplicates)';
 
-    isUpdatingCards = true;
+    cards.forEach(card => {
+      card.classList.add('dem-card-interactive');
+      card.classList.toggle('dem-card-alert', totalDupCnt > 0);
+      card.title = 'Click to view Duplicate Results & Duplicate Program Names';
+
+      let subEl = card.querySelector('[data-dem-sub="1"]');
+      if (!subEl) {
+        subEl = Array.from(card.querySelectorAll('*')).find(el =>
+          el.children.length === 0 && /2nd\s*Check\s*Done/i.test(el.textContent || '')
+        );
+        if (subEl) subEl.setAttribute('data-dem-sub', '1');
+      }
+      if (subEl && subEl.textContent !== subText) {
+        subEl.textContent = subText;
+      }
+
+      let numEl = card.querySelector('[data-dem-num="1"]');
+      if (!numEl) {
+        const numCandidates = Array.from(card.querySelectorAll('*')).filter(el =>
+          el.children.length === 0 && /^\d+$/.test((el.textContent || '').trim())
+        );
+        numCandidates.sort((a, b) =>
+          parseFloat(getComputedStyle(b).fontSize || 0) - parseFloat(getComputedStyle(a).fontSize || 0)
+        );
+        numEl = numCandidates[0] || null;
+        if (numEl) numEl.setAttribute('data-dem-num', '1');
+      }
+      if (numEl && numEl.textContent !== String(totalDupCnt)) {
+        numEl.textContent = String(totalDupCnt);
+        if (totalDupCnt > 0) numEl.style.color = '#e11d48';
+        else numEl.style.color = '';
+      }
+
+      let pctEl = card.querySelector('[data-dem-pct="1"]');
+      if (!pctEl) {
+        pctEl = Array.from(card.querySelectorAll('*')).find(el =>
+          el.children.length === 0 && /^\d+(?:\.\d+)?%$/.test((el.textContent || '').trim())
+        );
+        if (pctEl) pctEl.setAttribute('data-dem-pct', '1');
+      }
+      const pctLabel = `${pct}%`;
+      if (pctEl && pctEl.textContent !== pctLabel) {
+        pctEl.textContent = pctLabel;
+      }
+
+      const fillEl = card.querySelector('[style*="width:"]');
+      if (fillEl && fillEl.parentElement && fillEl.offsetHeight <= 12) {
+        fillEl.style.width = `${pct}%`;
+        if (totalDupCnt > 0) fillEl.style.background = 'linear-gradient(90deg, #e11d48, #7c3aed)';
+      }
+
+      if (card.dataset.demBound !== '1') {
+        card.dataset.demBound = '1';
+        card.addEventListener('click', e => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (st.dupResultGroups.length === 0 && st.dupProgramGroups.length > 0) {
+            activeModalTab = 'programs';
+          } else {
+            activeModalTab = 'results';
+          }
+          openDuplicateModal();
+        }, true);
+      }
+    });
+  }
+
+  function syncDomUpgrades() {
+    if (isUpdatingDom) return;
+    isUpdatingDom = true;
     try {
-      cards.forEach(card => {
-        card.classList.add('dem-card-interactive');
-        card.classList.toggle('dem-card-alert', totalDupCnt > 0);
-        card.title = 'Click to view Duplicate Results & Duplicate Program Names';
-
-        // 1. Update Subtitle ("2nd Check Done")
-        let subEl = card.querySelector('[data-dem-sub="1"]');
-        if (!subEl) {
-          subEl = Array.from(card.querySelectorAll('*')).find(el =>
-            el.children.length === 0 && /2nd\s*Check\s*Done/i.test(el.textContent || '')
-          );
-          if (subEl) subEl.setAttribute('data-dem-sub', '1');
-        }
-        if (subEl && subEl.textContent !== subText) {
-          subEl.textContent = subText;
-        }
-
-        // 2. Update Main Big Number
-        let numEl = card.querySelector('[data-dem-num="1"]');
-        if (!numEl) {
-          const numCandidates = Array.from(card.querySelectorAll('*')).filter(el =>
-            el.children.length === 0 && /^\d+$/.test((el.textContent || '').trim())
-          );
-          numCandidates.sort((a, b) =>
-            parseFloat(getComputedStyle(b).fontSize || 0) - parseFloat(getComputedStyle(a).fontSize || 0)
-          );
-          numEl = numCandidates[0] || null;
-          if (numEl) numEl.setAttribute('data-dem-num', '1');
-        }
-        if (numEl && numEl.textContent !== String(totalDupCnt)) {
-          numEl.textContent = String(totalDupCnt);
-          if (totalDupCnt > 0) numEl.style.color = '#e11d48';
-          else numEl.style.color = '';
-        }
-
-        // 3. Update Percentage Pill
-        let pctEl = card.querySelector('[data-dem-pct="1"]');
-        if (!pctEl) {
-          pctEl = Array.from(card.querySelectorAll('*')).find(el =>
-            el.children.length === 0 && /^\d+(?:\.\d+)?%$/.test((el.textContent || '').trim())
-          );
-          if (pctEl) pctEl.setAttribute('data-dem-pct', '1');
-        }
-        const pctLabel = `${pct}%`;
-        if (pctEl && pctEl.textContent !== pctLabel) {
-          pctEl.textContent = pctLabel;
-        }
-
-        // 4. Update Progress Bar Fill if present
-        const fillEl = card.querySelector('[style*="width:"]');
-        if (fillEl && fillEl.parentElement && fillEl.offsetHeight <= 12) {
-          fillEl.style.width = `${pct}%`;
-          if (totalDupCnt > 0) fillEl.style.background = 'linear-gradient(90deg, #e11d48, #7c3aed)';
-        }
-
-        // 5. Bind click once to open the Duplicate Inspector Modal
-        if (card.dataset.demBound !== '1') {
-          card.dataset.demBound = '1';
-          card.addEventListener('click', e => {
-            e.preventDefault();
-            e.stopPropagation();
-            if (st.dupResultGroups.length === 0 && st.dupProgramGroups.length > 0) {
-              activeModalTab = 'programs';
-            } else {
-              activeModalTab = 'results';
-            }
-            openDuplicateModal();
-          }, true);
-        }
-      });
+      renameStatusManagerDoubleButtons();
+      updateDoubleEnteredCards();
     } finally {
-      isUpdatingCards = false;
+      isUpdatingDom = false;
     }
   }
 
   // =========================================================
-  // 5. DUPLICATE INSPECTOR MODAL (VIEW & ONE-CLICK FIX)
+  // 6. DUPLICATE INSPECTOR MODAL (VIEW & ONE-CLICK FIX)
   // =========================================================
   function openDuplicateModal() {
     document.getElementById('demModalWrap')?.remove();
@@ -614,7 +696,6 @@
 
     document.getElementById('demRescanBtn')?.addEventListener('click', () => loadMonitorData(false));
 
-    // Delete duplicate result row
     body.querySelectorAll('[data-dem-del-res]').forEach(btn => {
       btn.onclick = async () => {
         const resId = btn.dataset.demDelRes;
@@ -643,7 +724,6 @@
       };
     });
 
-    // Delete duplicate program item
     body.querySelectorAll('[data-dem-del-item]').forEach(btn => {
       btn.onclick = async () => {
         const itemId = btn.dataset.demDelItem;
@@ -816,7 +896,7 @@
   }
 
   // =========================================================
-  // 6. BOOTSTRAP
+  // 7. BOOTSTRAP
   // =========================================================
   function boot() {
     injectStyles();
@@ -825,9 +905,9 @@
 
     let obsTimer = null;
     const obs = new MutationObserver(() => {
-      if (isUpdatingCards || !st.loaded) return;
+      if (isUpdatingDom) return;
       clearTimeout(obsTimer);
-      obsTimer = setTimeout(updateDoubleEnteredCards, 120);
+      obsTimer = setTimeout(syncDomUpgrades, 100);
     });
     if (document.body) obs.observe(document.body, { childList: true, subtree: true });
 
