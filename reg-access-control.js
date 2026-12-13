@@ -1452,3 +1452,173 @@
     boot();
   }
 })();
+// Live Green (Open) / Red (Locked) / Amber (Partial Open) Colors for Team Access Control Buttons
+(function () {
+  if (!window.location.pathname.toLowerCase().includes('admin')) return;
+  if (window.__racToneColorFixLoaded) return;
+  window.__racToneColorFixLoaded = true;
+
+  function ensureColorStyles() {
+    let style = document.getElementById('racToneColorStyles');
+    if (!style) {
+      style = document.createElement('style');
+      style.id = 'racToneColorStyles';
+      style.textContent = `
+        html body button[data-rac-tone="open"],
+        html body button[data-rac-tone="open"][type="button"],
+        html body span[data-rac-tone="open"] {
+          background-color: #dcfce7 !important;
+          background-image: linear-gradient(135deg, #dcfce7, #bbf7d0) !important;
+          border: 1.5px solid #22c55e !important;
+          color: #14532d !important;
+          -webkit-text-fill-color: #14532d !important;
+          font-weight: 800 !important;
+          box-shadow: 0 3px 10px -4px rgba(22, 163, 74, 0.35) !important;
+        }
+        html body button[data-rac-tone="open"]:hover {
+          background-color: #bbf7d0 !important;
+          background-image: linear-gradient(135deg, #bbf7d0, #86efac) !important;
+        }
+
+        html body button[data-rac-tone="locked"],
+        html body button[data-rac-tone="locked"][type="button"],
+        html body span[data-rac-tone="locked"] {
+          background-color: #fee2e2 !important;
+          background-image: linear-gradient(135deg, #fee2e2, #fecaca) !important;
+          border: 1.5px solid #ef4444 !important;
+          color: #991b1b !important;
+          -webkit-text-fill-color: #991b1b !important;
+          font-weight: 800 !important;
+          box-shadow: 0 3px 10px -4px rgba(220, 38, 38, 0.35) !important;
+        }
+        html body button[data-rac-tone="locked"]:hover {
+          background-color: #fecaca !important;
+          background-image: linear-gradient(135deg, #fecaca, #fca5a5) !important;
+        }
+
+        html body button[data-rac-tone="partial"],
+        html body button[data-rac-tone="partial"][type="button"],
+        html body span[data-rac-tone="partial"] {
+          background-color: #fef3c7 !important;
+          background-image: linear-gradient(135deg, #fef3c7, #fde68a) !important;
+          border: 1.5px solid #f59e0b !important;
+          color: #92400e !important;
+          -webkit-text-fill-color: #92400e !important;
+          font-weight: 800 !important;
+        }
+
+        /* Dark Mode Support */
+        html body.fest-dark button[data-rac-tone="open"],
+        html body.fest-dark button[data-rac-tone="open"][type="button"],
+        html body.fest-dark span[data-rac-tone="open"] {
+          background-color: rgba(22, 163, 74, 0.30) !important;
+          background-image: linear-gradient(135deg, rgba(22, 163, 74, 0.35), rgba(5, 150, 105, 0.25)) !important;
+          border: 1.5px solid #4ade80 !important;
+          color: #bbf7d0 !important;
+          -webkit-text-fill-color: #bbf7d0 !important;
+        }
+        html body.fest-dark button[data-rac-tone="locked"],
+        html body.fest-dark button[data-rac-tone="locked"][type="button"],
+        html body.fest-dark span[data-rac-tone="locked"] {
+          background-color: rgba(220, 38, 38, 0.30) !important;
+          background-image: linear-gradient(135deg, rgba(220, 38, 38, 0.35), rgba(190, 18, 60, 0.25)) !important;
+          border: 1.5px solid #f87171 !important;
+          color: #fecaca !important;
+          -webkit-text-fill-color: #fecaca !important;
+        }
+        html body.fest-dark button[data-rac-tone="partial"],
+        html body.fest-dark button[data-rac-tone="partial"][type="button"],
+        html body.fest-dark span[data-rac-tone="partial"] {
+          background-color: rgba(217, 119, 6, 0.30) !important;
+          background-image: linear-gradient(135deg, rgba(217, 119, 6, 0.35), rgba(180, 83, 9, 0.25)) !important;
+          border: 1.5px solid #fbbf24 !important;
+          color: #fde68a !important;
+          -webkit-text-fill-color: #fde68a !important;
+        }
+      `;
+    }
+    // Keep this <style> at the end of <head> so it always wins over theme-contrast-fix.js
+    document.head.appendChild(style);
+  }
+
+  function getTeamControlRoot() {
+    const byId = document.getElementById('section-teams');
+    if (byId) return byId;
+
+    const anchor = Array.from(document.querySelectorAll('div, section, button')).find(el => {
+      const t = (el.textContent || '').trim();
+      return t.length < 40 && (/Quick Control \(All Teams\)/i.test(t) || /Approve Specific Item/i.test(t));
+    });
+    return anchor ? (anchor.closest('[id^="section-"]') || anchor.parentElement) : null;
+  }
+
+  function detectTone(text) {
+    const t = String(text || '').trim();
+    if (!t || t.length > 44) return '';
+
+    if (/\bPartial\s+Open\b/i.test(t)) return 'partial';
+
+    if (
+      /:\s*Open\b/i.test(t) ||
+      /\bOpen\s+(Stage|Non[\s-]*Stage|Students|Sports|All)\b/i.test(t) ||
+      /\b(Full|All)\s+Open\b/i.test(t)
+    ) {
+      return 'open';
+    }
+
+    if (
+      /:\s*Locked\b/i.test(t) ||
+      /\bLock\s+(Stage|Non[\s-]*Stage|Students|Sports|All)\b/i.test(t) ||
+      /^(?:🔒|⛔|🚫)?\s*(All\s+)?Locked\b/i.test(t)
+    ) {
+      return 'locked';
+    }
+
+    return '';
+  }
+
+  function applyRacButtonColors() {
+    const root = getTeamControlRoot();
+    if (!root) return;
+
+    root.querySelectorAll('button, span').forEach(el => {
+      if (el.tagName === 'SPAN' && el.children.length > 0) return;
+      const tone = detectTone(el.textContent);
+      const cur = el.getAttribute('data-rac-tone') || '';
+      if (tone) {
+        if (cur !== tone) el.setAttribute('data-rac-tone', tone);
+      } else if (cur) {
+        el.removeAttribute('data-rac-tone');
+      }
+    });
+  }
+
+  function bootRacColors() {
+    ensureColorStyles();
+    applyRacButtonColors();
+    setTimeout(() => {
+      ensureColorStyles();
+      applyRacButtonColors();
+    }, 650);
+
+    let timer = null;
+    const obs = new MutationObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(applyRacButtonColors, 80);
+    });
+    if (document.body) {
+      obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+    }
+
+    document.addEventListener('click', () => {
+      setTimeout(applyRacButtonColors, 120);
+      setTimeout(applyRacButtonColors, 500);
+    }, true);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bootRacColors);
+  } else {
+    bootRacColors();
+  }
+})();
