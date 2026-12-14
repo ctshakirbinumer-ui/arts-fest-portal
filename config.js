@@ -420,6 +420,7 @@ const db = window.supabase.createClient(
     'participants-hub.js',
     'print-results-hub.js',
     'search-hub.js',
+    'bulk-delete-manager.js',
     'theme-contrast-fix.js'
   ];
 
