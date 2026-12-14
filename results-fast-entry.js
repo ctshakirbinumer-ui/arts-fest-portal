@@ -1,9 +1,9 @@
 // results-fast-entry.js - Participant-Sheet Result Entry Studio inside "7. Results"
+// Fixes blank #section-results conflict with results-studio.js via high-specificity visibility lock
 // Workflow:
 // 1) Search/Select Program by Code or Name (or Dropdown + Category/Status Filter) -> Shows full Program Details & Live Team Points
 // 2) Displays ALL Registered/Participated Students of that Program in a clean table (Code Letter, Adm No, Name, Team, Category, Class)
 // 3) Click 🥇 1st / 🥈 2nd / 🥉 3rd / 🎖️ Grade directly on each student's row -> Auto-calculates Points -> Save All in One Click!
-// 4) Supports Ties (shared 1st/2nd/3rd), Quick Admission No. lookup, "Show all category students" toggle, and Group/Team entries.
 (function () {
   if (!window.location.pathname.toLowerCase().includes('admin')) return;
   if (window.__rfeModuleLoaded) return;
@@ -40,10 +40,8 @@
     partTeamFilter: '',
     showAllCategoryStudents: false,
     quickAdmText: '',
-    extraRowKeys: [], // manually added via Quick Adm No.
+    extraRowKeys: [],
     acIndex: -1,
-    // Row drafts keyed by "p:<participant_id>" or "t:<team_id>"
-    // { resultId, participantId, teamId, position, grade, points, dirty, saved }
     drafts: {}
   };
 
@@ -125,11 +123,6 @@
   function formatGradeForDb(g) {
     if (!g || g === 'None') return 'None';
     return st.gradeFormat === 'Grade A' ? `Grade ${g}` : g;
-  }
-
-  function formatGradeLabel(raw) {
-    const g = normalizeGradeValue(raw);
-    return g === 'None' ? 'No Grade' : `Grade ${g}`;
   }
 
   function normalizePosFromDb(raw) {
@@ -232,7 +225,7 @@
   };
 
   // =========================================================
-  // 2. STYLES
+  // 2. STYLES (KEPT AT END OF <head> SO #rfeStudioRoot CAN NEVER BE HIDDEN)
   // =========================================================
   function injectStyles() {
     let style = document.getElementById('rfeModuleStyles');
@@ -240,6 +233,21 @@
       style = document.createElement('style');
       style.id = 'rfeModuleStyles';
       style.textContent = `
+        /* CRITICAL FIX: Guarantee #rfeStudioRoot stays visible even if results-studio.js hides #section-results children */
+        html body #section-results > #rfeStudioRoot,
+        html body #section-results #rfeStudioRoot,
+        html body #rfeStudioRoot {
+          display: block !important;
+          visibility: visible !important;
+          opacity: 1 !important;
+          height: auto !important;
+          min-height: 220px !important;
+          overflow: visible !important;
+          position: relative !important;
+          z-index: 2 !important;
+        }
+
+        html body #section-results > [data-rfe-legacy-hidden="1"],
         [data-rfe-legacy-hidden="1"] {
           display: none !important;
         }
@@ -646,7 +654,6 @@
         }
         body.fest-dark .rfe-avatar-init { background: #1e293b; color: #a5b4fc; }
 
-        /* Saved Winners Summary Chips */
         .rfe-winners-strip {
           display: flex;
           flex-wrap: wrap;
@@ -667,15 +674,36 @@
         body.fest-dark .rfe-winner-chip { background: #1e293b; border-color: #22c55e; }
       `;
     }
+    // Always re-append at the very end of <head> so visibility rules win over results-studio.js
     document.head.appendChild(style);
   }
 
   // =========================================================
-  // 3. COMPLETELY HIDE OLD RESULTS STUDIO UI INSIDE #section-results
+  // 3. HIDE OLD RESULTS STUDIO UI & GUARANTEE OUR ROOT IS VISIBLE
   // =========================================================
+  function ensureMountRoot() {
+    const sec = document.getElementById('section-results');
+    if (!sec) return null;
+    let root = document.getElementById('rfeStudioRoot');
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'rfeStudioRoot';
+      sec.insertBefore(root, sec.firstChild);
+    } else if (root.parentElement !== sec) {
+      sec.insertBefore(root, sec.firstChild);
+    }
+    root.classList.remove('hidden');
+    root.removeAttribute('data-rfe-legacy-hidden');
+    root.style.setProperty('display', 'block', 'important');
+    root.style.setProperty('visibility', 'visible', 'important');
+    root.style.setProperty('opacity', '1', 'important');
+    return root;
+  }
+
   function hideLegacyResultsUI() {
     const sec = document.getElementById('section-results');
     if (!sec) return;
+    ensureMountRoot();
 
     Array.from(sec.children).forEach(ch => {
       if (ch.id === 'rfeStudioRoot') return;
@@ -755,6 +783,7 @@
       }
 
       st.loaded = true;
+      injectStyles();
       hideLegacyResultsUI();
       renderStudio();
     } catch (_) {
@@ -866,7 +895,6 @@
       });
     };
 
-    // 1. All registered entries for this program FIRST
     let regCount = 0;
     regs.forEach(r => {
       if (r.participant_id && st.partsById[String(r.participant_id)]) {
@@ -878,7 +906,6 @@
       }
     });
 
-    // 2. Any already-awarded / drafted rows not in registrations
     Object.keys(ui.drafts).forEach(k => {
       if (seen.has(k)) return;
       const d = ui.drafts[k];
@@ -889,7 +916,6 @@
       }
     });
 
-    // 3. Any students explicitly added via Quick Admission No. bar
     ui.extraRowKeys.forEach(k => {
       if (seen.has(k)) return;
       if (k.startsWith('p:')) {
@@ -898,12 +924,10 @@
       }
     });
 
-    // 4. For Group items: always include Teams below registered rows so team-level awards are 1 click away
     if (isGroupItem(item)) {
       st.teams.forEach(t => addTeamRow(t, null, 'Team Entry'));
     }
 
-    // 5. If "Show all category students" is ticked, append remaining students of that category
     if (ui.showAllCategoryStudents) {
       const pool = isOpenCategoryItem(item)
         ? st.participants
@@ -913,26 +937,13 @@
       });
     }
 
-    // Sort: Registered first (by Code Letter or Adm No), then Winners/Selected, then extra
     rows.sort((a, b) => {
-      const aWin = ui.drafts[a.key] && ui.drafts[a.key].position ? 1 : 0;
-      const bWin = ui.drafts[b.key] && ui.drafts[b.key].position ? 1 : 0;
-      const posRank = k => {
-        const pos = ui.drafts[k]?.position;
-        if (pos === '1st') return 1;
-        if (pos === '2nd') return 2;
-        if (pos === '3rd') return 3;
-        if (pos === 'Grade Only') return 4;
-        return 9;
-      };
-      // Keep winners grouped neatly at top ONLY if already saved; while actively clicking, keep natural order so rows don't jump!
       if (a.registered !== b.registered) return a.registered ? -1 : 1;
       if (a.kind !== b.kind) return a.kind === 'participant' ? -1 : 1;
       if (a.codeLetter && b.codeLetter && a.codeLetter !== b.codeLetter) {
         return a.codeLetter.localeCompare(b.codeLetter, undefined, { numeric: true });
       }
       if (a.p && b.p) return compareAdm(a.p, b.p);
-      if (aWin !== bWin) return posRank(a.key) - posRank(b.key);
       return String(a.team?.name || '').localeCompare(String(b.team?.name || ''));
     });
 
@@ -994,7 +1005,6 @@
 
     const existing = ui.drafts[rowKey];
 
-    // Clicking the already-selected position clears unsaved selection (or asks to delete if saved)
     if (existing && existing.position === targetPos) {
       if (existing.saved && existing.resultId) {
         deleteSavedRow(rowKey);
@@ -1114,7 +1124,6 @@
         await persistSingleDraft(item, d);
       }
 
-      // Auto-promote status to "entered" if currently not_entered or entering
       const curSt = String(item.result_status || '').trim().toLowerCase();
       if (!curSt || curSt === 'not_entered' || curSt === 'entering' || curSt === 'draft') {
         try {
@@ -1166,18 +1175,6 @@
   // =========================================================
   // 7. MAIN RENDERER
   // =========================================================
-  function ensureMountRoot() {
-    const sec = document.getElementById('section-results');
-    if (!sec) return null;
-    let root = document.getElementById('rfeStudioRoot');
-    if (!root) {
-      root = document.createElement('div');
-      root.id = 'rfeStudioRoot';
-      sec.insertBefore(root, sec.firstChild);
-    }
-    return root;
-  }
-
   function renderStudio() {
     const root = ensureMountRoot();
     if (!root) return;
@@ -1186,7 +1183,6 @@
     const itemCat = item ? st.catsById[String(item.category_id)] : null;
     const locked = isItemLocked(item);
 
-    // Filter dropdown programs
     const dropdownItems = st.items.filter(it => {
       if (ui.catFilter && String(it.category_id) !== ui.catFilter) return false;
       const rCnt = (st.resultsByItemId[String(it.id)] || []).length;
@@ -1201,7 +1197,6 @@
 
     const { rows: allPartRows, registeredCount } = buildParticipantRows(item);
 
-    // Compute live Team-wise points (including unsaved selections so admin sees instant preview)
     const teamPts = {};
     st.teams.forEach(t => { teamPts[String(t.id)] = 0; });
     Object.values(ui.drafts).forEach(d => {
@@ -1210,7 +1205,6 @@
       if (tid && tid in teamPts) teamPts[tid] += (Number(d.points) || 0);
     });
 
-    // Apply local participant search / team filter
     const pq = ui.partSearch.trim().toLowerCase();
     const visibleRows = allPartRows.filter(r => {
       if (ui.partTeamFilter && String(r.team?.id || '') !== ui.partTeamFilter) return false;
@@ -1298,8 +1292,10 @@
 
       ${!item ? `
         <div class="rfe-card" style="text-align:center;padding:42px 20px;">
-          <div style="font-size:38px;margin-bottom:8px;">🔎</div>
-          <div style="font-size:16px;font-weight:900;margin-bottom:4px;">Search a Program Code or Name Above</div>
+          <div style="font-size:38px;margin-bottom:8px;">${st.loaded ? '🔎' : '⏳'}</div>
+          <div style="font-size:16px;font-weight:900;margin-bottom:4px;">
+            ${st.loaded ? 'Search a Program Code or Name Above' : `Loading ${activeWing} Programs & Participants...`}
+          </div>
           <div style="font-size:13px;opacity:0.72;">
             Once you select a program, its details and the full list of participated students will appear here so you can pick <strong>🥇 1st</strong>, <strong>🥈 2nd</strong> &amp; <strong>🥉 3rd</strong> in one click.
           </div>
@@ -1676,7 +1672,6 @@
       else notify('Open "8. Entered Results" from the left sidebar to publish results.');
     });
 
-    // Participant Sheet Filters
     const partSearch = root.querySelector('#rfePartSearch');
     if (partSearch) {
       partSearch.oninput = e => {
@@ -1695,7 +1690,6 @@
       renderStudio();
     });
 
-    // Quick Adm No. Live Preview without losing focus
     const qAdmInp = root.querySelector('#rfeQuickAdmInp');
     const qAdmPrev = root.querySelector('#rfeQuickAdmPreview');
     if (qAdmInp && qAdmPrev) {
@@ -1708,7 +1702,6 @@
       };
     }
 
-    // Row 1st / 2nd / 3rd / Grade Buttons
     root.querySelectorAll('[data-rfe-pos]').forEach(btn => {
       btn.onclick = () => toggleRowPosition(btn.dataset.rfeKey, btn.dataset.rfePos, {
         participantId: btn.dataset.rfePid,
@@ -1716,7 +1709,6 @@
       });
     });
 
-    // Row Grade & Points Controls
     root.querySelectorAll('[data-rfe-grade]').forEach(sel => {
       sel.onchange = () => updateRowGrade(sel.dataset.rfeGrade, sel.value);
     });
@@ -1724,7 +1716,6 @@
       inp.oninput = () => updateRowPointsLive(inp.dataset.rfePts, inp.value);
     });
 
-    // Save One / Save All / Delete One
     root.querySelectorAll('[data-rfe-save-one]').forEach(btn => {
       btn.onclick = () => saveDraftKeys([btn.dataset.rfeSaveOne]);
     });
@@ -1739,24 +1730,48 @@
   // =========================================================
   // 8. BOOTSTRAP
   // =========================================================
+  function refreshStudioVisibility() {
+    injectStyles();
+    const root = ensureMountRoot();
+    hideLegacyResultsUI();
+    if (root && !root.innerHTML.trim()) renderStudio();
+  }
+
   function boot() {
     injectStyles();
     ensureMountRoot();
     hideLegacyResultsUI();
+    renderStudio();
     loadAllData(true);
 
-    setTimeout(() => { injectStyles(); hideLegacyResultsUI(); }, 550);
-    setTimeout(() => { injectStyles(); hideLegacyResultsUI(); }, 1400);
+    setTimeout(refreshStudioVisibility, 500);
+    setTimeout(refreshStudioVisibility, 1300);
+
+    // Re-ensure visibility immediately whenever "7. Results" tab is clicked
+    document.addEventListener('click', e => {
+      const btn = e.target && e.target.closest('button');
+      if (!btn || btn.id === 'erAdminNavBtn' || btn.closest('#rfeStudioRoot')) return;
+      if (/7\.\s*Results|^Results$/i.test((btn.textContent || '').trim())) {
+        setTimeout(() => {
+          refreshStudioVisibility();
+          if (!st.loaded) loadAllData(true);
+        }, 40);
+        setTimeout(refreshStudioVisibility, 220);
+      }
+    }, true);
 
     let obsTimer = null;
     const obs = new MutationObserver(() => {
       clearTimeout(obsTimer);
       obsTimer = setTimeout(() => {
+        const sec = document.getElementById('section-results');
+        if (!sec) return;
+        const root = document.getElementById('rfeStudioRoot');
         hideLegacyResultsUI();
-        if (document.getElementById('section-results') && !document.getElementById('rfeStudioRoot')) {
+        if (!root || !root.innerHTML.trim()) {
           renderStudio();
         }
-      }, 150);
+      }, 140);
     });
     if (document.body) obs.observe(document.body, { childList: true, subtree: true });
 
@@ -1764,8 +1779,7 @@
       db.auth.onAuthStateChange((_e, session) => {
         if (session) {
           setTimeout(() => {
-            injectStyles();
-            hideLegacyResultsUI();
+            refreshStudioVisibility();
             loadAllData(true);
           }, 450);
         }

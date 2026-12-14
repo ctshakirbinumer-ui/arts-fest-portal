@@ -2,7 +2,7 @@
 // Moves Master Program Matrix out of 4. Items into "8. Entered Results"
 // - Schedule Status: Read-only & Auto-updated live from "9. Stage Schedule" (Date & Time)
 // - Result Status: 5-Stage Workflow (Not Entered -> Entering... (Draft) -> Entered -> Checked to Publish -> Published)
-// - Removed "2nd Check" completely; keeps Lock, Team Points, Program Inspector, PDF/Excel Export, & Sidebar/Gallery Fixes
+// - Fixes: Eliminates 10. Gallery scroll-jump flicker & dual-purple flash + guarantees crisp white text on all active purple sidebar tabs
 (function () {
   if (!window.location.pathname.toLowerCase().includes('admin')) return;
   if (window.__erTabModuleLoaded) return;
@@ -16,6 +16,31 @@
     'active', 'asb-active', 'tab-active', 'active-tab', 'is-active', 'selected',
     'bg-indigo-600', 'bg-purple-600', 'bg-violet-600', 'bg-emerald-600', 'bg-blue-600', 'text-white'
   ];
+
+  // Blocks programmatic scroll-to-top jumps triggered by Gallery's native handler for 750ms
+  let galleryScrollLockUntil = 0;
+
+  (function installGalleryScrollGuard() {
+    if (window.__erScrollGuardInstalled) return;
+    window.__erScrollGuardInstalled = true;
+
+    const origScrollTo = window.scrollTo.bind(window);
+    const origScroll = window.scroll ? window.scroll.bind(window) : origScrollTo;
+    const origScrollIntoView = Element.prototype.scrollIntoView;
+
+    window.scrollTo = function () {
+      if (Date.now() < galleryScrollLockUntil) return;
+      return origScrollTo.apply(window, arguments);
+    };
+    window.scroll = function () {
+      if (Date.now() < galleryScrollLockUntil) return;
+      return origScroll.apply(window, arguments);
+    };
+    Element.prototype.scrollIntoView = function () {
+      if (Date.now() < galleryScrollLockUntil) return;
+      return origScrollIntoView.apply(this, arguments);
+    };
+  })();
 
   const st = {
     fest: null,
@@ -50,8 +75,8 @@
     cat: '',
     type: '',
     stageType: '',
-    resultFilter: 'all',   // all | not_entered | entering | entered | checked | published | locked
-    scheduleFilter: 'all'  // all | Ongoing | Upcoming | Completed | not_scheduled
+    resultFilter: 'all',
+    scheduleFilter: 'all'
   };
 
   function esc(v) {
@@ -130,15 +155,12 @@
     const s = String(dateStr || '').trim();
     if (!s) return null;
 
-    // YYYY-MM-DD or YYYY/MM/DD
     let m = s.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})$/);
     if (m) return { y: parseInt(m[1], 10), m: parseInt(m[2], 10), d: parseInt(m[3], 10) };
 
-    // DD-MM-YYYY or DD/MM/YYYY
     m = s.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/);
     if (m) return { y: parseInt(m[3], 10), m: parseInt(m[2], 10), d: parseInt(m[1], 10) };
 
-    // Natural date string e.g. "14 Dec 2026"
     const parsed = new Date(s);
     if (!isNaN(parsed.getTime())) {
       return { y: parsed.getFullYear(), m: parsed.getMonth() + 1, d: parsed.getDate() };
@@ -163,12 +185,10 @@
     const raw = String(timeStr || '').trim();
     if (!raw) return null;
 
-    // Check range like "10:00 AM - 11:30 AM" or "10:00 to 11:00"
     const rangeParts = raw.split(/\s*(?:-|–|—|\bto\b)\s*/i).filter(Boolean);
     if (rangeParts.length >= 2) {
       let endMin = parseSingleTimeToMinutes(rangeParts[1]);
       let startStr = rangeParts[0];
-      // Inherit AM/PM if written like "10:00 - 11:30 AM"
       if (!/(am|pm)/i.test(startStr) && /(am|pm)/i.test(rangeParts[1])) {
         const suffix = rangeParts[1].match(/(am|pm)/i)[1];
         startStr = `${startStr} ${suffix}`;
@@ -197,7 +217,7 @@
         return Math.min(240, Math.max(20, Math.round(val)));
       }
     }
-    return 60; // Default 60-minute ongoing window if no end time is specified
+    return 60;
   }
 
   function getAutoScheduleStatus(sched, item) {
@@ -223,7 +243,6 @@
         return 'Completed';
       }
 
-      // Date set without specific time
       const todayKey = now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
       const schedKey = dp.y * 10000 + dp.m * 100 + dp.d;
       if (schedKey > todayKey) return 'Upcoming';
@@ -286,7 +305,6 @@
     } catch (_) {}
   }
 
-  // Detect live editing inside "7. Results" -> auto-mark as "entering" (Continuous tense: Entering... Draft)
   function bindLiveEnteringDetector() {
     const onResultsEdit = e => {
       const secRes = document.getElementById('section-results');
@@ -294,15 +312,12 @@
       const tag = (e.target.tagName || '').toUpperCase();
       if (!['INPUT', 'SELECT', 'TEXTAREA'].includes(tag)) return;
 
-      // Identify the selected program inside 7. Results
       let selectedItemId = '';
       const selects = Array.from(secRes.querySelectorAll('select'));
       for (const sel of selects) {
         const val = String(sel.value || '').trim();
         if (val && st.itemsById[val]) {
           selectedItemId = val;
-          // Only trigger "entering" when user interacts with fields OTHER than the program selector itself,
-          // or if user already started filling winner/position/marks
           if (e.target === sel) return;
           break;
         }
@@ -338,7 +353,6 @@
 
     if (res.ok && ['POST', 'PATCH', 'DELETE'].includes(method) &&
         /\/rest\/v1\/(items|results|stage_schedules|registrations|teams|categories|point_adjustments)/.test(rawUrl)) {
-      // Once results are saved -> automatically promote from not_entered/entering to "entered"
       if (savedResultItemIds.length > 0) {
         setTimeout(async () => {
           for (const id of savedResultItemIds) {
@@ -348,7 +362,6 @@
         }, 550);
       }
 
-      // If results were deleted, check if any "entered" item now has 0 results and revert to "not_entered"
       if (method === 'DELETE' && /\/rest\/v1\/results/.test(rawUrl)) {
         setTimeout(async () => {
           await loadAllData(true);
@@ -378,13 +391,16 @@
       style = document.createElement('style');
       style.id = 'erTabStyles';
       style.textContent = `
-        /* Cleanly hide ONLY the relocated Master Program Matrix inside 4. Items */
         [data-er-relocated-matrix="1"] {
           display: none !important;
         }
-        /* Safely hide other admin sections only while Entered Results tab is active */
         [data-er-hidden-section="1"] {
           display: none !important;
+        }
+
+        /* Prevent height collapse & browser scroll clamping when switching between tall tabs and Gallery */
+        [data-er-main-shell="1"] {
+          min-height: 82vh !important;
         }
 
         /* Single, Crisp Pseudo-Icon Override (Prevents Double Icons like 🏆📊 and 📅🖼️) */
@@ -424,7 +440,10 @@
           line-height: 1.2;
         }
 
-        /* Unified Native-Style Active Purple Highlight & Crisp Pure White Text for ALL Sidebar Tabs */
+        /* Crisp Pure White Text on EVERY Active Purple / Emerald Sidebar Button (1–11) */
+        html body button[data-er-white-text="1"],
+        html body button[data-er-white-text="1"][type="button"],
+        html body button[data-er-white-text="1"] *,
         html body aside button.active,
         html body aside button.asb-active,
         html body aside button.er-sb-active,
@@ -439,20 +458,23 @@
         html body [class*="sidebar" i] button.er-sb-active,
         html body #erAdminNavBtn.er-sb-active,
         html body button.er-gallery-nav-btn.er-sb-active {
-          background-color: #4f46e5 !important;
-          background-image: linear-gradient(135deg, #4f46e5 0%, #6366f1 55%, #7c3aed 100%) !important;
           color: #ffffff !important;
           -webkit-text-fill-color: #ffffff !important;
+        }
+        html body aside button.er-sb-active,
+        html body nav button.er-sb-active,
+        html body [id*="sidebar" i] button.er-sb-active,
+        html body [class*="sidebar" i] button.er-sb-active,
+        html body #erAdminNavBtn.er-sb-active,
+        html body button.er-gallery-nav-btn.er-sb-active {
+          background-color: #4f46e5 !important;
+          background-image: linear-gradient(135deg, #4f46e5 0%, #6366f1 55%, #7c3aed 100%) !important;
           border-color: transparent !important;
           outline: none !important;
           box-shadow: 0 8px 20px -6px rgba(79, 70, 229, 0.52) !important;
           transform: none !important;
         }
-        html body[data-fest-wing="Sports"] aside button.active,
-        html body[data-fest-wing="Sports"] aside button.asb-active,
         html body[data-fest-wing="Sports"] aside button.er-sb-active,
-        html body[data-fest-wing="Sports"] [id*="sidebar" i] button.active,
-        html body[data-fest-wing="Sports"] [id*="sidebar" i] button.asb-active,
         html body[data-fest-wing="Sports"] [id*="sidebar" i] button.er-sb-active,
         html body[data-fest-wing="Sports"] #erAdminNavBtn.er-sb-active,
         html body[data-fest-wing="Sports"] button.er-gallery-nav-btn.er-sb-active {
@@ -511,33 +533,48 @@
           background-color: rgba(255, 255, 255, 0.06) !important;
         }
 
-        /* Polish 10. Gallery Manager: Prevent Height Collapse + Balanced 4-Column Form Grid */
+        /* Pure-CSS 10. Gallery Form Grid (Applies INSTANTLY with zero 5-col -> 4-col flash) */
+        #section-gallery,
+        [id*="gallery" i][id*="section" i],
         [data-er-gal-root="1"] {
           min-height: 540px !important;
         }
+        #section-gallery form,
+        [id*="gallery" i] form,
         form[data-er-gal-form="1"] {
           display: grid !important;
           grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
           gap: 12px !important;
           align-items: end !important;
         }
+        #section-gallery form > :nth-child(5),
+        [id*="gallery" i] form > :nth-child(5),
         form[data-er-gal-form="1"] > :nth-child(5) {
           grid-column: span 1 !important;
         }
+        #section-gallery form > :nth-child(6),
+        [id*="gallery" i] form > :nth-child(6),
         form[data-er-gal-form="1"] > :nth-child(6) {
           grid-column: span 2 !important;
         }
+        #section-gallery form > :nth-child(7),
+        [id*="gallery" i] form > :nth-child(7),
         form[data-er-gal-form="1"] > :nth-child(7) {
           grid-column: span 1 !important;
           width: 100% !important;
           justify-self: stretch !important;
         }
-        form[data-er-gal-form="1"] > :nth-child(7) button,
+        #section-gallery form button[type="submit"],
+        [id*="gallery" i] form button[type="submit"],
         form[data-er-gal-form="1"] button[type="submit"] {
           width: 100% !important;
           min-height: 40px !important;
           justify-content: center !important;
         }
+        #section-gallery form input,
+        #section-gallery form select,
+        [id*="gallery" i] form input,
+        [id*="gallery" i] form select,
         form[data-er-gal-form="1"] input,
         form[data-er-gal-form="1"] select {
           width: 100% !important;
@@ -545,18 +582,28 @@
           box-sizing: border-box !important;
         }
         @media (max-width: 880px) {
+          #section-gallery form,
+          [id*="gallery" i] form,
           form[data-er-gal-form="1"] {
             grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
           }
+          #section-gallery form > :nth-child(6),
+          #section-gallery form > :nth-child(7),
+          [id*="gallery" i] form > :nth-child(6),
+          [id*="gallery" i] form > :nth-child(7),
           form[data-er-gal-form="1"] > :nth-child(6),
           form[data-er-gal-form="1"] > :nth-child(7) {
             grid-column: span 2 !important;
           }
         }
         @media (max-width: 560px) {
+          #section-gallery form,
+          [id*="gallery" i] form,
           form[data-er-gal-form="1"] {
             grid-template-columns: 1fr !important;
           }
+          #section-gallery form > :nth-child(n),
+          [id*="gallery" i] form > :nth-child(n),
           form[data-er-gal-form="1"] > :nth-child(n) {
             grid-column: span 1 !important;
           }
@@ -599,7 +646,6 @@
           font-weight: 500;
         }
 
-        /* Team KPI Strip */
         .er-team-grid {
           display: grid;
           grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
@@ -638,7 +684,6 @@
           font-weight: 800;
         }
 
-        /* Status Filter Pill Strip */
         .er-pills-wrap {
           display: flex;
           flex-direction: column;
@@ -703,7 +748,6 @@
           background-image: linear-gradient(135deg, #059669, #0d9488) !important;
         }
 
-        /* Clean Single-Row Horizontal Filters Bar */
         .er-filters {
           display: flex !important;
           flex-wrap: wrap !important;
@@ -738,7 +782,6 @@
           color: #f8fafc !important;
         }
 
-        /* Buttons */
         .er-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
         html body button.er-btn[type="button"],
         html body button.er-btn[type="submit"] {
@@ -805,7 +848,6 @@
         }
         html body button.er-btn:disabled { opacity: 0.48; cursor: not-allowed; }
 
-        /* Table */
         .er-table-wrap {
           width: 100%;
           overflow-x: auto;
@@ -842,7 +884,6 @@
         body.fest-dark .er-table tbody tr:nth-child(even) { background: rgba(30, 41, 59, 0.35); }
         body.fest-dark .er-table tbody tr:hover { background: rgba(79, 70, 229, 0.14); }
 
-        /* Auto Read-Only Schedule Status Pill */
         .er-sched-pill {
           display: inline-flex;
           align-items: center;
@@ -876,7 +917,6 @@
         body.fest-dark .er-sched-pill.sc-ongoing { background: rgba(239, 68, 68, 0.25); border-color: #f87171; color: #fca5a5; }
         body.fest-dark .er-sched-pill.sc-completed { background: rgba(22, 163, 74, 0.22); border-color: #4ade80; color: #86efac; }
 
-        /* Inline Result Status Dropdown */
         .er-inline-sel {
           border: 1.5px solid #cbd5e1 !important;
           border-radius: 9px !important;
@@ -914,24 +954,11 @@
           background: #fffbeb !important;
           color: #92400e !important;
         }
-        body.fest-dark .er-inline-sel.st-published {
-          background: rgba(22, 163, 74, 0.22) !important;
-          color: #86efac !important;
-        }
-        body.fest-dark .er-inline-sel.st-checked {
-          background: rgba(59, 130, 246, 0.22) !important;
-          color: #93c5fd !important;
-        }
-        body.fest-dark .er-inline-sel.st-entered {
-          background: rgba(139, 92, 246, 0.24) !important;
-          color: #c4b5fd !important;
-        }
-        body.fest-dark .er-inline-sel.st-entering {
-          background: rgba(245, 158, 11, 0.22) !important;
-          color: #fcd34d !important;
-        }
+        body.fest-dark .er-inline-sel.st-published { background: rgba(22, 163, 74, 0.22) !important; color: #86efac !important; }
+        body.fest-dark .er-inline-sel.st-checked { background: rgba(59, 130, 246, 0.22) !important; color: #93c5fd !important; }
+        body.fest-dark .er-inline-sel.st-entered { background: rgba(139, 92, 246, 0.24) !important; color: #c4b5fd !important; }
+        body.fest-dark .er-inline-sel.st-entering { background: rgba(245, 158, 11, 0.22) !important; color: #fcd34d !important; }
 
-        /* Code Box & Badges */
         .er-code-box {
           display: inline-block;
           padding: 4px 8px;
@@ -943,11 +970,8 @@
           background: #f8fafc;
           color: #334155;
         }
-        body.fest-dark .er-code-box {
-          background: #1e293b;
-          border-color: #475569;
-          color: #e2e8f0;
-        }
+        body.fest-dark .er-code-box { background: #1e293b; border-color: #475569; color: #e2e8f0; }
+
         .er-badge {
           display: inline-flex;
           align-items: center;
@@ -990,7 +1014,6 @@
           -webkit-text-fill-color: #f8fafc !important;
         }
 
-        /* Modals */
         .er-modal-bg {
           position: fixed;
           inset: 0;
@@ -1014,11 +1037,7 @@
           padding: 22px;
           box-shadow: 0 28px 68px rgba(0, 0, 0, 0.5);
         }
-        body.fest-dark .er-modal-box {
-          background: #0f172a;
-          color: #f8fafc;
-          border: 1px solid #334155;
-        }
+        body.fest-dark .er-modal-box { background: #0f172a; color: #f8fafc; border: 1px solid #334155; }
       `;
     }
     document.head.appendChild(style);
@@ -1053,6 +1072,11 @@
   }
 
   function polishGalleryPanel() {
+    const refSec = document.getElementById('section-results') || document.getElementById('section-items');
+    if (refSec && refSec.parentElement) {
+      refSec.parentElement.setAttribute('data-er-main-shell', '1');
+    }
+
     const galTitle = Array.from(document.querySelectorAll('h1, h2, h3, div')).find(el => {
       if (el.children.length > 1) return false;
       return /Public\s+Photo\s+Gallery\s+Manager/i.test((el.textContent || '').trim());
@@ -1069,8 +1093,7 @@
   }
 
   // =========================================================
-  // 4. SIDEBAR MENU NUMBERING (8. Entered Results, 9. Stage Schedule, 10. Gallery),
-  //    SINGLE-ICON NORMALIZATION & UNIFIED ACTIVE HIGHLIGHTING
+  // 4. SIDEBAR MENU NUMBERING, SINGLE ICONS & CRISP WHITE ACTIVE TEXT
   // =========================================================
   function ensureEnteredResultsSection() {
     let sec = document.getElementById('section-entered-results');
@@ -1078,6 +1101,8 @@
 
     const refSec = document.getElementById('section-results') || document.getElementById('section-items');
     if (!refSec || !refSec.parentElement) return null;
+
+    refSec.parentElement.setAttribute('data-er-main-shell', '1');
 
     sec = document.createElement('section');
     sec.id = 'section-entered-results';
@@ -1101,6 +1126,40 @@
     if (allBtns[0]) return { container: allBtns[0].parentElement, anchorBtn: allBtns[0] };
 
     return null;
+  }
+
+  // Detect ANY sidebar button that currently has a purple/indigo/emerald active background and enforce crisp white text
+  function syncActiveSidebarWhiteText() {
+    const navInfo = findSidebarNavContainer();
+    if (!navInfo || !navInfo.container) return;
+
+    Array.from(navInfo.container.querySelectorAll('button')).forEach(btn => {
+      if (btn.getAttribute('data-er-inactive') === '1' || btn.getAttribute('data-ph-inactive') === '1') {
+        btn.removeAttribute('data-er-white-text');
+        return;
+      }
+      const cs = getComputedStyle(btn);
+      const hasGrad = Boolean(cs.backgroundImage && cs.backgroundImage !== 'none' && /gradient/i.test(cs.backgroundImage));
+      const bg = cs.backgroundColor || '';
+      const rgb = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/);
+      let isDarkFilled = false;
+      if (rgb) {
+        const r = Number(rgb[1]), g = Number(rgb[2]), b = Number(rgb[3]);
+        const a = rgb[4] === undefined ? 1 : Number(rgb[4]);
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        isDarkFilled = a > 0.65 && lum < 165;
+      }
+      const isMarkedActive =
+        btn.classList.contains('er-sb-active') ||
+        btn.classList.contains('ph-sb-active') ||
+        btn.classList.contains('active') ||
+        btn.classList.contains('asb-active') ||
+        hasGrad ||
+        isDarkFilled;
+
+      if (isMarkedActive) btn.setAttribute('data-er-white-text', '1');
+      else btn.removeAttribute('data-er-white-text');
+    });
   }
 
   function replaceButtonNumberLabel(btn, pattern, replacement) {
@@ -1241,6 +1300,7 @@
     buttons.forEach(b => {
       if (b === activeBtn) {
         b.removeAttribute('data-er-inactive');
+        b.removeAttribute('data-ph-inactive');
         b.style.removeProperty('background');
         b.style.removeProperty('background-color');
         b.style.removeProperty('background-image');
@@ -1248,8 +1308,11 @@
         b.style.removeProperty('border-color');
         b.style.removeProperty('transform');
         b.classList.add('er-sb-active');
+        b.setAttribute('data-er-white-text', '1');
       } else {
-        b.classList.remove('er-sb-active', ...SIDEBAR_ACTIVE_CLASSES);
+        b.classList.remove('er-sb-active', 'ph-sb-active', ...SIDEBAR_ACTIVE_CLASSES);
+        b.removeAttribute('data-er-white-text');
+        b.removeAttribute('data-ph-inactive');
         b.setAttribute('data-er-inactive', '1');
         b.style.setProperty('background', 'transparent', 'important');
         b.style.setProperty('background-image', 'none', 'important');
@@ -1449,6 +1512,7 @@
       updateNavBadgeCount();
       hideLegacyMatrixInItemsTab();
       polishGalleryPanel();
+      syncActiveSidebarWhiteText();
 
       if (st.isActiveTab) {
         renderEnteredResultsView();
@@ -1465,13 +1529,7 @@
   function computeMatrixModel() {
     const teamStats = {};
     st.teams.forEach(t => {
-      teamStats[String(t.id)] = {
-        team: t,
-        p: 0,
-        cp: 0,
-        draft: 0,
-        entered: 0
-      };
+      teamStats[String(t.id)] = { team: t, p: 0, cp: 0, draft: 0, entered: 0 };
     });
 
     const rows = st.items.map(it => {
@@ -1874,7 +1932,6 @@
           </div>
         </div>
 
-        <!-- Team Points KPI Strip -->
         <div class="er-team-grid">
           ${standings.map((s, idx) => `
             <div class="er-team-card">
@@ -1891,7 +1948,6 @@
           `).join('')}
         </div>
 
-        <!-- Clickable Result & Schedule Status Filter Pills -->
         <div class="er-pills-wrap">
           <div class="er-pills-row">
             <span class="er-pills-lbl">Results:</span>
@@ -1913,7 +1969,6 @@
           </div>
         </div>
 
-        <!-- Single-Row Horizontal Search & Dropdown Filters -->
         <div class="er-filters">
           <input id="erSearchInp" class="er-inp" type="text" value="${esc(ui.search)}"
             placeholder="🔍 Search code, program name, category, stage..." />
@@ -1953,7 +2008,6 @@
           </select>
         </div>
 
-        <!-- Master Matrix Table -->
         <div class="er-table-wrap">
           <table class="er-table">
             <thead>
@@ -2038,7 +2092,6 @@
       </div>
     `;
 
-    // Bind Controls
     const sInp = sec.querySelector('#erSearchInp');
     if (sInp) {
       sInp.oninput = e => {
@@ -2066,7 +2119,6 @@
     sec.querySelector('#erExpPdfBtn')?.addEventListener('click', () => exportMatrixPDF(filtered));
     sec.querySelector('#erExpXlsBtn')?.addEventListener('click', () => exportMatrixExcel(filtered));
 
-    // Inline Row Actions
     sec.querySelectorAll('[data-er-inspect]').forEach(b => {
       b.onclick = () => openProgramInspectorModal(b.dataset.erInspect);
     });
@@ -2079,7 +2131,7 @@
   }
 
   // =========================================================
-  // 11. BOOTSTRAP, LIVE CLOCK REFRESH & SIDEBAR INTEROPERABILITY
+  // 11. BOOTSTRAP, ANTI-FLICKER GALLERY & SIDEBAR INTEROPERABILITY
   // =========================================================
   function boot() {
     injectStyles();
@@ -2089,9 +2141,9 @@
     hideLegacyMatrixInItemsTab();
     polishGalleryPanel();
     bindLiveEnteringDetector();
+    syncActiveSidebarWhiteText();
     loadAllData(true);
 
-    // Re-evaluate live clock-based Schedule Status every 30 seconds while tab is open
     setInterval(() => {
       if (st.isActiveTab && st.loaded) renderEnteredResultsView();
     }, 30000);
@@ -2102,6 +2154,7 @@
       renumberSidebarMenus();
       hideLegacyMatrixInItemsTab();
       polishGalleryPanel();
+      syncActiveSidebarWhiteText();
     }, 550);
     setTimeout(() => {
       injectStyles();
@@ -2109,6 +2162,7 @@
       renumberSidebarMenus();
       hideLegacyMatrixInItemsTab();
       polishGalleryPanel();
+      syncActiveSidebarWhiteText();
     }, 1400);
 
     document.addEventListener('click', e => {
@@ -2120,26 +2174,29 @@
       const inSidebar = Boolean(btn.closest('aside, nav, [id*="sidebar" i], [class*="sidebar" i]'));
       const isGalleryBtn = inSidebar && (btn.dataset.erIsGalleryBtn === '1' || /\bGallery\b/i.test(txt));
       const isNavLike = inSidebar ||
-        /^(1\.|2\.|3\.|4\.|5\.|6\.|7\.|8\.|9\.|10\.|⚖️|📊)/i.test(txt) ||
+        /^(1\.|2\.|3\.|4\.|5\.|6\.|7\.|8\.|9\.|10\.|11\.|⚖️|📊)/i.test(txt) ||
         (btn.getAttribute('onclick') || '').includes('showSection');
 
       if (isGalleryBtn) {
-        const savedScrollY = window.scrollY;
+        // Block any scrollTo(0) jump triggered by Gallery's click handler so page stays rock-steady
+        galleryScrollLockUntil = Date.now() + 750;
         closeEnteredResultsTab();
         st.isGalleryActive = true;
 
-        const keepGalleryClean = () => {
+        // Immediately clear any leftover highlight from 11. Participants Status & Points
+        setSidebarCustomHighlight(btn);
+        polishGalleryPanel();
+
+        setTimeout(() => {
           if (!st.isGalleryActive) return;
           setSidebarCustomHighlight(btn);
           polishGalleryPanel();
-          if (savedScrollY > 40 && window.scrollY < 15) {
-            window.scrollTo({ top: savedScrollY, behavior: 'instant' });
-          }
-        };
-
-        setTimeout(keepGalleryClean, 25);
-        setTimeout(keepGalleryClean, 120);
-        setTimeout(keepGalleryClean, 280);
+        }, 50);
+        setTimeout(() => {
+          if (!st.isGalleryActive) return;
+          setSidebarCustomHighlight(btn);
+          polishGalleryPanel();
+        }, 250);
         return;
       }
 
@@ -2149,6 +2206,8 @@
           st.isGalleryActive = false;
           clearSidebarCustomHighlight();
         }
+        setTimeout(syncActiveSidebarWhiteText, 40);
+        setTimeout(syncActiveSidebarWhiteText, 180);
       }
     }, true);
 
@@ -2169,6 +2228,8 @@
         } else if (st.isGalleryActive) {
           const galBtn = document.querySelector('.er-gallery-nav-btn');
           if (galBtn) setSidebarCustomHighlight(galBtn);
+        } else {
+          syncActiveSidebarWhiteText();
         }
       }, 150);
     });
@@ -2183,6 +2244,7 @@
             renumberSidebarMenus();
             hideLegacyMatrixInItemsTab();
             polishGalleryPanel();
+            syncActiveSidebarWhiteText();
             loadAllData(true);
           }, 450);
         }
