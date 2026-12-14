@@ -1,9 +1,9 @@
-// results-fast-entry.js - Smart Fast Result Entry Studio inside "7. Results"
-// Features:
-// 1) Program selection via Type-to-Search (Program Code or Name) OR Dropdown (+ optional Category filter)
-// 2) Instant Admission No. / Chest No. / Code Letter lookup -> Auto-fills Student Name, Category, Team & Class
-// 3) Two-way sync with Winner Dropdown & "Show all category students" checkbox
-// 4) Auto-calculated Points, Duplicate Warning, Edit / Delete Table & Seamless Auto-Status Sync
+// results-fast-entry.js - Participant-Sheet Result Entry Studio inside "7. Results"
+// Workflow:
+// 1) Search/Select Program by Code or Name (or Dropdown + Category/Status Filter) -> Shows full Program Details & Live Team Points
+// 2) Displays ALL Registered/Participated Students of that Program in a clean table (Code Letter, Adm No, Name, Team, Category, Class)
+// 3) Click 🥇 1st / 🥈 2nd / 🥉 3rd / 🎖️ Grade directly on each student's row -> Auto-calculates Points -> Save All in One Click!
+// 4) Supports Ties (shared 1st/2nd/3rd), Quick Admission No. lookup, "Show all category students" toggle, and Group/Team entries.
 (function () {
   if (!window.location.pathname.toLowerCase().includes('admin')) return;
   if (window.__rfeModuleLoaded) return;
@@ -27,23 +27,24 @@
     partsById: {},
     regsByItemId: {},
     resultsByItemId: {},
-    gradeFormat: 'A', // auto-detected from existing results ('A' or 'Grade A')
+    gradeFormat: 'A',
     loading: false,
     loaded: false
   };
 
   const ui = {
     catFilter: '',
+    statusFilter: 'all', // all | not_entered | entered
     selectedItemId: '',
+    partSearch: '',
+    partTeamFilter: '',
     showAllCategoryStudents: false,
-    selectedParticipantId: '',
-    selectedTeamId: '',
-    admText: '',
-    position: '1st',
-    grade: 'A',
-    points: '',
-    editingResultId: '',
-    acIndex: -1
+    quickAdmText: '',
+    extraRowKeys: [], // manually added via Quick Adm No.
+    acIndex: -1,
+    // Row drafts keyed by "p:<participant_id>" or "t:<team_id>"
+    // { resultId, participantId, teamId, position, grade, points, dirty, saved }
+    drafts: {}
   };
 
   function esc(v) {
@@ -131,16 +132,20 @@
     return g === 'None' ? 'No Grade' : `Grade ${g}`;
   }
 
-  // =========================================================
-  // 1. POINT RULES ENGINE (READS CUSTOM RULES FROM fest_settings IF PRESENT)
-  // =========================================================
+  function normalizePosFromDb(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (s.startsWith('1')) return '1st';
+    if (s.startsWith('2')) return '2nd';
+    if (s.startsWith('3')) return '3rd';
+    return 'Grade Only';
+  }
+
   function getPointRules() {
     const defaults = {
       ind: { '1st': 5, '2nd': 3, '3rd': 1 },
       grp: { '1st': 10, '2nd': 6, '3rd': 2 },
       grade: { A: 5, B: 3, C: 1, None: 0 }
     };
-
     try {
       const f = st.fest || {};
       const rawRules = isSports
@@ -151,16 +156,12 @@
         const ind = parsed.individual || parsed.ind || parsed;
         const grp = parsed.group || parsed.grp || parsed;
         const grd = parsed.grades || parsed.grade || parsed;
-
         const pick = (obj, keys, fb) => {
           for (const k of keys) {
-            if (obj && obj[k] !== undefined && obj[k] !== '' && !isNaN(Number(obj[k]))) {
-              return Number(obj[k]);
-            }
+            if (obj && obj[k] !== undefined && obj[k] !== '' && !isNaN(Number(obj[k]))) return Number(obj[k]);
           }
           return fb;
         };
-
         return {
           ind: {
             '1st': pick(ind, ['1st', 'first', 'ind_1st', 'individual_1st'], defaults.ind['1st']),
@@ -181,21 +182,19 @@
         };
       }
     } catch (_) {}
-
     return defaults;
   }
 
-  function calculateDefaultPoints(item, position, grade) {
+  function calcPoints(item, position, grade) {
     const rules = getPointRules();
     const posTable = isGroupItem(item) ? rules.grp : rules.ind;
     const posPts = posTable[position] || 0;
-    const gKey = normalizeGradeValue(grade);
-    const gradePts = rules.grade[gKey] || 0;
-    return posPts + gradePts;
+    const gPts = rules.grade[normalizeGradeValue(grade)] || 0;
+    return posPts + gPts;
   }
 
   // =========================================================
-  // 2. NETWORK HELPER & AUTO-SYNC
+  // 1. NETWORK & AUTO-SYNC
   // =========================================================
   const prevFetch = window.fetch.bind(window);
 
@@ -223,15 +222,17 @@
 
     if (res.ok && ['POST', 'PATCH', 'DELETE'].includes(method) &&
         /\/rest\/v1\/(results|items|participants|registrations|teams|categories|fest_settings)/.test(rawUrl)) {
-      clearTimeout(window.__rfeSyncTimer);
-      window.__rfeSyncTimer = setTimeout(() => loadAllData(true), 450);
+      if (!window.__rfeSuppressOwnSync) {
+        clearTimeout(window.__rfeSyncTimer);
+        window.__rfeSyncTimer = setTimeout(() => loadAllData(true), 450);
+      }
     }
 
     return res;
   };
 
   // =========================================================
-  // 3. STYLES
+  // 2. STYLES
   // =========================================================
   function injectStyles() {
     let style = document.getElementById('rfeModuleStyles');
@@ -239,68 +240,54 @@
       style = document.createElement('style');
       style.id = 'rfeModuleStyles';
       style.textContent = `
-        /* Cleanly hide only legacy redundant entry cards inside #section-results */
         [data-rfe-legacy-hidden="1"] {
           display: none !important;
         }
 
         #rfeStudioRoot {
           font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-          margin-bottom: 18px;
+          margin-bottom: 20px;
         }
 
         .rfe-card {
           background: rgba(255, 255, 255, 0.98);
-          border: 1.5px solid #dbeafe;
+          border: 1.5px solid #e2e8f0;
           border-radius: 22px;
           padding: 20px 22px;
-          margin-bottom: 18px;
-          box-shadow: 0 12px 32px -16px rgba(79, 70, 229, 0.16);
-        }
-        body[data-fest-wing="Sports"] .rfe-card {
-          border-color: #a7f3d0;
-          box-shadow: 0 12px 32px -16px rgba(5, 150, 105, 0.16);
+          margin-bottom: 16px;
+          box-shadow: 0 12px 30px -16px rgba(15, 23, 42, 0.12);
         }
         body.fest-dark .rfe-card {
-          background: rgba(15, 23, 42, 0.94);
+          background: rgba(15, 23, 42, 0.95);
           border-color: #334155;
           color: #f8fafc;
         }
 
-        .rfe-card-head {
-          display: flex;
-          flex-wrap: wrap;
-          align-items: center;
-          justify-content: space-between;
-          gap: 10px;
-          margin-bottom: 16px;
+        .rfe-prog-banner {
+          border-color: #c7d2fe;
+          background: linear-gradient(135deg, rgba(238, 242, 255, 0.55) 0%, rgba(255, 255, 255, 0.98) 60%);
         }
+        body[data-fest-wing="Sports"] .rfe-prog-banner {
+          border-color: #a7f3d0;
+          background: linear-gradient(135deg, rgba(236, 253, 245, 0.58) 0%, rgba(255, 255, 255, 0.98) 60%);
+        }
+        body.fest-dark .rfe-prog-banner {
+          background: rgba(15, 23, 42, 0.96);
+          border-color: #4f46e5;
+        }
+
         .rfe-title {
           margin: 0;
           font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
-          font-size: 17.5px;
+          font-size: 19px;
           font-weight: 900;
-          display: flex;
-          align-items: center;
-          gap: 7px;
+          line-height: 1.25;
         }
         .rfe-sub {
           margin: 3px 0 0;
-          font-size: 12px;
-          opacity: 0.72;
+          font-size: 12.5px;
+          opacity: 0.75;
           font-weight: 600;
-        }
-
-        .rfe-step-box {
-          padding: 14px 16px;
-          border-radius: 16px;
-          background: #f8fafc;
-          border: 1px solid #e2e8f0;
-          margin-bottom: 14px;
-        }
-        body.fest-dark .rfe-step-box {
-          background: rgba(30, 41, 59, 0.52);
-          border-color: #334155;
         }
 
         .rfe-label {
@@ -312,45 +299,17 @@
         }
         body.fest-dark .rfe-label { color: #e2e8f0; }
 
-        .rfe-grid-prog {
+        .rfe-search-grid {
           display: grid;
-          grid-template-columns: 1.25fr 1.65fr 0.85fr;
+          grid-template-columns: 1.45fr 1.55fr 0.85fr 0.75fr;
           gap: 10px;
           align-items: end;
         }
-        .rfe-grid-winner {
-          display: grid;
-          grid-template-columns: 1.05fr 1.55fr;
-          gap: 10px;
-          align-items: end;
+        @media (max-width: 900px) {
+          .rfe-search-grid { grid-template-columns: 1fr 1fr; }
         }
-        .rfe-grid-autofill {
-          display: grid;
-          grid-template-columns: 1.4fr 1fr 1fr 0.75fr;
-          gap: 10px;
-          margin-top: 11px;
-        }
-        .rfe-grid-award {
-          display: grid;
-          grid-template-columns: 1fr 1fr 0.8fr auto;
-          gap: 10px;
-          align-items: end;
-        }
-        @media (max-width: 860px) {
-          .rfe-grid-prog,
-          .rfe-grid-winner,
-          .rfe-grid-autofill,
-          .rfe-grid-award {
-            grid-template-columns: 1fr 1fr;
-          }
-        }
-        @media (max-width: 540px) {
-          .rfe-grid-prog,
-          .rfe-grid-winner,
-          .rfe-grid-autofill,
-          .rfe-grid-award {
-            grid-template-columns: 1fr;
-          }
+        @media (max-width: 560px) {
+          .rfe-search-grid { grid-template-columns: 1fr; }
         }
 
         .rfe-inp, .rfe-sel {
@@ -365,16 +324,10 @@
           outline: none;
           box-sizing: border-box;
           font-family: inherit;
-          transition: border-color 0.14s ease, box-shadow 0.14s ease;
         }
         .rfe-inp:focus, .rfe-sel:focus {
           border-color: #4f46e5 !important;
           box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.14) !important;
-        }
-        body[data-fest-wing="Sports"] .rfe-inp:focus,
-        body[data-fest-wing="Sports"] .rfe-sel:focus {
-          border-color: #059669 !important;
-          box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.14) !important;
         }
         body.fest-dark .rfe-inp, body.fest-dark .rfe-sel {
           background: #0f172a !important;
@@ -382,72 +335,23 @@
           color: #f8fafc !important;
         }
 
-        /* Auto-filled Read-Only Info Fields (Student Name, Category, Team, Class) */
-        .rfe-auto-field {
-          min-height: 41px;
-          padding: 8px 12px;
-          border-radius: 12px;
-          border: 1.5px solid #e2e8f0;
-          background: #ffffff;
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          font-size: 13px;
-          font-weight: 800;
-          color: #0f172a;
-          box-sizing: border-box;
-        }
-        .rfe-auto-field.filled {
-          border-color: #86efac;
-          background: #f0fdf4;
-          color: #14532d;
-        }
-        .rfe-auto-field.warn {
-          border-color: #fcd34d;
-          background: #fffbeb;
-          color: #92400e;
-        }
-        .rfe-auto-field.empty {
-          color: #94a3b8;
-          font-weight: 600;
-          font-style: italic;
-        }
-        body.fest-dark .rfe-auto-field {
-          background: #0f172a;
-          border-color: #334155;
-          color: #f8fafc;
-        }
-        body.fest-dark .rfe-auto-field.filled {
-          background: rgba(22, 163, 74, 0.20);
-          border-color: #4ade80;
-          color: #bbf7d0;
-        }
-        body.fest-dark .rfe-auto-field.warn {
-          background: rgba(245, 158, 11, 0.20);
-          border-color: #fbbf24;
-          color: #fde68a;
-        }
-
-        /* Program Search Autocomplete Dropdown */
+        /* Autocomplete Dropdown */
         .rfe-ac-wrap { position: relative; }
         .rfe-ac-list {
           position: absolute;
           top: calc(100% + 5px);
           left: 0;
           right: 0;
-          z-index: 950;
-          max-height: 270px;
+          z-index: 980;
+          max-height: 290px;
           overflow-y: auto;
           background: #ffffff;
           border: 1.5px solid #c7d2fe;
           border-radius: 14px;
-          box-shadow: 0 18px 40px -12px rgba(15, 23, 42, 0.28);
+          box-shadow: 0 20px 44px -12px rgba(15, 23, 42, 0.28);
           padding: 5px;
         }
-        body.fest-dark .rfe-ac-list {
-          background: #0f172a;
-          border-color: #475569;
-        }
+        body.fest-dark .rfe-ac-list { background: #0f172a; border-color: #475569; }
         .rfe-ac-item {
           padding: 8px 10px;
           border-radius: 10px;
@@ -458,40 +362,30 @@
           gap: 8px;
           font-size: 12.5px;
         }
-        .rfe-ac-item:hover, .rfe-ac-item.active {
-          background: #eef2ff;
-        }
-        body.fest-dark .rfe-ac-item:hover,
-        body.fest-dark .rfe-ac-item.active {
-          background: rgba(79, 70, 229, 0.25);
-        }
+        .rfe-ac-item:hover, .rfe-ac-item.active { background: #eef2ff; }
+        body.fest-dark .rfe-ac-item:hover, body.fest-dark .rfe-ac-item.active { background: rgba(79, 70, 229, 0.26); }
 
-        /* Quick Student Registered Program Chips (when Adm No is typed before picking a program) */
-        .rfe-quick-chips {
+        /* Team Points Strip */
+        .rfe-team-strip {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+          gap: 10px;
+          margin-top: 14px;
+        }
+        .rfe-team-pill {
           display: flex;
-          flex-wrap: wrap;
-          gap: 6px;
-          margin-top: 9px;
           align-items: center;
+          justify-content: space-between;
+          padding: 10px 14px;
+          border-radius: 14px;
+          border: 1.5px solid #e2e8f0;
+          background: #ffffff;
+          font-weight: 900;
+          font-size: 13.5px;
         }
-        html body button.rfe-chip[type="button"] {
-          border: 1px solid #c7d2fe !important;
-          background: #eef2ff !important;
-          color: #3730a3 !important;
-          -webkit-text-fill-color: #3730a3 !important;
-          padding: 4px 10px;
-          border-radius: 999px;
-          font-size: 11px;
-          font-weight: 800;
-          cursor: pointer;
-        }
-        html body button.rfe-chip[type="button"]:hover {
-          background: #4f46e5 !important;
-          color: #ffffff !important;
-          -webkit-text-fill-color: #ffffff !important;
-        }
+        body.fest-dark .rfe-team-pill { background: #1e293b; border-color: #334155; }
 
-        /* Badges & Buttons */
+        /* Badges */
         .rfe-badge {
           display: inline-flex;
           align-items: center;
@@ -510,21 +404,22 @@
         .rfe-b-slate { background: #f1f5f9; color: #475569; }
         body.fest-dark .rfe-b-slate { background: #1e293b; color: #cbd5e1; }
 
+        /* Buttons */
         html body button.rfe-btn[type="button"],
         html body button.rfe-btn[type="submit"] {
           border: 1px solid #cbd5e1 !important;
           background-color: #ffffff !important;
           color: #0f172a !important;
           -webkit-text-fill-color: #0f172a !important;
-          padding: 9px 16px;
-          border-radius: 12px;
-          font-size: 13px;
+          padding: 8px 14px;
+          border-radius: 11px;
+          font-size: 12.5px;
           font-weight: 800;
           cursor: pointer;
           display: inline-flex;
           align-items: center;
           justify-content: center;
-          gap: 6px;
+          gap: 5px;
           white-space: nowrap;
           transition: all 0.14s ease;
         }
@@ -542,14 +437,12 @@
           background-image: linear-gradient(135deg, #4f46e5, #7c3aed) !important;
           color: #ffffff !important;
           -webkit-text-fill-color: #ffffff !important;
-          box-shadow: 0 8px 20px -6px rgba(79, 70, 229, 0.5);
-          min-height: 41px;
+          box-shadow: 0 8px 18px -6px rgba(79, 70, 229, 0.5);
         }
         html body[data-fest-wing="Sports"] button.rfe-btn.primary[type="button"],
         html body[data-fest-wing="Sports"] button.rfe-btn.primary[type="submit"] {
           background-color: #059669 !important;
           background-image: linear-gradient(135deg, #059669, #0d9488) !important;
-          box-shadow: 0 8px 20px -6px rgba(5, 150, 105, 0.5);
         }
         html body button.rfe-btn.danger[type="button"] {
           border: 1px solid #fecdd3 !important;
@@ -558,14 +451,108 @@
           -webkit-text-fill-color: #be123c !important;
         }
         html body button.rfe-btn.mini[type="button"] {
-          padding: 5px 10px;
+          padding: 5px 9px;
           font-size: 11.5px;
           border-radius: 9px;
-          min-height: auto;
         }
-        html body button.rfe-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        html body button.rfe-btn:disabled { opacity: 0.48; cursor: not-allowed; }
 
-        /* Results Table */
+        /* Direct 1st / 2nd / 3rd / Grade Selection Toggle Buttons on Every Student Row */
+        .rfe-pos-group {
+          display: inline-flex;
+          flex-wrap: wrap;
+          gap: 5px;
+          align-items: center;
+        }
+        html body button.rfe-pos-btn[type="button"] {
+          border: 1.5px solid #cbd5e1 !important;
+          background-color: #ffffff !important;
+          color: #334155 !important;
+          -webkit-text-fill-color: #334155 !important;
+          padding: 5px 10px;
+          border-radius: 10px;
+          font-size: 11.5px;
+          font-weight: 800;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: all 0.12s ease;
+        }
+        body.fest-dark button.rfe-pos-btn[type="button"] {
+          background-color: #1e293b !important;
+          border-color: #475569 !important;
+          color: #cbd5e1 !important;
+          -webkit-text-fill-color: #cbd5e1 !important;
+        }
+        html body button.rfe-pos-btn[type="button"]:hover {
+          border-color: #6366f1 !important;
+          transform: translateY(-1px);
+        }
+        html body button.rfe-pos-btn.sel-1st[type="button"] {
+          border-color: #f59e0b !important;
+          background-color: #fef3c7 !important;
+          background-image: linear-gradient(135deg, #fde68a, #f59e0b) !important;
+          color: #451a03 !important;
+          -webkit-text-fill-color: #451a03 !important;
+          box-shadow: 0 4px 12px -4px rgba(245, 158, 11, 0.55);
+        }
+        html body button.rfe-pos-btn.sel-2nd[type="button"] {
+          border-color: #64748b !important;
+          background-color: #e2e8f0 !important;
+          background-image: linear-gradient(135deg, #f1f5f9, #cbd5e1) !important;
+          color: #0f172a !important;
+          -webkit-text-fill-color: #0f172a !important;
+          box-shadow: 0 4px 12px -4px rgba(100, 116, 139, 0.45);
+        }
+        html body button.rfe-pos-btn.sel-3rd[type="button"] {
+          border-color: #ea580c !important;
+          background-color: #ffedd5 !important;
+          background-image: linear-gradient(135deg, #fed7aa, #fb923c) !important;
+          color: #431407 !important;
+          -webkit-text-fill-color: #431407 !important;
+          box-shadow: 0 4px 12px -4px rgba(234, 88, 12, 0.45);
+        }
+        html body button.rfe-pos-btn.sel-grade[type="button"] {
+          border-color: #7c3aed !important;
+          background-color: #ede9fe !important;
+          background-image: linear-gradient(135deg, #ddd6fe, #c4b5fd) !important;
+          color: #3b0764 !important;
+          -webkit-text-fill-color: #3b0764 !important;
+        }
+        html body button.rfe-pos-btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+
+        /* Participants Sheet Toolbar */
+        .rfe-sheet-bar {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 9px;
+          align-items: center;
+          justify-content: space-between;
+          margin-bottom: 12px;
+          padding: 12px 14px;
+          border-radius: 15px;
+          background: #f8fafc;
+          border: 1px solid #e2e8f0;
+        }
+        body.fest-dark .rfe-sheet-bar { background: rgba(30, 41, 59, 0.55); border-color: #334155; }
+
+        /* Quick Adm No Bar */
+        .rfe-quick-adm-bar {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+          align-items: center;
+          padding: 10px 14px;
+          border-radius: 14px;
+          background: #eef2ff;
+          border: 1.5px dashed #a5b4fc;
+          margin-bottom: 12px;
+        }
+        body.fest-dark .rfe-quick-adm-bar {
+          background: rgba(79, 70, 229, 0.14);
+          border-color: rgba(129, 140, 248, 0.45);
+        }
+
+        /* Participants Table */
         .rfe-table-wrap {
           width: 100%;
           overflow-x: auto;
@@ -581,9 +568,9 @@
         }
         .rfe-table th {
           background: #f1f5f9 !important;
-          padding: 11px 12px !important;
+          padding: 11px 10px !important;
           text-align: left;
-          font-size: 11px;
+          font-size: 10.5px;
           font-weight: 800;
           text-transform: uppercase;
           letter-spacing: 0.03em;
@@ -592,75 +579,121 @@
         }
         .rfe-table th.num, .rfe-table td.num { text-align: center; }
         .rfe-table td {
-          padding: 10px 12px !important;
+          padding: 9px 10px !important;
           border-bottom: 1px solid #f1f5f9 !important;
           vertical-align: middle;
         }
+        .rfe-table tbody tr.rfe-row-winner {
+          background: rgba(240, 253, 244, 0.85) !important;
+          box-shadow: inset 4px 0 0 #22c55e;
+        }
+        .rfe-table tbody tr.rfe-row-dirty {
+          background: rgba(254, 249, 195, 0.55) !important;
+          box-shadow: inset 4px 0 0 #f59e0b;
+        }
         body.fest-dark .rfe-table th { background: #1e293b !important; border-color: #334155 !important; }
         body.fest-dark .rfe-table td { border-color: rgba(51, 65, 85, 0.5) !important; }
+        body.fest-dark .rfe-table tbody tr.rfe-row-winner { background: rgba(22, 163, 74, 0.16) !important; }
+        body.fest-dark .rfe-table tbody tr.rfe-row-dirty { background: rgba(245, 158, 11, 0.16) !important; }
+
+        .rfe-row-sel {
+          border: 1.5px solid #cbd5e1 !important;
+          border-radius: 9px !important;
+          padding: 5px 7px !important;
+          font-size: 11.5px !important;
+          font-weight: 800 !important;
+          background: #ffffff !important;
+          color: #0f172a !important;
+          width: auto !important;
+        }
+        .rfe-row-pts {
+          border: 1.5px solid #cbd5e1 !important;
+          border-radius: 9px !important;
+          padding: 5px 7px !important;
+          font-size: 12px !important;
+          font-weight: 900 !important;
+          background: #ffffff !important;
+          color: #0f172a !important;
+          width: 66px !important;
+          text-align: center;
+        }
+        body.fest-dark .rfe-row-sel, body.fest-dark .rfe-row-pts {
+          background: #0f172a !important;
+          border-color: #475569 !important;
+          color: #f8fafc !important;
+        }
+
+        .rfe-avatar {
+          width: 34px;
+          height: 34px;
+          border-radius: 10px;
+          object-fit: cover;
+          border: 1.5px solid #cbd5e1;
+          flex-shrink: 0;
+        }
+        .rfe-avatar-init {
+          width: 34px;
+          height: 34px;
+          border-radius: 10px;
+          background: #eef2ff;
+          color: #4338ca;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 11.5px;
+          font-weight: 900;
+          flex-shrink: 0;
+        }
+        body.fest-dark .rfe-avatar-init { background: #1e293b; color: #a5b4fc; }
+
+        /* Saved Winners Summary Chips */
+        .rfe-winners-strip {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+          margin-top: 12px;
+        }
+        .rfe-winner-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          padding: 6px 11px;
+          border-radius: 12px;
+          background: #ffffff;
+          border: 1.5px solid #86efac;
+          font-size: 12px;
+          font-weight: 800;
+        }
+        body.fest-dark .rfe-winner-chip { background: #1e293b; border-color: #22c55e; }
       `;
     }
     document.head.appendChild(style);
   }
 
   // =========================================================
-  // 4. HIDE ONLY OLD DUPLICATE ENTRY CARD & TABLE INSIDE #section-results
-  //    (PRESERVES POSTER / PRINT / JUDGING TOOLS IF ANY)
+  // 3. COMPLETELY HIDE OLD RESULTS STUDIO UI INSIDE #section-results
   // =========================================================
-  function hideLegacyEntryFormInResultsTab() {
+  function hideLegacyResultsUI() {
     const sec = document.getElementById('section-results');
     if (!sec) return;
 
-    // 1. Hide old "Enter New Result" box (only if it doesn't contain our root or Poster/Print toolbars)
-    Array.from(sec.querySelectorAll('div, form, section')).forEach(el => {
-      if (el.id === 'rfeStudioRoot' || el.closest('#rfeStudioRoot') || el.contains(document.getElementById('rfeStudioRoot'))) return;
-      const txt = (el.textContent || '').trim();
-      if (/Enter\s+New\s+Result/i.test(txt) && txt.length < 1800 && !/WhatsApp\s+Poster|Certificate|Print\s+All/i.test(txt)) {
-        // Hide the tightest card holding "Enter New Result" and "Save Result"
-        if (/Save\s+Result/i.test(txt) && (!el.parentElement || !/Enter\s+New\s+Result/i.test(el.parentElement.textContent || '') || el.parentElement.textContent.length > 2200)) {
-          el.setAttribute('data-rfe-legacy-hidden', '1');
-        }
-      }
-    });
-
-    // 2. Hide old "Entered Results for ..." heading + its immediate table container
-    Array.from(sec.querySelectorAll('h1, h2, h3, h4, div')).forEach(el => {
-      if (el.id === 'rfeStudioRoot' || el.closest('#rfeStudioRoot') || el.children.length > 2) return;
-      const txt = (el.textContent || '').trim();
-      if (/Entered\s+Results\s+for\s+["“]/i.test(txt) && txt.length < 140) {
-        el.setAttribute('data-rfe-legacy-hidden', '1');
-        const next = el.nextElementSibling;
-        if (next && !next.closest('#rfeStudioRoot') && (next.tagName === 'TABLE' || next.querySelector('table'))) {
-          next.setAttribute('data-rfe-legacy-hidden', '1');
-        }
-      }
-    });
-
-    // 3. Hide raw native admin.html result form if visible
     Array.from(sec.children).forEach(ch => {
       if (ch.id === 'rfeStudioRoot') return;
-      if (ch.tagName === 'FORM' && /result/i.test((ch.id || '') + ' ' + (ch.textContent || ''))) {
+      if (ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') return;
+
+      const txt = ch.textContent || '';
+      const isJudgingOrPosterOnly =
+        /Judging\s+Sheet\s+Manager|WhatsApp\s+Poster\s+Studio/i.test(txt) &&
+        !/Enter\s+New\s+Result|TEAM-WISE\s+POINTS\s+IN|Select\s+Winner/i.test(txt);
+
+      if (!isJudgingOrPosterOnly) {
         ch.setAttribute('data-rfe-legacy-hidden', '1');
       }
     });
   }
 
-  // Keep any external program selector inside #section-results (e.g. for Poster/Print tools) synced
-  function syncExternalProgramSelector(itemId) {
-    const sec = document.getElementById('section-results');
-    if (!sec || !itemId) return;
-    Array.from(sec.querySelectorAll('select')).forEach(sel => {
-      if (sel.closest('#rfeStudioRoot')) return;
-      const opt = Array.from(sel.options).find(o => String(o.value) === String(itemId));
-      if (opt && String(sel.value) !== String(itemId)) {
-        sel.value = String(itemId);
-        try { sel.dispatchEvent(new Event('change', { bubbles: true })); } catch (_) {}
-      }
-    });
-  }
-
   // =========================================================
-  // 5. DATA LOADER
+  // 4. DATA LOADER & DRAFT STATE BUILDER
   // =========================================================
   async function loadAllData(silent = false) {
     if (st.loading) return;
@@ -684,7 +717,6 @@
       st.registrations = Array.isArray(regs) ? regs : [];
       st.results = Array.isArray(results) ? results : [];
 
-      // Auto-detect whether existing DB rows store "Grade A" or "A"
       const sampleWithGrade = st.results.find(r => r.grade && String(r.grade).trim() && String(r.grade).toLowerCase() !== 'none');
       if (sampleWithGrade) {
         st.gradeFormat = /^grade\s+/i.test(String(sampleWithGrade.grade).trim()) ? 'Grade A' : 'A';
@@ -715,432 +747,374 @@
         st.resultsByItemId[k].push(r);
       });
 
-      // Default to first program if none selected yet
       if (ui.selectedItemId && !st.itemsById[ui.selectedItemId]) {
         ui.selectedItemId = '';
+        ui.drafts = {};
+      } else if (ui.selectedItemId) {
+        syncDraftsFromDb(ui.selectedItemId, true);
       }
 
       st.loaded = true;
+      hideLegacyResultsUI();
       renderStudio();
-      hideLegacyEntryFormInResultsTab();
     } catch (_) {
     } finally {
       st.loading = false;
     }
   }
 
-  // =========================================================
-  // 6. SMART STUDENT LOOKUP BY ADMISSION NO / CHEST NO / CODE LETTER
-  // =========================================================
-  function lookupStudentByInput(rawInput) {
-    const clean = String(rawInput || '').trim().replace(/^#/, '');
-    if (!clean) return null;
-    const lower = clean.toLowerCase();
-    const compact = normCompact(clean);
-    const numOnly = clean.replace(/^0+/, '') || '0';
-    const isNumericQuery = /^\d+$/.test(clean);
+  function syncDraftsFromDb(itemId, preserveDirty = false) {
+    const prevDrafts = preserveDirty ? ui.drafts : {};
+    const nextDrafts = {};
 
-    // 1. Exact Admission No or Chest No match
-    let stu = st.participants.find(p => {
-      const a = String(p.admission_no || '').trim().toLowerCase();
-      const c = String(p.chest_no || '').trim().toLowerCase();
-      return (a && a === lower) || (c && c === lower);
-    });
-    if (stu) return { student: stu, via: 'Adm No' };
-
-    // 2. Leading-zero agnostic numeric match (e.g. "01" matches "1")
-    if (isNumericQuery) {
-      stu = st.participants.find(p => {
-        const a = String(p.admission_no || '').trim().replace(/^0+/, '') || '0';
-        const c = String(p.chest_no || '').trim().replace(/^0+/, '') || '0';
-        return (String(p.admission_no || '').trim() && /^\d+$/.test(String(p.admission_no).trim()) && a === numOnly) ||
-               (String(p.chest_no || '').trim() && /^\d+$/.test(String(p.chest_no).trim()) && c === numOnly);
-      });
-      if (stu) return { student: stu, via: 'Adm No' };
-    }
-
-    // 3. Compact alphanumeric Admission No match (e.g. "ADM-12" vs "ADM12")
-    if (compact.length >= 2) {
-      stu = st.participants.find(p =>
-        (normCompact(p.admission_no) === compact) || (normCompact(p.chest_no) === compact)
-      );
-      if (stu) return { student: stu, via: 'Adm No' };
-    }
-
-    // 4. Code Letter match inside the currently selected program's registrations
-    if (ui.selectedItemId) {
-      const regs = st.regsByItemId[ui.selectedItemId] || [];
-      const regHit = regs.find(r => {
-        const cl = String(r.code_letter || r.code || '').trim().toLowerCase();
-        return cl && cl === lower;
-      });
-      if (regHit && regHit.participant_id && st.partsById[String(regHit.participant_id)]) {
-        return { student: st.partsById[String(regHit.participant_id)], via: `Code Letter "${regHit.code_letter || regHit.code}"`, reg: regHit };
+    const dbRows = st.resultsByItemId[String(itemId)] || [];
+    dbRows.forEach(r => {
+      const key = r.participant_id ? `p:${r.participant_id}` : (r.team_id ? `t:${r.team_id}` : '');
+      if (!key) return;
+      if (preserveDirty && prevDrafts[key] && prevDrafts[key].dirty) {
+        nextDrafts[key] = prevDrafts[key];
+      } else {
+        nextDrafts[key] = {
+          resultId: String(r.id),
+          participantId: r.participant_id ? String(r.participant_id) : '',
+          teamId: r.team_id ? String(r.team_id) : (r.participant_id && st.partsById[String(r.participant_id)] ? String(st.partsById[String(r.participant_id)].team_id || '') : ''),
+          position: normalizePosFromDb(r.position),
+          grade: normalizeGradeValue(r.grade),
+          points: Number(r.points) || 0,
+          dirty: false,
+          saved: true
+        };
       }
-    }
-
-    return null;
-  }
-
-  function getCandidateOptionsForSelectedItem() {
-    const item = ui.selectedItemId ? st.itemsById[ui.selectedItemId] : null;
-    if (!item) return { mode: 'none', options: [], regsByPartId: {} };
-
-    const regs = st.regsByItemId[String(item.id)] || [];
-    const regsByPartId = {};
-    regs.forEach(r => {
-      if (r.participant_id) regsByPartId[String(r.participant_id)] = r;
     });
 
-    if (isGroupItem(item)) {
-      const options = [];
-      const seenPart = new Set();
-
-      // Registered group participants first
-      regs.forEach(r => {
-        const p = r.participant_id ? st.partsById[String(r.participant_id)] : null;
-        const t = st.teamsById[String(r.team_id || (p && p.team_id))];
-        if (p && !seenPart.has(String(p.id))) {
-          seenPart.add(String(p.id));
-          const cl = r.code_letter ? `[${r.code_letter}] ` : '';
-          options.push({
-            value: `p:${p.id}`,
-            label: `${cl}#${getAdmNo(p)} — ${p.name} (${t ? t.name : 'No Team'})`,
-            participantId: String(p.id),
-            teamId: t ? String(t.id) : ''
-          });
+    if (preserveDirty) {
+      Object.keys(prevDrafts).forEach(k => {
+        if (!nextDrafts[k] && prevDrafts[k] && prevDrafts[k].dirty && prevDrafts[k].position) {
+          nextDrafts[k] = prevDrafts[k];
         }
       });
-
-      // All Teams directly (for team-only group awards)
-      st.teams.forEach(t => {
-        options.push({
-          value: `t:${t.id}`,
-          label: `🚩 TEAM: ${t.name}${t.code ? ' (' + t.code + ')' : ''}`,
-          participantId: '',
-          teamId: String(t.id)
-        });
-      });
-
-      // Also include all category students if checkbox is ticked
-      if (ui.showAllCategoryStudents) {
-        const pool = isOpenCategoryItem(item)
-          ? st.participants
-          : st.participants.filter(p => String(p.category_id) === String(item.category_id));
-        pool.slice().sort(compareAdm).forEach(p => {
-          if (seenPart.has(String(p.id))) return;
-          seenPart.add(String(p.id));
-          const t = st.teamsById[String(p.team_id)];
-          options.push({
-            value: `p:${p.id}`,
-            label: `#${getAdmNo(p)} — ${p.name} (${t ? t.name : 'No Team'})`,
-            participantId: String(p.id),
-            teamId: t ? String(t.id) : ''
-          });
-        });
-      }
-
-      return { mode: 'group', options, regsByPartId };
     }
 
-    // Individual / General / Kulliyya
-    const seen = new Set();
-    const list = [];
+    ui.drafts = nextDrafts;
+  }
 
-    // Registered candidates first
+  function selectProgram(itemId) {
+    ui.selectedItemId = String(itemId || '');
+    ui.partSearch = '';
+    ui.partTeamFilter = '';
+    ui.quickAdmText = '';
+    ui.extraRowKeys = [];
+    ui.acIndex = -1;
+    ui.drafts = {};
+
+    if (ui.selectedItemId) {
+      syncDraftsFromDb(ui.selectedItemId, false);
+    }
+
+    renderStudio();
+  }
+
+  // =========================================================
+  // 5. BUILD PARTICIPANT ROWS FOR THE SELECTED PROGRAM
+  // =========================================================
+  function buildParticipantRows(item) {
+    if (!item) return { rows: [], registeredCount: 0 };
+
+    const regs = st.regsByItemId[String(item.id)] || [];
+    const rows = [];
+    const seen = new Set();
+
+    const addParticipantRow = (p, reg, sourceTag) => {
+      if (!p) return;
+      const key = `p:${p.id}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const team = st.teamsById[String((reg && reg.team_id) || p.team_id)] || null;
+      const cat = st.catsById[String(p.category_id)] || null;
+      rows.push({
+        key,
+        kind: 'participant',
+        p,
+        team,
+        cat,
+        cls: getStudentClass(p),
+        photo: getStudentPhoto(p),
+        codeLetter: reg ? String(reg.code_letter || reg.code || '').trim() : '',
+        itemTitle: reg ? String(reg.item_title || '').trim() : '',
+        registered: Boolean(reg),
+        sourceTag
+      });
+    };
+
+    const addTeamRow = (t, reg, sourceTag) => {
+      if (!t) return;
+      const key = `t:${t.id}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      rows.push({
+        key,
+        kind: 'team',
+        p: null,
+        team: t,
+        cat: st.catsById[String(item.category_id)] || null,
+        cls: '',
+        photo: '',
+        codeLetter: reg ? String(reg.code_letter || reg.code || '').trim() : '',
+        itemTitle: reg ? String(reg.item_title || '').trim() : '',
+        registered: Boolean(reg),
+        sourceTag
+      });
+    };
+
+    // 1. All registered entries for this program FIRST
+    let regCount = 0;
     regs.forEach(r => {
-      const p = r.participant_id ? st.partsById[String(r.participant_id)] : null;
-      if (p && !seen.has(String(p.id))) {
-        seen.add(String(p.id));
-        list.push({ p, reg: r });
+      if (r.participant_id && st.partsById[String(r.participant_id)]) {
+        regCount++;
+        addParticipantRow(st.partsById[String(r.participant_id)], r, 'Registered');
+      } else if (r.team_id && st.teamsById[String(r.team_id)]) {
+        regCount++;
+        addTeamRow(st.teamsById[String(r.team_id)], r, 'Registered Team');
       }
     });
 
-    // If checkbox checked OR no one registered yet, show category students (or all for General/Kulliyya)
-    if (ui.showAllCategoryStudents || list.length === 0) {
+    // 2. Any already-awarded / drafted rows not in registrations
+    Object.keys(ui.drafts).forEach(k => {
+      if (seen.has(k)) return;
+      const d = ui.drafts[k];
+      if (d.participantId && st.partsById[d.participantId]) {
+        addParticipantRow(st.partsById[d.participantId], null, d.saved ? 'Saved Result' : 'Selected');
+      } else if (d.teamId && st.teamsById[d.teamId]) {
+        addTeamRow(st.teamsById[d.teamId], null, d.saved ? 'Saved Team Result' : 'Selected Team');
+      }
+    });
+
+    // 3. Any students explicitly added via Quick Admission No. bar
+    ui.extraRowKeys.forEach(k => {
+      if (seen.has(k)) return;
+      if (k.startsWith('p:')) {
+        const p = st.partsById[k.slice(2)];
+        if (p) addParticipantRow(p, null, 'Added via Adm No');
+      }
+    });
+
+    // 4. For Group items: always include Teams below registered rows so team-level awards are 1 click away
+    if (isGroupItem(item)) {
+      st.teams.forEach(t => addTeamRow(t, null, 'Team Entry'));
+    }
+
+    // 5. If "Show all category students" is ticked, append remaining students of that category
+    if (ui.showAllCategoryStudents) {
       const pool = isOpenCategoryItem(item)
         ? st.participants
         : st.participants.filter(p => String(p.category_id) === String(item.category_id));
       pool.slice().sort(compareAdm).forEach(p => {
-        if (!seen.has(String(p.id))) {
-          seen.add(String(p.id));
-          list.push({ p, reg: null });
-        }
+        addParticipantRow(p, null, 'Category Student');
       });
     }
 
-    // If a student outside this list was matched via Admission No, include them so dropdown stays synced
-    if (ui.selectedParticipantId && !seen.has(ui.selectedParticipantId) && st.partsById[ui.selectedParticipantId]) {
-      seen.add(ui.selectedParticipantId);
-      list.unshift({ p: st.partsById[ui.selectedParticipantId], reg: regsByPartId[ui.selectedParticipantId] || null });
-    }
-
-    const options = list.map(({ p, reg }) => {
-      const t = st.teamsById[String(p.team_id)];
-      const cl = reg && reg.code_letter ? `[${reg.code_letter}] ` : '';
-      return {
-        value: `p:${p.id}`,
-        label: `${cl}#${getAdmNo(p)} — ${p.name} (${t ? t.name : 'No Team'})`,
-        participantId: String(p.id),
-        teamId: t ? String(t.id) : ''
+    // Sort: Registered first (by Code Letter or Adm No), then Winners/Selected, then extra
+    rows.sort((a, b) => {
+      const aWin = ui.drafts[a.key] && ui.drafts[a.key].position ? 1 : 0;
+      const bWin = ui.drafts[b.key] && ui.drafts[b.key].position ? 1 : 0;
+      const posRank = k => {
+        const pos = ui.drafts[k]?.position;
+        if (pos === '1st') return 1;
+        if (pos === '2nd') return 2;
+        if (pos === '3rd') return 3;
+        if (pos === 'Grade Only') return 4;
+        return 9;
       };
+      // Keep winners grouped neatly at top ONLY if already saved; while actively clicking, keep natural order so rows don't jump!
+      if (a.registered !== b.registered) return a.registered ? -1 : 1;
+      if (a.kind !== b.kind) return a.kind === 'participant' ? -1 : 1;
+      if (a.codeLetter && b.codeLetter && a.codeLetter !== b.codeLetter) {
+        return a.codeLetter.localeCompare(b.codeLetter, undefined, { numeric: true });
+      }
+      if (a.p && b.p) return compareAdm(a.p, b.p);
+      if (aWin !== bWin) return posRank(a.key) - posRank(b.key);
+      return String(a.team?.name || '').localeCompare(String(b.team?.name || ''));
     });
 
-    return { mode: 'individual', options, regsByPartId };
+    return { rows, registeredCount: regCount };
+  }
+
+  function lookupStudentByAdm(raw) {
+    const clean = String(raw || '').trim().replace(/^#/, '');
+    if (!clean) return null;
+    const lower = clean.toLowerCase();
+    const compact = normCompact(clean);
+    const numOnly = clean.replace(/^0+/, '') || '0';
+    const isNum = /^\d+$/.test(clean);
+
+    return (
+      st.participants.find(p => {
+        const a = String(p.admission_no || '').trim().toLowerCase();
+        const c = String(p.chest_no || '').trim().toLowerCase();
+        return (a && a === lower) || (c && c === lower);
+      }) ||
+      (isNum && st.participants.find(p => {
+        const a = String(p.admission_no || '').trim();
+        const c = String(p.chest_no || '').trim();
+        return (/^\d+$/.test(a) && (a.replace(/^0+/, '') || '0') === numOnly) ||
+               (/^\d+$/.test(c) && (c.replace(/^0+/, '') || '0') === numOnly);
+      })) ||
+      (compact.length >= 2 && st.participants.find(p =>
+        normCompact(p.admission_no) === compact || normCompact(p.chest_no) === compact
+      )) ||
+      null
+    );
   }
 
   // =========================================================
-  // 7. LIVE AUTO-FILL DISPLAY UPDATER (WITHOUT LOSING INPUT FOCUS)
+  // 6. ROW SELECTION & DATABASE SAVE / DELETE HANDLERS
   // =========================================================
-  function updateAutoFillDisplayOnly() {
-    const root = document.getElementById('rfeStudioRoot');
-    if (!root) return;
-
-    const item = ui.selectedItemId ? st.itemsById[ui.selectedItemId] : null;
-    const stu = ui.selectedParticipantId ? st.partsById[ui.selectedParticipantId] : null;
-    const team = stu
-      ? st.teamsById[String(stu.team_id)]
-      : (ui.selectedTeamId ? st.teamsById[ui.selectedTeamId] : null);
-    const cat = stu ? st.catsById[String(stu.category_id)] : null;
-    const cls = stu ? getStudentClass(stu) : '';
-    const photo = stu ? getStudentPhoto(stu) : '';
-
-    const nameBox = root.querySelector('#rfeAutoName');
-    const catBox = root.querySelector('#rfeAutoCat');
-    const teamBox = root.querySelector('#rfeAutoTeam');
-    const clsBox = root.querySelector('#rfeAutoClass');
-    const statusBar = root.querySelector('#rfeMatchStatus');
-    const quickChips = root.querySelector('#rfeQuickStuProgs');
-
-    if (stu) {
-      const itemCatMismatch = Boolean(
-        item && !isOpenCategoryItem(item) && item.category_id &&
-        String(stu.category_id) !== String(item.category_id)
-      );
-      const clsTone = itemCatMismatch ? 'warn' : 'filled';
-      const regsForItem = item ? (st.regsByItemId[String(item.id)] || []) : [];
-      const regMatch = regsForItem.find(r => String(r.participant_id) === String(stu.id));
-
-      if (nameBox) {
-        nameBox.className = `rfe-auto-field ${clsTone}`;
-        nameBox.innerHTML =
-          (photo ? `<img src="${esc(photo)}" style="width:26px;height:26px;border-radius:7px;object-fit:cover;flex-shrink:0;" />` : '<span>👤</span>') +
-          `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(stu.name)} <span style="opacity:0.65;font-size:11.5px;">(#${esc(getAdmNo(stu))})</span></span>`;
+  async function markProgramEnteringIfNeeded(item) {
+    if (!item || isItemLocked(item)) return;
+    const cur = String(item.result_status || '').trim().toLowerCase();
+    if (!cur || cur === 'not_entered') {
+      item.result_status = 'entering';
+      try {
+        window.__rfeSuppressOwnSync = true;
+        await db.from('items').update({ result_status: 'entering' }).eq('id', item.id);
+      } catch (_) {
+      } finally {
+        setTimeout(() => { window.__rfeSuppressOwnSync = false; }, 250);
       }
-      if (catBox) {
-        catBox.className = `rfe-auto-field ${clsTone}`;
-        catBox.innerHTML = `<span>🏷️</span><span>${esc(cat ? cat.name : 'No Category')}</span>`;
-      }
-      if (teamBox) {
-        teamBox.className = `rfe-auto-field ${clsTone}`;
-        teamBox.innerHTML = `<span>🚩</span><span>${esc(team ? team.name : 'No Team')}</span>`;
-      }
-      if (clsBox) {
-        clsBox.className = `rfe-auto-field ${clsTone}`;
-        clsBox.innerHTML = `<span>🏫</span><span>${esc(cls || '—')}</span>`;
-      }
-
-      if (statusBar) {
-        if (!item) {
-          statusBar.innerHTML = `<span class="rfe-badge rfe-b-blue">✅ Student found! Now select a Program above or click one of their registered programs below.</span>`;
-        } else if (itemCatMismatch) {
-          const itemCat = st.catsById[String(item.category_id)];
-          statusBar.innerHTML = `<span class="rfe-badge rfe-b-amber">⚠️ Category Mismatch: Student is in <strong>${esc(cat ? cat.name : '—')}</strong>, but Program is in <strong>${esc(itemCat ? itemCat.name : '—')}</strong></span>`;
-        } else if (regMatch) {
-          const cl = regMatch.code_letter ? ` • Code Letter: ${esc(regMatch.code_letter)}` : '';
-          statusBar.innerHTML = `<span class="rfe-badge rfe-b-green">✅ Registered for "${esc(item.name)}"${cl}</span>`;
-        } else {
-          statusBar.innerHTML = `<span class="rfe-badge rfe-b-blue">ℹ️ Category matches (${esc(cat ? cat.name : '—')}) — not pre-registered for this program</span>`;
-        }
-      }
-
-      // Show student's registered programs as quick-select chips if no program is selected yet
-      if (quickChips) {
-        const stuRegs = st.registrations.filter(r => String(r.participant_id) === String(stu.id) && st.itemsById[String(r.item_id)]);
-        if (!item && stuRegs.length > 0) {
-          quickChips.style.display = 'flex';
-          quickChips.innerHTML =
-            `<span style="font-size:11px;font-weight:800;opacity:0.7;">Registered Programs:</span>` +
-            stuRegs.map(r => {
-              const it = st.itemsById[String(r.item_id)];
-              return `<button type="button" class="rfe-chip" data-rfe-pick-item="${esc(it.id)}">${it.item_code ? '[' + esc(it.item_code) + '] ' : ''}${esc(it.name)}</button>`;
-            }).join('');
-          quickChips.querySelectorAll('[data-rfe-pick-item]').forEach(b => {
-            b.onclick = () => selectProgram(b.dataset.rfePickItem, { keepStudent: true });
-          });
-        } else {
-          quickChips.style.display = 'none';
-          quickChips.innerHTML = '';
-        }
-      }
-    } else if (team) {
-      if (nameBox) { nameBox.className = 'rfe-auto-field filled'; nameBox.innerHTML = `<span>🚩</span><span>TEAM: ${esc(team.name)}</span>`; }
-      if (catBox) {
-        const itemCat = item ? st.catsById[String(item.category_id)] : null;
-        catBox.className = 'rfe-auto-field filled';
-        catBox.innerHTML = `<span>🏷️</span><span>${esc(itemCat ? itemCat.name : 'Group / Team')}</span>`;
-      }
-      if (teamBox) { teamBox.className = 'rfe-auto-field filled'; teamBox.innerHTML = `<span>🚩</span><span>${esc(team.name)}</span>`; }
-      if (clsBox) { clsBox.className = 'rfe-auto-field empty'; clsBox.textContent = 'Group Entry'; }
-      if (statusBar) statusBar.innerHTML = `<span class="rfe-badge rfe-b-purple">🚩 Team Entry Selected: ${esc(team.name)}</span>`;
-      if (quickChips) { quickChips.style.display = 'none'; quickChips.innerHTML = ''; }
-    } else {
-      if (nameBox) { nameBox.className = 'rfe-auto-field empty'; nameBox.textContent = 'Auto-fills from Adm No...'; }
-      if (catBox) { catBox.className = 'rfe-auto-field empty'; catBox.textContent = 'Auto-fills Category...'; }
-      if (teamBox) { teamBox.className = 'rfe-auto-field empty'; teamBox.textContent = 'Auto-fills Team...'; }
-      if (clsBox) { clsBox.className = 'rfe-auto-field empty'; clsBox.textContent = '—'; }
-      if (statusBar) {
-        statusBar.innerHTML = ui.admText.trim()
-          ? `<span class="rfe-badge rfe-b-red">❌ No student found with Admission No. "${esc(ui.admText.trim())}"</span>`
-          : '';
-      }
-      if (quickChips) { quickChips.style.display = 'none'; quickChips.innerHTML = ''; }
     }
   }
 
-  function syncWinnerDropdownSelection() {
-    const sel = document.getElementById('rfeWinnerSelect');
-    if (!sel) return;
-    if (ui.selectedParticipantId) {
-      const targetVal = `p:${ui.selectedParticipantId}`;
-      let opt = Array.from(sel.options).find(o => o.value === targetVal);
-      if (!opt) {
-        const p = st.partsById[ui.selectedParticipantId];
-        if (p) {
-          const t = st.teamsById[String(p.team_id)];
-          opt = document.createElement('option');
-          opt.value = targetVal;
-          opt.textContent = `#${getAdmNo(p)} — ${p.name} (${t ? t.name : 'No Team'})`;
-          sel.appendChild(opt);
-        }
-      }
-      sel.value = targetVal;
-    } else if (ui.selectedTeamId) {
-      sel.value = `t:${ui.selectedTeamId}`;
-    } else {
-      sel.value = '';
-    }
-  }
-
-  // =========================================================
-  // 8. PROGRAM SELECTION & SAVE / UPDATE / DELETE RESULT
-  // =========================================================
-  function selectProgram(itemId, opts = {}) {
-    ui.selectedItemId = String(itemId || '');
-    ui.editingResultId = '';
-    ui.acIndex = -1;
-
-    if (!opts.keepStudent) {
-      ui.selectedParticipantId = '';
-      ui.selectedTeamId = '';
-      ui.admText = '';
-    }
-
-    const item = ui.selectedItemId ? st.itemsById[ui.selectedItemId] : null;
-    if (item) {
-      // Auto-pick next logical position (1st -> 2nd -> 3rd) based on existing results
-      const existing = st.resultsByItemId[String(item.id)] || [];
-      const taken = new Set(existing.map(r => String(r.position || '').toLowerCase()));
-      if (!taken.has('1st')) ui.position = '1st';
-      else if (!taken.has('2nd')) ui.position = '2nd';
-      else if (!taken.has('3rd')) ui.position = '3rd';
-      else ui.position = '1st';
-
-      ui.grade = isSports ? 'None' : 'A';
-      ui.points = String(calculateDefaultPoints(item, ui.position, ui.grade));
-      syncExternalProgramSelector(item.id);
-    }
-
-    renderStudio();
-
-    if (opts.focusAdm) {
-      setTimeout(() => {
-        const adm = document.getElementById('rfeAdmInput');
-        if (adm) adm.focus();
-      }, 40);
-    }
-  }
-
-  async function saveResultRecord(e) {
-    if (e) e.preventDefault();
-    const item = ui.selectedItemId ? st.itemsById[ui.selectedItemId] : null;
-    if (!item) {
-      notify('Please select a Program first (type Program Code/Name or choose from Dropdown).', true);
-      document.getElementById('rfeProgSearch')?.focus();
-      return;
-    }
+  function toggleRowPosition(rowKey, targetPos, meta) {
+    const item = st.itemsById[ui.selectedItemId];
+    if (!item) return;
     if (isItemLocked(item)) {
       notify(`🔒 "${item.name}" is LOCKED. Unlock it in "8. Entered Results" first.`, true);
       return;
     }
 
-    const stu = ui.selectedParticipantId ? st.partsById[ui.selectedParticipantId] : null;
-    const teamId = stu ? stu.team_id : ui.selectedTeamId;
+    const existing = ui.drafts[rowKey];
 
-    if (!stu && !teamId) {
-      notify('Please enter a valid Admission No. or select a Winner from the dropdown.', true);
-      document.getElementById('rfeAdmInput')?.focus();
-      return;
-    }
-
-    // Warn if exact same student is already entered for this program (unless editing that same row)
-    const existing = st.resultsByItemId[String(item.id)] || [];
-    if (stu) {
-      const dup = existing.find(r =>
-        String(r.participant_id) === String(stu.id) &&
-        String(r.id) !== String(ui.editingResultId)
-      );
-      if (dup) {
-        if (!confirm(`⚠️ "${stu.name}" (#${getAdmNo(stu)}) already has a result (${dup.position}) in "${item.name}".\n\nSave another entry for the same student?`)) {
-          return;
-        }
+    // Clicking the already-selected position clears unsaved selection (or asks to delete if saved)
+    if (existing && existing.position === targetPos) {
+      if (existing.saved && existing.resultId) {
+        deleteSavedRow(rowKey);
+      } else {
+        delete ui.drafts[rowKey];
+        renderStudio();
       }
-    }
-
-    const ptsInput = document.getElementById('rfePointsInput');
-    const ptsVal = Number(ptsInput ? ptsInput.value : ui.points);
-    if (isNaN(ptsVal)) {
-      notify('Please enter valid Points.', true);
       return;
     }
 
-    const saveBtn = document.getElementById('rfeSaveBtn');
-    if (saveBtn) {
-      saveBtn.disabled = true;
-      saveBtn.textContent = ui.editingResultId ? 'Updating...' : 'Saving...';
-    }
+    const defaultGrade = existing ? existing.grade : (isSports ? 'None' : 'A');
+    const autoPts = calcPoints(item, targetPos, defaultGrade);
 
+    ui.drafts[rowKey] = {
+      resultId: existing ? existing.resultId : '',
+      participantId: meta.participantId || (existing ? existing.participantId : ''),
+      teamId: meta.teamId || (existing ? existing.teamId : ''),
+      position: targetPos,
+      grade: defaultGrade,
+      points: autoPts,
+      dirty: true,
+      saved: existing ? existing.saved : false
+    };
+
+    markProgramEnteringIfNeeded(item);
+    renderStudio();
+  }
+
+  function updateRowGrade(rowKey, nextGrade) {
+    const item = st.itemsById[ui.selectedItemId];
+    const d = ui.drafts[rowKey];
+    if (!item || !d) return;
+    d.grade = nextGrade;
+    d.points = calcPoints(item, d.position, nextGrade);
+    d.dirty = true;
+    renderStudio();
+  }
+
+  function updateRowPointsLive(rowKey, rawVal) {
+    const d = ui.drafts[rowKey];
+    if (!d) return;
+    const n = Number(rawVal);
+    d.points = isNaN(n) ? 0 : n;
+    d.dirty = true;
+    updateSaveButtonCountersOnly();
+  }
+
+  function updateSaveButtonCountersOnly() {
+    const dirtyCount = Object.values(ui.drafts).filter(d => d.dirty && d.position).length;
+    document.querySelectorAll('[data-rfe-save-all]').forEach(btn => {
+      btn.disabled = dirtyCount === 0;
+      btn.textContent = dirtyCount > 0
+        ? `💾 Save All Selected Results (${dirtyCount})`
+        : '✅ All Changes Saved';
+    });
+  }
+
+  async function persistSingleDraft(item, d) {
     const payload = {
       item_id: item.id,
-      participant_id: stu ? stu.id : null,
-      team_id: teamId || null,
-      position: ui.position === 'Grade Only' ? 'None' : ui.position,
-      grade: formatGradeForDb(ui.grade),
-      points: ptsVal,
+      participant_id: d.participantId || null,
+      team_id: d.teamId || null,
+      position: d.position === 'Grade Only' ? 'None' : d.position,
+      grade: formatGradeForDb(d.grade),
+      points: Number(d.points) || 0,
       wing: activeWing
     };
 
-    try {
-      let attempts = 0;
-      while (attempts < 5) {
-        attempts++;
-        const query = ui.editingResultId
-          ? db.from('results').update(payload).eq('id', ui.editingResultId)
-          : db.from('results').insert(payload);
-        const { error } = await query;
-        if (!error) break;
-
-        const msg = String(error.message || '');
-        const colMatch = msg.match(/Could not find the '([^']+)' column/i) ||
-                         msg.match(/column "([^"]+)" of relation "results" does not exist/i);
-        if (colMatch && colMatch[1] && colMatch[1] !== 'item_id' && colMatch[1] !== 'points') {
-          delete payload[colMatch[1]];
-        } else {
-          throw error;
+    let attempts = 0;
+    while (attempts < 5) {
+      attempts++;
+      const q = d.resultId
+        ? db.from('results').update(payload).eq('id', d.resultId)
+        : db.from('results').insert(payload).select();
+      const { data, error } = await q;
+      if (!error) {
+        if (!d.resultId && Array.isArray(data) && data[0] && data[0].id) {
+          d.resultId = String(data[0].id);
         }
+        d.dirty = false;
+        d.saved = true;
+        return;
+      }
+      const msg = String(error.message || '');
+      const colMatch = msg.match(/Could not find the '([^']+)' column/i) ||
+                       msg.match(/column "([^"]+)" of relation "results" does not exist/i);
+      if (colMatch && colMatch[1] && colMatch[1] !== 'item_id' && colMatch[1] !== 'points') {
+        delete payload[colMatch[1]];
+      } else {
+        throw error;
+      }
+    }
+  }
+
+  async function saveDraftKeys(keys) {
+    const item = st.itemsById[ui.selectedItemId];
+    if (!item) return;
+    if (isItemLocked(item)) {
+      notify(`🔒 "${item.name}" is LOCKED. Unlock it in "8. Entered Results" first.`, true);
+      return;
+    }
+
+    const targets = keys
+      .map(k => ui.drafts[k])
+      .filter(d => d && d.dirty && d.position);
+
+    if (!targets.length) return;
+
+    document.querySelectorAll('[data-rfe-save-all]').forEach(b => {
+      b.disabled = true;
+      b.textContent = `Saving ${targets.length} result${targets.length > 1 ? 's' : ''}...`;
+    });
+
+    window.__rfeSuppressOwnSync = true;
+    try {
+      for (const d of targets) {
+        await persistSingleDraft(item, d);
       }
 
-      // Auto-mark item result_status as "entered" if currently not_entered / entering
+      // Auto-promote status to "entered" if currently not_entered or entering
       const curSt = String(item.result_status || '').trim().toLowerCase();
       if (!curSt || curSt === 'not_entered' || curSt === 'entering' || curSt === 'draft') {
         try {
@@ -1149,84 +1123,48 @@
         } catch (_) {}
       }
 
-      const wasEdit = Boolean(ui.editingResultId);
-      notify(wasEdit ? '✅ Result updated!' : `✅ Result saved for "${item.name}"!`);
-
-      // Prepare cleanly for next entry
-      ui.editingResultId = '';
-      ui.selectedParticipantId = '';
-      ui.selectedTeamId = '';
-      ui.admText = '';
-
-      if (!wasEdit) {
-        if (ui.position === '1st') ui.position = '2nd';
-        else if (ui.position === '2nd') ui.position = '3rd';
-        ui.points = String(calculateDefaultPoints(item, ui.position, ui.grade));
-      }
-
-      await loadAllData(true);
-      setTimeout(() => {
-        const adm = document.getElementById('rfeAdmInput');
-        if (adm) adm.focus();
-      }, 60);
+      notify(`✅ Saved ${targets.length} result${targets.length > 1 ? 's' : ''} for "${item.name}"!`);
     } catch (err) {
       notify('Save failed: ' + err.message, true);
-      if (saveBtn) {
-        saveBtn.disabled = false;
-        saveBtn.textContent = ui.editingResultId ? '💾 Update Result' : '💾 Save Result';
-      }
+    } finally {
+      setTimeout(() => { window.__rfeSuppressOwnSync = false; }, 350);
+      await loadAllData(true);
     }
   }
 
-  function startEditResult(resId) {
-    const item = ui.selectedItemId ? st.itemsById[ui.selectedItemId] : null;
-    if (!item) return;
+  async function deleteSavedRow(rowKey) {
+    const item = st.itemsById[ui.selectedItemId];
+    const d = ui.drafts[rowKey];
+    if (!item || !d) return;
     if (isItemLocked(item)) {
       notify(`🔒 "${item.name}" is LOCKED. Unlock it in "8. Entered Results" first.`, true);
       return;
     }
-    const row = (st.resultsByItemId[String(item.id)] || []).find(r => String(r.id) === String(resId));
-    if (!row) return;
 
-    ui.editingResultId = String(row.id);
-    ui.selectedParticipantId = row.participant_id ? String(row.participant_id) : '';
-    ui.selectedTeamId = row.team_id ? String(row.team_id) : '';
-    const stu = ui.selectedParticipantId ? st.partsById[ui.selectedParticipantId] : null;
-    ui.admText = stu ? getAdmNo(stu) : '';
-    const pos = String(row.position || '').trim();
-    ui.position = ['1st', '2nd', '3rd'].includes(pos) ? pos : 'Grade Only';
-    ui.grade = normalizeGradeValue(row.grade);
-    ui.points = String(row.points ?? 0);
-
-    renderStudio();
-    document.getElementById('rfeStudioRoot')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-
-  async function deleteResultRow(resId) {
-    const item = ui.selectedItemId ? st.itemsById[ui.selectedItemId] : null;
-    if (item && isItemLocked(item)) {
-      notify(`🔒 "${item.name}" is LOCKED. Unlock it in "8. Entered Results" first.`, true);
+    if (!d.resultId) {
+      delete ui.drafts[rowKey];
+      renderStudio();
       return;
     }
-    if (!confirm('Delete this entered result?')) return;
+
+    if (!confirm('Remove this saved result?')) return;
+
+    window.__rfeSuppressOwnSync = true;
     try {
-      const { error } = await db.from('results').delete().eq('id', resId);
+      const { error } = await db.from('results').delete().eq('id', d.resultId);
       if (error) throw error;
-      if (ui.editingResultId === String(resId)) {
-        ui.editingResultId = '';
-        ui.selectedParticipantId = '';
-        ui.selectedTeamId = '';
-        ui.admText = '';
-      }
-      notify('✅ Result deleted.');
-      await loadAllData(true);
+      delete ui.drafts[rowKey];
+      notify('✅ Result removed.');
     } catch (err) {
       notify('Delete failed: ' + err.message, true);
+    } finally {
+      setTimeout(() => { window.__rfeSuppressOwnSync = false; }, 350);
+      await loadAllData(true);
     }
   }
 
   // =========================================================
-  // 9. MAIN RENDERER
+  // 7. MAIN RENDERER
   // =========================================================
   function ensureMountRoot() {
     const sec = document.getElementById('section-results');
@@ -1247,260 +1185,409 @@
     const item = ui.selectedItemId ? st.itemsById[ui.selectedItemId] : null;
     const itemCat = item ? st.catsById[String(item.category_id)] : null;
     const locked = isItemLocked(item);
-    const progResults = item ? (st.resultsByItemId[String(item.id)] || []) : [];
-    const { options: winnerOptions } = getCandidateOptionsForSelectedItem();
 
-    const dropdownItems = ui.catFilter
-      ? st.items.filter(it => String(it.category_id) === ui.catFilter)
-      : st.items;
+    // Filter dropdown programs
+    const dropdownItems = st.items.filter(it => {
+      if (ui.catFilter && String(it.category_id) !== ui.catFilter) return false;
+      const rCnt = (st.resultsByItemId[String(it.id)] || []).length;
+      if (ui.statusFilter === 'not_entered' && rCnt > 0) return false;
+      if (ui.statusFilter === 'entered' && rCnt === 0) return false;
+      return true;
+    });
 
     const progInputText = item
       ? `${item.item_code ? item.item_code + ' — ' : ''}${item.name}`
       : '';
 
-    const statusBadgeText = item
-      ? (String(item.result_status || '').toLowerCase() === 'published' ? '🚀 Published'
-        : (String(item.result_status || '').toLowerCase() === 'checked' ? '✅ CP'
-        : (progResults.length > 0 ? '📥 Entered' : '📋 Not Entered')))
+    const { rows: allPartRows, registeredCount } = buildParticipantRows(item);
+
+    // Compute live Team-wise points (including unsaved selections so admin sees instant preview)
+    const teamPts = {};
+    st.teams.forEach(t => { teamPts[String(t.id)] = 0; });
+    Object.values(ui.drafts).forEach(d => {
+      if (!d.position) return;
+      const tid = d.teamId || (d.participantId && st.partsById[d.participantId] ? String(st.partsById[d.participantId].team_id || '') : '');
+      if (tid && tid in teamPts) teamPts[tid] += (Number(d.points) || 0);
+    });
+
+    // Apply local participant search / team filter
+    const pq = ui.partSearch.trim().toLowerCase();
+    const visibleRows = allPartRows.filter(r => {
+      if (ui.partTeamFilter && String(r.team?.id || '') !== ui.partTeamFilter) return false;
+      if (pq) {
+        const hay = `${r.codeLetter} ${r.p ? getAdmNo(r.p) + ' ' + r.p.name + ' ' + r.cls : ''} ${r.team ? r.team.name : ''} ${r.cat ? r.cat.name : ''}`.toLowerCase();
+        if (!hay.includes(pq)) return false;
+      }
+      return true;
+    });
+
+    const activeWinners = Object.entries(ui.drafts)
+      .filter(([, d]) => Boolean(d.position))
+      .sort((a, b) => {
+        const rank = pos => pos === '1st' ? 1 : (pos === '2nd' ? 2 : (pos === '3rd' ? 3 : 4));
+        return rank(a[1].position) - rank(b[1].position);
+      });
+
+    const dirtyKeys = Object.keys(ui.drafts).filter(k => ui.drafts[k].dirty && ui.drafts[k].position);
+    const savedCount = activeWinners.filter(([, d]) => d.saved && !d.dirty).length;
+
+    const statusBadge = item
+      ? (String(item.result_status || '').toLowerCase() === 'published' ? '<span class="rfe-badge rfe-b-green">🚀 Published</span>'
+        : (String(item.result_status || '').toLowerCase() === 'checked' ? '<span class="rfe-badge rfe-b-blue">✅ Checked to Publish (CP)</span>'
+        : (String(item.result_status || '').toLowerCase() === 'entered' || savedCount > 0 ? '<span class="rfe-badge rfe-b-purple">📥 Entered</span>'
+        : (String(item.result_status || '').toLowerCase() === 'entering' || dirtyKeys.length > 0 ? '<span class="rfe-badge rfe-b-amber">✍️ Entering... (Draft)</span>'
+        : '<span class="rfe-badge rfe-b-slate">📋 Not Entered</span>'))))
       : '';
 
+    const quickStu = ui.quickAdmText.trim() ? lookupStudentByAdm(ui.quickAdmText) : null;
+
     root.innerHTML = `
+      <!-- STEP 1: SEARCH / SELECT PROGRAM -->
       <div class="rfe-card">
-        <div class="rfe-card-head">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px;">
           <div>
-            <h3 class="rfe-title">
-              ${ui.editingResultId ? '✏️ Edit Result' : `➕ Enter New ${wingIcon} ${activeWing} Result`}
-              ${locked ? '<span class="rfe-badge rfe-b-red">🔒 Locked</span>' : ''}
-            </h3>
+            <h2 class="rfe-title">🏆 ${wingIcon} ${activeWing} Results Entry — Search Program &amp; Select Winners</h2>
             <p class="rfe-sub">
-              Type Program Code / Name or pick from Dropdown • Enter Student Admission No. to auto-fill Category &amp; Team • Publish from <strong>8. Entered Results</strong>
+              Search a Program by Code or Name to load all participated students, then click <strong>1st / 2nd / 3rd</strong> directly on each student's row.
             </p>
           </div>
-          <label style="display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:800;cursor:pointer;">
-            <input id="rfeShowAllChk" type="checkbox" ${ui.showAllCategoryStudents ? 'checked' : ''} style="width:16px;height:16px;accent-color:#4f46e5;" />
-            Show all category students
-          </label>
+          <button type="button" id="rfeSyncAllBtn" class="rfe-btn mini">🔄 Sync Data</button>
         </div>
 
-        <form id="rfeEntryForm" autocomplete="off">
-          <!-- STEP 1: PROGRAM CODE / NAME (TYPE-TO-SEARCH OR DROPDOWN) -->
-          <div class="rfe-step-box">
-            <div class="rfe-grid-prog">
-              <div class="rfe-ac-wrap">
-                <label class="rfe-label">1. Type Program Code or Name</label>
-                <input id="rfeProgSearch" class="rfe-inp" type="text"
-                  value="${esc(progInputText)}"
-                  placeholder="🔍 Type code (e.g. AS09) or program name..." />
-                <div id="rfeProgAcList" class="rfe-ac-list" style="display:none;"></div>
-              </div>
+        <div class="rfe-search-grid">
+          <div class="rfe-ac-wrap">
+            <label class="rfe-label">🔍 Search by Program Code or Name</label>
+            <input id="rfeProgSearch" class="rfe-inp" type="text"
+              value="${esc(progInputText)}"
+              placeholder="Type code (e.g. AN37, AS09) or program name..." />
+            <div id="rfeProgAcList" class="rfe-ac-list" style="display:none;"></div>
+          </div>
 
-              <div>
-                <label class="rfe-label">Or Select Program from Dropdown (${dropdownItems.length})</label>
-                <select id="rfeProgSelect" class="rfe-sel">
-                  <option value="">-- Select Program (${dropdownItems.length}) --</option>
-                  ${dropdownItems.map(it => {
-                    const c = st.catsById[String(it.category_id)];
-                    const rCnt = (st.resultsByItemId[String(it.id)] || []).length;
-                    const codeTag = it.item_code ? `[${it.item_code}] ` : '';
-                    const catTag = c ? ` — ${c.name}` : '';
-                    const cntTag = rCnt > 0 ? ` (${rCnt})` : '';
-                    return `<option value="${esc(it.id)}" ${String(it.id) === ui.selectedItemId ? 'selected' : ''}>${esc(codeTag + it.name + catTag + cntTag)}</option>`;
-                  }).join('')}
-                </select>
-              </div>
+          <div>
+            <label class="rfe-label">📋 Or Pick Program (${dropdownItems.length})</label>
+            <select id="rfeProgSelect" class="rfe-sel">
+              <option value="">-- Select Program (${dropdownItems.length}) --</option>
+              ${dropdownItems.map(it => {
+                const c = st.catsById[String(it.category_id)];
+                const regC = (st.regsByItemId[String(it.id)] || []).length;
+                const resC = (st.resultsByItemId[String(it.id)] || []).length;
+                const lbl = `${it.item_code ? '[' + it.item_code + '] ' : ''}${it.name}${c ? ' — ' + c.name : ''} (${regC} reg${resC ? ', ' + resC + ' won' : ''})`;
+                return `<option value="${esc(it.id)}" ${String(it.id) === ui.selectedItemId ? 'selected' : ''}>${esc(lbl)}</option>`;
+              }).join('')}
+            </select>
+          </div>
 
-              <div>
-                <label class="rfe-label">Filter Category</label>
-                <select id="rfeCatFilter" class="rfe-sel">
-                  <option value="">All Categories</option>
-                  ${st.categories.map(c => `<option value="${esc(c.id)}" ${ui.catFilter === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
-                </select>
-              </div>
-            </div>
+          <div>
+            <label class="rfe-label">🏷️ Category</label>
+            <select id="rfeCatFilter" class="rfe-sel">
+              <option value="">All Categories</option>
+              ${st.categories.map(c => `<option value="${esc(c.id)}" ${ui.catFilter === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+            </select>
+          </div>
 
-            ${item ? `
-              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;align-items:center;">
-                ${item.item_code ? `<span class="rfe-badge rfe-b-blue">Code: ${esc(item.item_code)}</span>` : ''}
-                <span class="rfe-badge rfe-b-slate">🏷️ ${esc(itemCat ? itemCat.name : 'No Category')}</span>
+          <div>
+            <label class="rfe-label">🚦 Filter</label>
+            <select id="rfeStatusFilter" class="rfe-sel">
+              <option value="all" ${ui.statusFilter === 'all' ? 'selected' : ''}>All (${st.items.length})</option>
+              <option value="not_entered" ${ui.statusFilter === 'not_entered' ? 'selected' : ''}>Not Entered</option>
+              <option value="entered" ${ui.statusFilter === 'entered' ? 'selected' : ''}>Entered</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      ${!item ? `
+        <div class="rfe-card" style="text-align:center;padding:42px 20px;">
+          <div style="font-size:38px;margin-bottom:8px;">🔎</div>
+          <div style="font-size:16px;font-weight:900;margin-bottom:4px;">Search a Program Code or Name Above</div>
+          <div style="font-size:13px;opacity:0.72;">
+            Once you select a program, its details and the full list of participated students will appear here so you can pick <strong>🥇 1st</strong>, <strong>🥈 2nd</strong> &amp; <strong>🥉 3rd</strong> in one click.
+          </div>
+        </div>
+      ` : `
+        <!-- STEP 2: SELECTED PROGRAM DETAILS + LIVE TEAM POINTS -->
+        <div class="rfe-card rfe-prog-banner">
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:12px;">
+            <div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:7px;align-items:center;">
+                ${item.item_code ? `<span class="rfe-badge rfe-b-blue">${esc(item.item_code)}</span>` : ''}
+                ${itemCat ? `<span class="rfe-badge rfe-b-slate">🏷️ ${esc(itemCat.name)}</span>` : ''}
                 <span class="rfe-badge rfe-b-purple">${esc(getItemType(item))}</span>
                 ${!isSports ? `<span class="rfe-badge ${item.stage_type === 'Non-Stage' ? 'rfe-b-amber' : 'rfe-b-blue'}">${item.stage_type === 'Non-Stage' ? '✍️ Non-Stage' : '🎭 Stage'}</span>` : ''}
-                <span class="rfe-badge rfe-b-green">${statusBadgeText}</span>
+                ${statusBadge}
+                ${locked ? '<span class="rfe-badge rfe-b-red">🔒 Locked</span>' : ''}
               </div>
-            ` : ''}
-          </div>
-
-          <!-- STEP 2: ADMISSION NO. AUTO-FILL + WINNER DROPDOWN -->
-          <div class="rfe-step-box">
-            <div class="rfe-grid-winner">
-              <div>
-                <label class="rfe-label">2. Admission No. (Auto-fills Name, Category &amp; Team)</label>
-                <input id="rfeAdmInput" class="rfe-inp" type="text"
-                  value="${esc(ui.admText)}"
-                  placeholder="⌨️ Type Admission No. (e.g. 1, 105) or Code Letter..." />
-              </div>
-
-              <div>
-                <label class="rfe-label">Or Select Winner (Code Letter / Candidate)</label>
-                <select id="rfeWinnerSelect" class="rfe-sel" ${!item ? 'disabled' : ''}>
-                  <option value="">${item ? `-- Select Winner (${winnerOptions.length}) --` : '-- Select a Program first --'}</option>
-                  ${winnerOptions.map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')}
-                </select>
+              <h2 class="rfe-title" style="font-size:22px;">${esc(item.name)}</h2>
+              <div class="rfe-sub">
+                👥 Participated / Registered: <strong>${registeredCount}</strong> &nbsp;•&nbsp;
+                🏆 Selected Winners: <strong>${activeWinners.length}</strong>
+                ${dirtyKeys.length > 0 ? ` &nbsp;•&nbsp; <span style="color:#d97706;font-weight:900;">⚠️ ${dirtyKeys.length} Unsaved Change${dirtyKeys.length > 1 ? 's' : ''}</span>` : ''}
               </div>
             </div>
 
-            <!-- Auto-Filled Read-Only Student Info -->
-            <div class="rfe-grid-autofill">
-              <div>
-                <label class="rfe-label">Student Name (Auto)</label>
-                <div id="rfeAutoName" class="rfe-auto-field empty">Auto-fills from Adm No...</div>
-              </div>
-              <div>
-                <label class="rfe-label">Category (Auto)</label>
-                <div id="rfeAutoCat" class="rfe-auto-field empty">Auto-fills Category...</div>
-              </div>
-              <div>
-                <label class="rfe-label">Team (Auto)</label>
-                <div id="rfeAutoTeam" class="rfe-auto-field empty">Auto-fills Team...</div>
-              </div>
-              <div>
-                <label class="rfe-label">Class (Auto)</label>
-                <div id="rfeAutoClass" class="rfe-auto-field empty">—</div>
-              </div>
-            </div>
-
-            <div id="rfeMatchStatus" style="margin-top:9px;"></div>
-            <div id="rfeQuickStuProgs" class="rfe-quick-chips" style="display:none;"></div>
-          </div>
-
-          <!-- STEP 3: POSITION, GRADE, POINTS & SAVE -->
-          <div class="rfe-grid-award">
-            <div>
-              <label class="rfe-label">Position</label>
-              <select id="rfePosSelect" class="rfe-sel">
-                <option value="1st" ${ui.position === '1st' ? 'selected' : ''}>🥇 1st</option>
-                <option value="2nd" ${ui.position === '2nd' ? 'selected' : ''}>🥈 2nd</option>
-                <option value="3rd" ${ui.position === '3rd' ? 'selected' : ''}>🥉 3rd</option>
-                <option value="Grade Only" ${ui.position === 'Grade Only' ? 'selected' : ''}>🎖️ Grade Only (No Rank)</option>
-              </select>
-            </div>
-
-            <div>
-              <label class="rfe-label">Grade</label>
-              <select id="rfeGradeSelect" class="rfe-sel">
-                <option value="A" ${ui.grade === 'A' ? 'selected' : ''}>Grade A</option>
-                <option value="B" ${ui.grade === 'B' ? 'selected' : ''}>Grade B</option>
-                <option value="C" ${ui.grade === 'C' ? 'selected' : ''}>Grade C</option>
-                <option value="None" ${ui.grade === 'None' ? 'selected' : ''}>No Grade</option>
-              </select>
-            </div>
-
-            <div>
-              <label class="rfe-label">Points</label>
-              <input id="rfePointsInput" class="rfe-inp" type="number" step="0.5" value="${esc(ui.points !== '' ? ui.points : (item ? calculateDefaultPoints(item, ui.position, ui.grade) : 0))}" />
-            </div>
-
-            <div style="display:flex;gap:7px;align-items:center;">
-              <button type="submit" id="rfeSaveBtn" class="rfe-btn primary" ${(!item || locked) ? 'disabled' : ''}>
-                ${ui.editingResultId ? '💾 Update Result' : '💾 Save Result'}
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+              <button type="button" class="rfe-btn primary" data-rfe-save-all="1" ${dirtyKeys.length === 0 || locked ? 'disabled' : ''}>
+                ${dirtyKeys.length > 0 ? `💾 Save All Selected Results (${dirtyKeys.length})` : '✅ All Changes Saved'}
               </button>
-              ${ui.editingResultId ? `<button type="button" id="rfeCancelEditBtn" class="rfe-btn">Cancel</button>` : ''}
+              <button type="button" id="rfeGoEnteredTabBtn" class="rfe-btn">📊 Change Status (CP / P) →</button>
             </div>
           </div>
-        </form>
-      </div>
 
-      <!-- ENTERED RESULTS TABLE FOR SELECTED PROGRAM -->
-      <div style="margin-bottom:8px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;">
-        <h3 style="margin:0;font-family:'Outfit','Plus Jakarta Sans',sans-serif;font-size:17px;font-weight:900;">
-          🏆 ${item ? `Entered Results for "${esc(item.name)}" (${progResults.length})` : `Select a Program above to View / Enter Results`}
-        </h3>
-        <button type="button" id="rfeSyncBtn" class="rfe-btn mini">🔄 Sync</button>
-      </div>
+          <!-- Team-wise Points Preview -->
+          <div class="rfe-team-strip">
+            ${st.teams.map(t => {
+              const pts = teamPts[String(t.id)] || 0;
+              return `
+                <div class="rfe-team-pill">
+                  <span>${esc(t.code || t.name)}</span>
+                  <span style="font-size:16px;color:${pts > 0 ? '#059669' : '#94a3b8'};">${fmtNum(pts)}</span>
+                </div>
+              `;
+            }).join('')}
+          </div>
 
-      <div class="rfe-table-wrap">
-        <table class="rfe-table">
-          <thead>
-            <tr>
-              <th>Pos / Grade</th>
-              <th>Adm No</th>
-              <th>Winner</th>
-              <th>Category</th>
-              <th>Class</th>
-              <th>Team</th>
-              <th class="num">Points</th>
-              <th class="num">Edit / Delete</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${!item
-              ? `<tr><td colspan="8" style="text-align:center;padding:28px;opacity:0.7;">
-                   Type a Program Code / Name or select a Program from the dropdown above to begin entering results.
-                 </td></tr>`
-              : progResults.length === 0
-                ? `<tr><td colspan="8" style="text-align:center;padding:28px;opacity:0.7;">
-                     No results entered yet for <strong>${esc(item.name)}</strong>. Enter an Admission No. above to save the first winner!
-                   </td></tr>`
-                : progResults.map(r => {
-                    const p = r.participant_id ? st.partsById[String(r.participant_id)] : null;
-                    const t = st.teamsById[String(r.team_id || (p && p.team_id))] || null;
-                    const c = p ? st.catsById[String(p.category_id)] : itemCat;
-                    const cls = p ? getStudentClass(p) : '—';
-                    const posText = r.position && r.position !== 'None' ? r.position : 'Grade Only';
-                    const gLabel = formatGradeLabel(r.grade);
-                    return `
-                      <tr>
-                        <td>
-                          <span class="rfe-badge rfe-b-blue">${esc(posText)}</span>
-                          ${gLabel !== 'No Grade' ? `<span class="rfe-badge rfe-b-purple" style="margin-left:4px;">${esc(gLabel)}</span>` : ''}
-                        </td>
-                        <td style="font-family:ui-monospace,monospace;font-weight:800;">${p ? '#' + esc(getAdmNo(p)) : '—'}</td>
-                        <td style="font-weight:800;">${p ? esc(p.name) : esc(t ? 'TEAM: ' + t.name : '—')}</td>
-                        <td><span class="rfe-badge rfe-b-slate">${esc(c ? c.name : '—')}</span></td>
-                        <td>${esc(cls || '—')}</td>
-                        <td style="font-weight:800;">${esc(t ? t.name : '—')}</td>
-                        <td class="num" style="font-weight:900;color:#059669;font-size:14px;">${fmtNum(r.points)}</td>
-                        <td class="num" style="white-space:nowrap;">
-                          <button type="button" class="rfe-btn mini" data-rfe-edit="${esc(r.id)}" ${locked ? 'disabled' : ''}>✏️ Edit</button>
-                          <button type="button" class="rfe-btn danger mini" data-rfe-del="${esc(r.id)}" ${locked ? 'disabled' : ''}>🗑️ Delete</button>
-                        </td>
-                      </tr>
-                    `;
-                  }).join('')
-            }
-          </tbody>
-        </table>
-      </div>
+          <!-- Current Winners Summary Strip -->
+          ${activeWinners.length > 0 ? `
+            <div class="rfe-winners-strip">
+              ${activeWinners.map(([k, d]) => {
+                const p = d.participantId ? st.partsById[d.participantId] : null;
+                const t = st.teamsById[d.teamId || (p && p.team_id)] || null;
+                const medal = d.position === '1st' ? '🥇' : (d.position === '2nd' ? '🥈' : (d.position === '3rd' ? '🥉' : '🎖️'));
+                const label = p ? `${p.name} (#${getAdmNo(p)})` : (t ? `TEAM: ${t.name}` : 'Winner');
+                return `
+                  <div class="rfe-winner-chip" style="${d.dirty ? 'border-color:#f59e0b;background:#fffbeb;' : ''}">
+                    <span>${medal} <strong>${esc(d.position)}</strong></span>
+                    <span>${esc(label)}</span>
+                    <span class="rfe-badge rfe-b-slate">${esc(t ? (t.code || t.name) : '')}</span>
+                    ${d.grade !== 'None' ? `<span class="rfe-badge rfe-b-purple">Grade ${esc(d.grade)}</span>` : ''}
+                    <span style="color:#059669;">+${fmtNum(d.points)}</span>
+                    ${d.dirty ? '<span class="rfe-badge rfe-b-amber">Unsaved</span>' : '<span class="rfe-badge rfe-b-green">Saved</span>'}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+        </div>
+
+        <!-- STEP 3: PARTICIPATED STUDENTS SHEET (DIRECT 1ST / 2ND / 3RD SELECTION) -->
+        <div class="rfe-card">
+          <div class="rfe-sheet-bar">
+            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex:1;">
+              <input id="rfePartSearch" class="rfe-inp" type="text" value="${esc(ui.partSearch)}"
+                placeholder="🔍 Filter students by Adm No., Code Letter, Name..."
+                style="max-width:290px;padding:7px 11px !important;font-size:12.5px !important;" />
+              <select id="rfePartTeamSel" class="rfe-sel" style="max-width:170px;padding:7px 10px !important;font-size:12.5px !important;">
+                <option value="">🚩 All Teams</option>
+                ${st.teams.map(t => `<option value="${esc(t.id)}" ${ui.partTeamFilter === String(t.id) ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+              </select>
+            </div>
+            <label style="display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:800;cursor:pointer;">
+              <input id="rfeShowAllChk" type="checkbox" ${ui.showAllCategoryStudents ? 'checked' : ''} style="width:16px;height:16px;accent-color:#4f46e5;" />
+              Show all category students
+            </label>
+          </div>
+
+          <!-- Optional Quick Add / Jump by Admission No. (Auto-fills Category & Team) -->
+          <div class="rfe-quick-adm-bar">
+            <span style="font-size:12px;font-weight:900;">⚡ Quick Adm No.:</span>
+            <input id="rfeQuickAdmInp" class="rfe-inp" type="text" value="${esc(ui.quickAdmText)}"
+              placeholder="Type Adm No. to auto-fill & assign..."
+              style="max-width:220px;padding:6px 10px !important;font-size:12.5px !important;" />
+            <div id="rfeQuickAdmPreview" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex:1;">
+              ${renderQuickAdmPreviewHtml(quickStu, item, locked)}
+            </div>
+          </div>
+
+          <!-- Participants Table -->
+          <div class="rfe-table-wrap">
+            <table class="rfe-table">
+              <thead>
+                <tr>
+                  <th>Code / Adm No</th>
+                  <th>Participated Student</th>
+                  <th>Team &amp; Category</th>
+                  <th>Select Position (1st / 2nd / 3rd)</th>
+                  <th>Grade</th>
+                  <th class="num">Points</th>
+                  <th class="num">Status / Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${visibleRows.length === 0
+                  ? `<tr>
+                       <td colspan="7" style="text-align:center;padding:34px 16px;">
+                         <div style="font-size:14px;font-weight:800;margin-bottom:6px;">
+                           ${registeredCount === 0
+                             ? `No students are pre-registered in "${esc(item.name)}" yet.`
+                             : `No participants match your search filter.`
+                           }
+                         </div>
+                         <div style="font-size:12px;opacity:0.75;">
+                           ${registeredCount === 0
+                             ? `Tick <strong>"Show all category students"</strong> above or type a student's <strong>Admission No.</strong> in the Quick Adm No. box to assign 1st, 2nd &amp; 3rd.`
+                             : `Clear the search box above to see all ${registeredCount} participated students.`
+                           }
+                         </div>
+                       </td>
+                     </tr>`
+                  : visibleRows.map(r => {
+                      const d = ui.drafts[r.key] || null;
+                      const pos = d ? d.position : '';
+                      const rowCls = d ? (d.dirty ? 'rfe-row-dirty' : 'rfe-row-winner') : '';
+                      const initials = r.p
+                        ? String(r.p.name || '?').trim().slice(0, 2).toUpperCase()
+                        : '🚩';
+
+                      return `
+                        <tr class="${rowCls}">
+                          <td style="white-space:nowrap;">
+                            ${r.codeLetter ? `<span class="rfe-badge rfe-b-purple" style="margin-right:4px;">${esc(r.codeLetter)}</span>` : ''}
+                            <span style="font-family:ui-monospace,monospace;font-weight:900;">
+                              ${r.p ? '#' + esc(getAdmNo(r.p)) : 'TEAM'}
+                            </span>
+                          </td>
+                          <td>
+                            <div style="display:flex;align-items:center;gap:9px;">
+                              ${r.photo
+                                ? `<img src="${esc(r.photo)}" class="rfe-avatar" alt="" />`
+                                : `<span class="rfe-avatar-init">${esc(initials)}</span>`
+                              }
+                              <div>
+                                <div style="font-weight:900;font-size:13px;">
+                                  ${r.p ? esc(r.p.name) : `TEAM: ${esc(r.team ? r.team.name : '—')}`}
+                                </div>
+                                <div style="font-size:11px;opacity:0.72;display:flex;flex-wrap:wrap;gap:5px;margin-top:2px;">
+                                  ${r.cls ? `<span>🏫 ${esc(r.cls)}</span>` : ''}
+                                  ${r.itemTitle ? `<span>🎵 ${esc(r.itemTitle)}</span>` : ''}
+                                  ${!r.registered ? `<span class="rfe-badge rfe-b-slate">${esc(r.sourceTag)}</span>` : ''}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td>
+                            <div style="font-weight:800;">${esc(r.team ? r.team.name : '—')}</div>
+                            <div style="font-size:11px;opacity:0.72;">${esc(r.cat ? r.cat.name : '—')}</div>
+                          </td>
+                          <td>
+                            <div class="rfe-pos-group">
+                              <button type="button" class="rfe-pos-btn ${pos === '1st' ? 'sel-1st' : ''}"
+                                data-rfe-pos="1st" data-rfe-key="${esc(r.key)}"
+                                data-rfe-pid="${esc(r.p ? r.p.id : '')}" data-rfe-tid="${esc(r.team ? r.team.id : '')}"
+                                ${locked ? 'disabled' : ''}>🥇 1st</button>
+                              <button type="button" class="rfe-pos-btn ${pos === '2nd' ? 'sel-2nd' : ''}"
+                                data-rfe-pos="2nd" data-rfe-key="${esc(r.key)}"
+                                data-rfe-pid="${esc(r.p ? r.p.id : '')}" data-rfe-tid="${esc(r.team ? r.team.id : '')}"
+                                ${locked ? 'disabled' : ''}>🥈 2nd</button>
+                              <button type="button" class="rfe-pos-btn ${pos === '3rd' ? 'sel-3rd' : ''}"
+                                data-rfe-pos="3rd" data-rfe-key="${esc(r.key)}"
+                                data-rfe-pid="${esc(r.p ? r.p.id : '')}" data-rfe-tid="${esc(r.team ? r.team.id : '')}"
+                                ${locked ? 'disabled' : ''}>🥉 3rd</button>
+                              ${!isSports ? `
+                                <button type="button" class="rfe-pos-btn ${pos === 'Grade Only' ? 'sel-grade' : ''}"
+                                  data-rfe-pos="Grade Only" data-rfe-key="${esc(r.key)}"
+                                  data-rfe-pid="${esc(r.p ? r.p.id : '')}" data-rfe-tid="${esc(r.team ? r.team.id : '')}"
+                                  ${locked ? 'disabled' : ''}>🎖️ Grade</button>
+                              ` : ''}
+                            </div>
+                          </td>
+                          <td>
+                            ${d ? `
+                              <select class="rfe-row-sel" data-rfe-grade="${esc(r.key)}" ${locked ? 'disabled' : ''}>
+                                <option value="A" ${d.grade === 'A' ? 'selected' : ''}>Grade A</option>
+                                <option value="B" ${d.grade === 'B' ? 'selected' : ''}>Grade B</option>
+                                <option value="C" ${d.grade === 'C' ? 'selected' : ''}>Grade C</option>
+                                <option value="None" ${d.grade === 'None' ? 'selected' : ''}>No Grade</option>
+                              </select>
+                            ` : '<span style="opacity:0.4;">—</span>'}
+                          </td>
+                          <td class="num">
+                            ${d ? `
+                              <input class="rfe-row-pts" type="number" step="0.5"
+                                value="${esc(d.points)}" data-rfe-pts="${esc(r.key)}" ${locked ? 'disabled' : ''} />
+                            ` : '<span style="opacity:0.4;">0</span>'}
+                          </td>
+                          <td class="num" style="white-space:nowrap;">
+                            ${d ? `
+                              ${d.dirty
+                                ? `<button type="button" class="rfe-btn primary mini" data-rfe-save-one="${esc(r.key)}" ${locked ? 'disabled' : ''}>💾 Save</button>`
+                                : `<span class="rfe-badge rfe-b-green">✅ Saved</span>`
+                              }
+                              <button type="button" class="rfe-btn danger mini" data-rfe-del-one="${esc(r.key)}" ${locked ? 'disabled' : ''} title="Remove Result">🗑️</button>
+                            ` : '<span style="font-size:11px;opacity:0.45;">Not selected</span>'}
+                          </td>
+                        </tr>
+                      `;
+                    }).join('')
+                }
+              </tbody>
+            </table>
+          </div>
+
+          ${dirtyKeys.length > 0 ? `
+            <div style="display:flex;justify-content:flex-end;margin-top:14px;">
+              <button type="button" class="rfe-btn primary" data-rfe-save-all="1" ${locked ? 'disabled' : ''}>
+                💾 Save All Selected Results (${dirtyKeys.length})
+              </button>
+            </div>
+          ` : ''}
+        </div>
+      `}
     `;
 
-    // Sync dropdown & auto-fill display immediately
-    syncWinnerDropdownSelection();
-    updateAutoFillDisplayOnly();
-
-    // Bind Events
-    bindStudioEvents(root, item);
+    bindEvents(root, item, dirtyKeys, locked);
   }
 
-  function bindStudioEvents(root, item) {
+  function renderQuickAdmPreviewHtml(stu, item, locked) {
+    if (!ui.quickAdmText.trim()) {
+      return `<span style="font-size:11.5px;opacity:0.7;">Enter any Admission No. to auto-fill Student, Category &amp; Team and assign 1st/2nd/3rd instantly.</span>`;
+    }
+    if (!stu) {
+      return `<span class="rfe-badge rfe-b-red">❌ No student found for "${esc(ui.quickAdmText.trim())}"</span>`;
+    }
+    const t = st.teamsById[String(stu.team_id)];
+    const c = st.catsById[String(stu.category_id)];
+    const catMismatch = item && !isOpenCategoryItem(item) && item.category_id && String(stu.category_id) !== String(item.category_id);
+    const key = `p:${stu.id}`;
+    return `
+      <span class="rfe-badge ${catMismatch ? 'rfe-b-amber' : 'rfe-b-green'}">
+        👤 ${esc(stu.name)} (#${esc(getAdmNo(stu))}) • 🏷️ ${esc(c ? c.name : '—')} • 🚩 ${esc(t ? t.name : '—')}
+      </span>
+      ${catMismatch ? '<span class="rfe-badge rfe-b-amber">⚠️ Different Category</span>' : ''}
+      <button type="button" class="rfe-pos-btn sel-1st" data-rfe-q-assign="1st" data-rfe-q-key="${esc(key)}" data-rfe-q-pid="${esc(stu.id)}" data-rfe-q-tid="${esc(stu.team_id || '')}" ${locked ? 'disabled' : ''}>🥇 1st</button>
+      <button type="button" class="rfe-pos-btn sel-2nd" data-rfe-q-assign="2nd" data-rfe-q-key="${esc(key)}" data-rfe-q-pid="${esc(stu.id)}" data-rfe-q-tid="${esc(stu.team_id || '')}" ${locked ? 'disabled' : ''}>🥈 2nd</button>
+      <button type="button" class="rfe-pos-btn sel-3rd" data-rfe-q-assign="3rd" data-rfe-q-key="${esc(key)}" data-rfe-q-pid="${esc(stu.id)}" data-rfe-q-tid="${esc(stu.team_id || '')}" ${locked ? 'disabled' : ''}>🥉 3rd</button>
+    `;
+  }
+
+  function bindQuickAdmAssignButtons(container, locked) {
+    if (!container) return;
+    container.querySelectorAll('[data-rfe-q-assign]').forEach(btn => {
+      btn.onclick = () => {
+        if (locked) return;
+        const key = btn.dataset.rfeQKey;
+        if (!ui.extraRowKeys.includes(key)) ui.extraRowKeys.push(key);
+        ui.quickAdmText = '';
+        toggleRowPosition(key, btn.dataset.rfeQAssign, {
+          participantId: btn.dataset.rfeQPid,
+          teamId: btn.dataset.rfeQTid
+        });
+      };
+    });
+  }
+
+  function bindEvents(root, item, dirtyKeys, locked) {
     const progSearch = root.querySelector('#rfeProgSearch');
     const progAc = root.querySelector('#rfeProgAcList');
     const progSel = root.querySelector('#rfeProgSelect');
     const catFilter = root.querySelector('#rfeCatFilter');
-    const showAllChk = root.querySelector('#rfeShowAllChk');
-    const admInp = root.querySelector('#rfeAdmInput');
-    const winSel = root.querySelector('#rfeWinnerSelect');
-    const posSel = root.querySelector('#rfePosSelect');
-    const gradeSel = root.querySelector('#rfeGradeSelect');
-    const ptsInp = root.querySelector('#rfePointsInput');
-    const form = root.querySelector('#rfeEntryForm');
+    const statusFilter = root.querySelector('#rfeStatusFilter');
 
-    // 1. Program Type-to-Search Autocomplete (searches by Code, Name & Category)
     let acMatches = [];
-
-    function renderProgAutocomplete(query) {
+    function renderAc(query) {
       const q = String(query || '').trim().toLowerCase();
       const qComp = normCompact(query);
       if (!q) {
-        acMatches = st.items.slice(0, 25);
+        acMatches = st.items.slice(0, 30).map(it => ({ it, c: st.catsById[String(it.category_id)] }));
       } else {
         acMatches = st.items
           .map(it => {
@@ -1524,23 +1611,25 @@
       }
 
       if (!acMatches.length) {
-        progAc.innerHTML = `<div style="padding:10px;font-size:12px;opacity:0.7;text-align:center;">No matching programs found.</div>`;
+        progAc.innerHTML = `<div style="padding:10px;text-align:center;font-size:12px;opacity:0.7;">No matching programs found.</div>`;
         progAc.style.display = 'block';
         return;
       }
 
-      progAc.innerHTML = acMatches.map((entry, idx) => {
-        const it = entry.it || entry;
-        const c = entry.c || st.catsById[String(it.category_id)];
-        const rCnt = (st.resultsByItemId[String(it.id)] || []).length;
+      progAc.innerHTML = acMatches.map((x, idx) => {
+        const regC = (st.regsByItemId[String(x.it.id)] || []).length;
+        const resC = (st.resultsByItemId[String(x.it.id)] || []).length;
         return `
-          <div class="rfe-ac-item ${idx === ui.acIndex ? 'active' : ''}" data-ac-id="${esc(it.id)}">
+          <div class="rfe-ac-item ${idx === ui.acIndex ? 'active' : ''}" data-ac-id="${esc(x.it.id)}">
             <div>
-              ${it.item_code ? `<span class="rfe-badge rfe-b-blue" style="margin-right:5px;">${esc(it.item_code)}</span>` : ''}
-              <strong>${esc(it.name)}</strong>
-              <span style="font-size:11px;opacity:0.7;margin-left:5px;">${esc(c ? c.name : '')} • ${esc(getItemType(it))}</span>
+              ${x.it.item_code ? `<span class="rfe-badge rfe-b-blue" style="margin-right:5px;">${esc(x.it.item_code)}</span>` : ''}
+              <strong>${esc(x.it.name)}</strong>
+              <span style="font-size:11px;opacity:0.7;margin-left:5px;">${esc(x.c ? x.c.name : '')} • ${esc(getItemType(x.it))}</span>
             </div>
-            ${rCnt > 0 ? `<span class="rfe-badge rfe-b-green">${rCnt} entered</span>` : ''}
+            <div style="display:flex;gap:4px;">
+              <span class="rfe-badge rfe-b-slate">👥 ${regC}</span>
+              ${resC > 0 ? `<span class="rfe-badge rfe-b-green">🏆 ${resC}</span>` : ''}
+            </div>
           </div>
         `;
       }).join('');
@@ -1549,178 +1638,121 @@
       progAc.querySelectorAll('[data-ac-id]').forEach(el => {
         el.onmousedown = e => {
           e.preventDefault();
-          selectProgram(el.dataset.acId, { focusAdm: true });
+          selectProgram(el.dataset.acId);
         };
       });
     }
 
     if (progSearch && progAc) {
-      progSearch.onfocus = () => {
-        progSearch.select();
-        ui.acIndex = -1;
-        renderProgAutocomplete('');
-      };
-      progSearch.oninput = e => {
-        ui.acIndex = 0;
-        renderProgAutocomplete(e.target.value);
-      };
+      progSearch.onfocus = () => { progSearch.select(); ui.acIndex = -1; renderAc(''); };
+      progSearch.oninput = e => { ui.acIndex = 0; renderAc(e.target.value); };
       progSearch.onkeydown = e => {
         if (e.key === 'ArrowDown') {
           e.preventDefault();
-          if (progAc.style.display === 'none') renderProgAutocomplete(progSearch.value);
-          if (acMatches.length) {
-            ui.acIndex = (ui.acIndex + 1) % acMatches.length;
-            renderProgAutocomplete(progSearch.value);
-          }
+          if (progAc.style.display === 'none') renderAc(progSearch.value);
+          if (acMatches.length) { ui.acIndex = (ui.acIndex + 1) % acMatches.length; renderAc(progSearch.value); }
         } else if (e.key === 'ArrowUp') {
           e.preventDefault();
-          if (acMatches.length) {
-            ui.acIndex = (ui.acIndex - 1 + acMatches.length) % acMatches.length;
-            renderProgAutocomplete(progSearch.value);
-          }
-        } else if (e.key === 'Enter') {
-          if (progAc.style.display !== 'none' && acMatches.length > 0) {
-            e.preventDefault();
-            const picked = acMatches[Math.max(0, ui.acIndex)];
-            const pickedItem = picked.it || picked;
-            if (pickedItem && pickedItem.id) {
-              selectProgram(pickedItem.id, { focusAdm: true });
-            }
-          }
+          if (acMatches.length) { ui.acIndex = (ui.acIndex - 1 + acMatches.length) % acMatches.length; renderAc(progSearch.value); }
+        } else if (e.key === 'Enter' && progAc.style.display !== 'none' && acMatches.length > 0) {
+          e.preventDefault();
+          const pick = acMatches[Math.max(0, ui.acIndex)];
+          if (pick && pick.it) selectProgram(pick.it.id);
         } else if (e.key === 'Escape') {
           progAc.style.display = 'none';
         }
       };
-      progSearch.onblur = () => {
-        setTimeout(() => { progAc.style.display = 'none'; }, 160);
-      };
+      progSearch.onblur = () => setTimeout(() => { progAc.style.display = 'none'; }, 160);
     }
 
-    // 2. Program Dropdown & Category Filter
-    if (progSel) {
-      progSel.onchange = e => selectProgram(e.target.value, { focusAdm: true });
-    }
-    if (catFilter) {
-      catFilter.onchange = e => {
-        ui.catFilter = e.target.value;
+    if (progSel) progSel.onchange = e => selectProgram(e.target.value);
+    if (catFilter) catFilter.onchange = e => { ui.catFilter = e.target.value; renderStudio(); };
+    if (statusFilter) statusFilter.onchange = e => { ui.statusFilter = e.target.value; renderStudio(); };
+
+    root.querySelector('#rfeSyncAllBtn')?.addEventListener('click', () => loadAllData(false));
+    root.querySelector('#rfeGoEnteredTabBtn')?.addEventListener('click', () => {
+      const erBtn = document.getElementById('erAdminNavBtn');
+      if (erBtn) erBtn.click();
+      else notify('Open "8. Entered Results" from the left sidebar to publish results.');
+    });
+
+    // Participant Sheet Filters
+    const partSearch = root.querySelector('#rfePartSearch');
+    if (partSearch) {
+      partSearch.oninput = e => {
+        ui.partSearch = e.target.value;
         renderStudio();
+        const fresh = root.querySelector('#rfePartSearch');
+        if (fresh) { fresh.focus(); fresh.setSelectionRange(fresh.value.length, fresh.value.length); }
       };
     }
-    if (showAllChk) {
-      showAllChk.onchange = e => {
-        ui.showAllCategoryStudents = e.target.checked;
-        renderStudio();
-      };
-    }
-
-    // 3. Admission No. Live Auto-Fill (Name, Category, Team & Class)
-    if (admInp) {
-      admInp.oninput = e => {
-        ui.admText = e.target.value;
-        const hit = lookupStudentByInput(ui.admText);
-        if (hit && hit.student) {
-          ui.selectedParticipantId = String(hit.student.id);
-          ui.selectedTeamId = hit.student.team_id ? String(hit.student.team_id) : '';
-        } else {
-          ui.selectedParticipantId = '';
-          ui.selectedTeamId = '';
-        }
-        syncWinnerDropdownSelection();
-        updateAutoFillDisplayOnly();
-      };
-    }
-
-    // 4. Winner Dropdown -> Two-Way Sync back to Adm No, Category & Team
-    if (winSel) {
-      winSel.onchange = e => {
-        const val = String(e.target.value || '');
-        if (val.startsWith('p:')) {
-          const pid = val.slice(2);
-          const stu = st.partsById[pid];
-          ui.selectedParticipantId = pid;
-          ui.selectedTeamId = stu && stu.team_id ? String(stu.team_id) : '';
-          ui.admText = stu ? getAdmNo(stu) : '';
-          if (admInp) admInp.value = ui.admText;
-        } else if (val.startsWith('t:')) {
-          ui.selectedParticipantId = '';
-          ui.selectedTeamId = val.slice(2);
-          ui.admText = '';
-          if (admInp) admInp.value = '';
-        } else {
-          ui.selectedParticipantId = '';
-          ui.selectedTeamId = '';
-          ui.admText = '';
-          if (admInp) admInp.value = '';
-        }
-        updateAutoFillDisplayOnly();
-      };
-    }
-
-    // 5. Position / Grade -> Auto-Recalculate Points
-    if (posSel) {
-      posSel.onchange = e => {
-        ui.position = e.target.value;
-        if (item) {
-          ui.points = String(calculateDefaultPoints(item, ui.position, ui.grade));
-          if (ptsInp) ptsInp.value = ui.points;
-        }
-      };
-    }
-    if (gradeSel) {
-      gradeSel.onchange = e => {
-        ui.grade = e.target.value;
-        if (item) {
-          ui.points = String(calculateDefaultPoints(item, ui.position, ui.grade));
-          if (ptsInp) ptsInp.value = ui.points;
-        }
-      };
-    }
-    if (ptsInp) {
-      ptsInp.oninput = e => { ui.points = e.target.value; };
-    }
-
-    if (form) form.onsubmit = saveResultRecord;
-
-    root.querySelector('#rfeCancelEditBtn')?.addEventListener('click', () => {
-      ui.editingResultId = '';
-      ui.selectedParticipantId = '';
-      ui.selectedTeamId = '';
-      ui.admText = '';
+    root.querySelector('#rfePartTeamSel')?.addEventListener('change', e => {
+      ui.partTeamFilter = e.target.value;
+      renderStudio();
+    });
+    root.querySelector('#rfeShowAllChk')?.addEventListener('change', e => {
+      ui.showAllCategoryStudents = e.target.checked;
       renderStudio();
     });
 
-    root.querySelector('#rfeSyncBtn')?.addEventListener('click', () => loadAllData(false));
+    // Quick Adm No. Live Preview without losing focus
+    const qAdmInp = root.querySelector('#rfeQuickAdmInp');
+    const qAdmPrev = root.querySelector('#rfeQuickAdmPreview');
+    if (qAdmInp && qAdmPrev) {
+      bindQuickAdmAssignButtons(qAdmPrev, locked);
+      qAdmInp.oninput = e => {
+        ui.quickAdmText = e.target.value;
+        const stu = ui.quickAdmText.trim() ? lookupStudentByAdm(ui.quickAdmText) : null;
+        qAdmPrev.innerHTML = renderQuickAdmPreviewHtml(stu, item, locked);
+        bindQuickAdmAssignButtons(qAdmPrev, locked);
+      };
+    }
 
-    root.querySelectorAll('[data-rfe-edit]').forEach(btn => {
-      btn.onclick = () => startEditResult(btn.dataset.rfeEdit);
+    // Row 1st / 2nd / 3rd / Grade Buttons
+    root.querySelectorAll('[data-rfe-pos]').forEach(btn => {
+      btn.onclick = () => toggleRowPosition(btn.dataset.rfeKey, btn.dataset.rfePos, {
+        participantId: btn.dataset.rfePid,
+        teamId: btn.dataset.rfeTid
+      });
     });
-    root.querySelectorAll('[data-rfe-del]').forEach(btn => {
-      btn.onclick = () => deleteResultRow(btn.dataset.rfeDel);
+
+    // Row Grade & Points Controls
+    root.querySelectorAll('[data-rfe-grade]').forEach(sel => {
+      sel.onchange = () => updateRowGrade(sel.dataset.rfeGrade, sel.value);
+    });
+    root.querySelectorAll('[data-rfe-pts]').forEach(inp => {
+      inp.oninput = () => updateRowPointsLive(inp.dataset.rfePts, inp.value);
+    });
+
+    // Save One / Save All / Delete One
+    root.querySelectorAll('[data-rfe-save-one]').forEach(btn => {
+      btn.onclick = () => saveDraftKeys([btn.dataset.rfeSaveOne]);
+    });
+    root.querySelectorAll('[data-rfe-del-one]').forEach(btn => {
+      btn.onclick = () => deleteSavedRow(btn.dataset.rfeDelOne);
+    });
+    root.querySelectorAll('[data-rfe-save-all]').forEach(btn => {
+      btn.onclick = () => saveDraftKeys(dirtyKeys);
     });
   }
 
   // =========================================================
-  // 10. BOOTSTRAP
+  // 8. BOOTSTRAP
   // =========================================================
   function boot() {
     injectStyles();
     ensureMountRoot();
+    hideLegacyResultsUI();
     loadAllData(true);
 
-    setTimeout(() => {
-      injectStyles();
-      hideLegacyEntryFormInResultsTab();
-    }, 600);
-    setTimeout(() => {
-      injectStyles();
-      hideLegacyEntryFormInResultsTab();
-    }, 1500);
+    setTimeout(() => { injectStyles(); hideLegacyResultsUI(); }, 550);
+    setTimeout(() => { injectStyles(); hideLegacyResultsUI(); }, 1400);
 
     let obsTimer = null;
     const obs = new MutationObserver(() => {
       clearTimeout(obsTimer);
       obsTimer = setTimeout(() => {
-        hideLegacyEntryFormInResultsTab();
+        hideLegacyResultsUI();
         if (document.getElementById('section-results') && !document.getElementById('rfeStudioRoot')) {
           renderStudio();
         }
@@ -1733,8 +1765,8 @@
         if (session) {
           setTimeout(() => {
             injectStyles();
+            hideLegacyResultsUI();
             loadAllData(true);
-            hideLegacyEntryFormInResultsTab();
           }, 450);
         }
       });
