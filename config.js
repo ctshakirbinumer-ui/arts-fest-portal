@@ -413,6 +413,7 @@ const db = window.supabase.createClient(
     'schedule-manager.js',
     'judging-manager.js',
     'results-studio.js',
+    'results-fast-entry.js',
     'portal-explorer.js',
     'double-entry-monitor.js',
     'entered-results-tab.js',
