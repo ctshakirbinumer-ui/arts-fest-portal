@@ -1,8 +1,6 @@
-// entered-results-tab.js - Dedicated "Entered Results" Admin Menu Tab
-// Moves the Master Program Matrix out of 4. Items into its own dedicated Admin Sidebar Menu
-// with Live Schedule Status Editing (Upcoming / Ongoing / Completed / Not Scheduled),
-// Result Status Control (Not Entered / Entering Draft / CP / Published / 2nd Check / Lock),
-// Team-wise Points Matrix, Clickable Program Inspector, and PDF/Excel Export.
+// entered-results-tab.js - Dedicated "8. Entered Results" Admin Menu Tab
+// Moves Master Program Matrix out of 4. Items into "8. Entered Results"
+// Renumbers "9. Stage Schedule" & "10. Gallery" and unifies Active Sidebar Highlight + Clean Layouts
 (function () {
   if (!window.location.pathname.toLowerCase().includes('admin')) return;
   if (window.__erTabModuleLoaded) return;
@@ -37,7 +35,8 @@
     },
     loading: false,
     loaded: false,
-    isActiveTab: false
+    isActiveTab: false,
+    isGalleryActive: false
   };
 
   const ui = {
@@ -171,7 +170,7 @@
   };
 
   // =========================================================
-  // 2. STYLES
+  // 2. STYLES (UNIFIED SIDEBAR HIGHLIGHT + HORIZONTAL FILTER BAR + GALLERY POLISH)
   // =========================================================
   function injectStyles() {
     if (document.getElementById('erTabStyles')) return;
@@ -185,6 +184,76 @@
       /* Safely hide other admin sections only while Entered Results tab is active */
       [data-er-hidden-section="1"] {
         display: none !important;
+      }
+
+      /* Unified Native-Style Active & Inactive Sidebar Highlight for 8. Entered Results & 10. Gallery */
+      html body button.er-sb-active,
+      html body button.er-sb-active[type="button"] {
+        background-color: #4f46e5 !important;
+        background-image: linear-gradient(135deg, #4f46e5 0%, #6366f1 55%, #7c3aed 100%) !important;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+        border-color: transparent !important;
+        outline: none !important;
+        box-shadow: 0 8px 20px -6px rgba(79, 70, 229, 0.55) !important;
+      }
+      html body[data-fest-wing="Sports"] button.er-sb-active,
+      html body[data-fest-wing="Sports"] button.er-sb-active[type="button"] {
+        background-color: #059669 !important;
+        background-image: linear-gradient(135deg, #059669 0%, #0d9488 60%, #0284c7 100%) !important;
+        box-shadow: 0 8px 20px -6px rgba(5, 150, 105, 0.52) !important;
+      }
+      html body button.er-sb-active *,
+      html body button.er-sb-active[type="button"] * {
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+      }
+      html body button.er-sb-active #erNavEnteredCount {
+        background: rgba(255, 255, 255, 0.24) !important;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+      }
+
+      /* Suppress stale purple highlight on other tabs while 8. Entered Results or 10. Gallery is active */
+      html body button[data-er-inactive="1"],
+      html body button[data-er-inactive="1"][type="button"] {
+        background-color: transparent !important;
+        background-image: none !important;
+        color: #334155 !important;
+        -webkit-text-fill-color: #334155 !important;
+        box-shadow: none !important;
+        border-color: transparent !important;
+        outline: none !important;
+      }
+      html body button[data-er-inactive="1"] * {
+        color: inherit !important;
+        -webkit-text-fill-color: inherit !important;
+      }
+      html body.fest-dark button[data-er-inactive="1"],
+      html body.fest-dark button[data-er-inactive="1"][type="button"] {
+        color: #cbd5e1 !important;
+        -webkit-text-fill-color: #cbd5e1 !important;
+      }
+      html body button[data-er-inactive="1"]:hover {
+        background-color: rgba(79, 70, 229, 0.08) !important;
+      }
+      html body.fest-dark button[data-er-inactive="1"]:hover {
+        background-color: rgba(255, 255, 255, 0.06) !important;
+      }
+
+      /* Polish Public Photo Gallery Manager form layout so inputs never clip */
+      #section-gallery form,
+      [id*="gallery" i] form {
+        display: grid !important;
+        grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)) !important;
+        gap: 12px !important;
+        align-items: end !important;
+      }
+      #section-gallery input[type="file"],
+      [id*="gallery" i] input[type="file"] {
+        width: 100% !important;
+        max-width: 100% !important;
+        box-sizing: border-box !important;
       }
 
       #section-entered-results {
@@ -328,15 +397,23 @@
         background-image: linear-gradient(135deg, #059669, #0d9488) !important;
       }
 
-      /* Filters Bar */
+      /* FIXED: Clean Single-Row Horizontal Filters Bar */
       .er-filters {
-        display: grid;
-        grid-template-columns: 1.7fr repeat(auto-fit, minmax(145px, 1fr));
-        gap: 8px;
-        margin-bottom: 14px;
+        display: flex !important;
+        flex-wrap: wrap !important;
+        gap: 8px !important;
+        margin-bottom: 14px !important;
+        align-items: center !important;
       }
-      @media (max-width: 820px) {
-        .er-filters { grid-template-columns: 1fr 1fr; }
+      .er-filters .er-inp {
+        flex: 2 1 210px !important;
+        width: auto !important;
+        min-width: 175px !important;
+      }
+      .er-filters .er-sel {
+        flex: 1 1 130px !important;
+        width: auto !important;
+        min-width: 120px !important;
       }
       .er-inp, .er-sel {
         border: 1.5px solid #cbd5e1 !important;
@@ -475,6 +552,7 @@
         background: #ffffff !important;
         color: #0f172a !important;
         cursor: pointer;
+        width: auto !important;
         max-width: 175px;
       }
       body.fest-dark .er-inline-sel {
@@ -626,7 +704,6 @@
     });
 
     headings.forEach(h => {
-      // Find the tightest card container inside #section-items that does NOT wrap the add-item form or bulk upload box
       let target = h;
       let cur = h.parentElement;
       while (cur && cur !== secItems) {
@@ -643,7 +720,8 @@
   }
 
   // =========================================================
-  // 4. CREATE "Entered Results" ADMIN SIDEBAR BUTTON & SECTION
+  // 4. SIDEBAR MENU NUMBERING (8. Entered Results, 9. Stage Schedule, 10. Gallery)
+  //    & UNIFIED ACTIVE HIGHLIGHTING
   // =========================================================
   function ensureEnteredResultsSection() {
     let sec = document.getElementById('section-entered-results');
@@ -661,7 +739,6 @@
   }
 
   function findSidebarNavContainer() {
-    // Locate the sidebar or tab bar containing "7. Results" or "4. Items"
     const btns = Array.from(document.querySelectorAll('aside button, nav button, [id*="sidebar" i] button, [class*="sidebar" i] button'));
     const resultsBtn = btns.find(b => /7\.\s*Results|^Results$/i.test((b.textContent || '').trim()));
     if (resultsBtn) return { container: resultsBtn.parentElement, anchorBtn: resultsBtn };
@@ -669,13 +746,72 @@
     const itemsBtn = btns.find(b => /4\.\s*Items|^Items$/i.test((b.textContent || '').trim()));
     if (itemsBtn) return { container: itemsBtn.parentElement, anchorBtn: itemsBtn };
 
-    // Fallback: look for native top tab buttons
     const allBtns = Array.from(document.querySelectorAll('button')).filter(b =>
       b.offsetParent !== null && /7\.\s*Results/i.test((b.textContent || '').trim())
     );
     if (allBtns[0]) return { container: allBtns[0].parentElement, anchorBtn: allBtns[0] };
 
     return null;
+  }
+
+  function replaceButtonNumberLabel(btn, pattern, replacement) {
+    if (!btn) return;
+    // Update the deepest text node containing the label so icons/event listeners stay 100% intact
+    const walker = document.createTreeWalker(btn, NodeFilter.SHOW_TEXT, null);
+    let node;
+    while ((node = walker.nextNode())) {
+      const txt = node.nodeValue || '';
+      if (pattern.test(txt)) {
+        const next = txt.replace(pattern, replacement);
+        if (next !== txt) node.nodeValue = next;
+        return;
+      }
+    }
+  }
+
+  function renumberSidebarMenus() {
+    const navInfo = findSidebarNavContainer();
+    if (!navInfo || !navInfo.container) return;
+
+    const buttons = Array.from(navInfo.container.querySelectorAll('button'));
+    buttons.forEach(btn => {
+      if (btn.id === 'erAdminNavBtn') return;
+      const txt = (btn.textContent || '').trim();
+      if (/8\.\s*Stage\s*Schedule/i.test(txt)) {
+        replaceButtonNumberLabel(btn, /8\.(\s*Stage\s*Schedule)/i, '9.$1');
+      } else if (/9\.\s*Gallery/i.test(txt)) {
+        replaceButtonNumberLabel(btn, /9\.(\s*Gallery)/i, '10.$1');
+        btn.dataset.erIsGalleryBtn = '1';
+      } else if (/10\.\s*Gallery|\bGallery\b/i.test(txt)) {
+        btn.dataset.erIsGalleryBtn = '1';
+      }
+    });
+  }
+
+  function setSidebarCustomHighlight(activeBtn) {
+    const navInfo = findSidebarNavContainer();
+    if (!navInfo || !navInfo.container) return;
+
+    const buttons = Array.from(navInfo.container.querySelectorAll('button'));
+    buttons.forEach(b => {
+      if (b === activeBtn) {
+        b.removeAttribute('data-er-inactive');
+        b.classList.add('er-sb-active');
+      } else {
+        b.classList.remove('er-sb-active');
+        b.setAttribute('data-er-inactive', '1');
+      }
+    });
+  }
+
+  function clearSidebarCustomHighlight() {
+    const navInfo = findSidebarNavContainer();
+    if (!navInfo || !navInfo.container) return;
+
+    Array.from(navInfo.container.querySelectorAll('button')).forEach(b => {
+      b.classList.remove('er-sb-active');
+      b.removeAttribute('data-er-inactive');
+    });
   }
 
   function updateNavBadgeCount() {
@@ -688,6 +824,7 @@
   function ensureEnteredResultsSidebarButton() {
     const existing = document.getElementById('erAdminNavBtn');
     if (existing) {
+      renumberSidebarMenus();
       updateNavBadgeCount();
       return existing;
     }
@@ -703,39 +840,43 @@
     btn.removeAttribute('data-section');
     btn.removeAttribute('data-target');
     btn.removeAttribute('data-tab');
-    btn.classList.remove('active', 'bg-indigo-600', 'bg-emerald-600', 'text-white');
-    btn.title = 'Entered Results — Schedule, Status, Time & Team Points';
+    btn.classList.remove(
+      'active', 'asb-active', 'tab-active', 'active-tab',
+      'bg-indigo-600', 'bg-emerald-600', 'bg-purple-600', 'text-white'
+    );
+    btn.title = '8. Entered Results — Schedule, Status, Time & Team Points';
 
-    // Update cloned button's inner text cleanly to preserve sidebar styling
-    const iconSvg = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>';
+    // Match the exact native emoji + numbered label look of tabs 1–7, 9, 10
     const childSpans = Array.from(btn.querySelectorAll('span'));
     const hasRichLayout = childSpans.length >= 2;
 
     if (hasRichLayout) {
-      // Find icon span, label span, and optional description/badge spans
-      const icoSpan = childSpans.find(s => s.querySelector('svg') || s.className.includes('ico') || s.textContent.trim().length <= 2);
-      if (icoSpan) icoSpan.innerHTML = iconSvg;
+      const icoSpan = childSpans.find(s =>
+        s.querySelector('svg') || /ico/i.test(s.className || '') || s.textContent.trim().length <= 3
+      );
+      if (icoSpan) icoSpan.textContent = '📊';
 
       const textSpans = childSpans.filter(s => s !== icoSpan && s.children.length === 0);
-      if (textSpans[0]) {
-        textSpans[0].textContent = 'Entered Results';
-      }
-      if (textSpans[1]) {
-        textSpans[1].textContent = 'Status, Schedule & Points';
-      }
-      // Remove any stale badge and append live count pill
+      if (textSpans[0]) textSpans[0].textContent = '8. Entered Results';
+      if (textSpans[1]) textSpans[1].textContent = 'Status, Schedule & Points';
+
       const oldBadge = btn.querySelector('[class*="badge" i]');
       if (oldBadge) oldBadge.remove();
+
       const badge = document.createElement('span');
       badge.id = 'erNavEnteredCount';
-      badge.style.cssText = 'margin-left:auto;font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:999px;background:rgba(99,102,241,0.16);color:inherit;';
-      badge.textContent = st.loaded ? `${st.items.filter(it => (st.resultsByItemId[String(it.id)] || []).length > 0).length}/${st.items.length}` : '0';
+      badge.style.cssText = 'margin-left:auto;font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:999px;background:rgba(99,102,241,0.14);color:inherit;flex-shrink:0;';
+      badge.textContent = st.loaded
+        ? `${st.items.filter(it => (st.resultsByItemId[String(it.id)] || []).length > 0).length}/${st.items.length}`
+        : '0';
       btn.appendChild(badge);
     } else {
-      btn.innerHTML = `<span style="margin-right:6px;">📋</span><span>Entered Results</span> <span id="erNavEnteredCount" style="margin-left:auto;font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:999px;background:rgba(99,102,241,0.16);">0</span>`;
+      btn.innerHTML =
+        '<span style="margin-right:8px;">📊</span>' +
+        '<span>8. Entered Results</span>' +
+        '<span id="erNavEnteredCount" style="margin-left:auto;font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:999px;background:rgba(99,102,241,0.14);">0</span>';
     }
 
-    // Insert right after "7. Results" (or anchor button)
     template.insertAdjacentElement('afterend', btn);
 
     btn.addEventListener('click', e => {
@@ -744,6 +885,7 @@
       openEnteredResultsTab();
     });
 
+    renumberSidebarMenus();
     updateNavBadgeCount();
     return btn;
   }
@@ -752,8 +894,8 @@
     const sec = ensureEnteredResultsSection();
     if (!sec) return;
     st.isActiveTab = true;
+    st.isGalleryActive = false;
 
-    // Safely hide sibling admin sections via attribute (without breaking native showSection)
     const parent = sec.parentElement;
     if (parent) {
       Array.from(parent.children).forEach(ch => {
@@ -764,21 +906,18 @@
       });
     }
 
+    // Also hide Gallery section if it lives outside parent
+    const galSec = document.getElementById('section-gallery');
+    if (galSec && galSec !== sec) galSec.setAttribute('data-er-hidden-section', '1');
+
     sec.classList.remove('hidden');
     sec.style.display = 'block';
 
-    // Highlight Entered Results button in sidebar
     const btn = document.getElementById('erAdminNavBtn');
-    if (btn && btn.parentElement) {
-      Array.from(btn.parentElement.querySelectorAll('button')).forEach(b => {
-        b.classList.remove('active');
-      });
-      btn.classList.add('active');
-    }
+    if (btn) setSidebarCustomHighlight(btn);
 
     renderEnteredResultsView();
     loadAllData(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   function closeEnteredResultsTab() {
@@ -794,9 +933,6 @@
       sec.style.display = 'none';
       sec.classList.add('hidden');
     }
-
-    const btn = document.getElementById('erAdminNavBtn');
-    if (btn) btn.classList.remove('active');
   }
 
   // =========================================================
@@ -871,6 +1007,7 @@
 
       st.loaded = true;
       ensureEnteredResultsSidebarButton();
+      renumberSidebarMenus();
       updateNavBadgeCount();
       hideLegacyMatrixInItemsTab();
 
@@ -945,7 +1082,6 @@
       };
     });
 
-    // Add team point adjustments to Published & Entered totals
     st.adjustments.forEach(a => {
       if (a.target_type !== 'team') return;
       const tid = String(a.team_id || '');
@@ -1446,7 +1582,7 @@
   }
 
   // =========================================================
-  // 10. MAIN RENDERER FOR "Entered Results" PAGE
+  // 10. MAIN RENDERER FOR "8. Entered Results" PAGE
   // =========================================================
   function renderEnteredResultsView() {
     const sec = ensureEnteredResultsSection();
@@ -1458,7 +1594,7 @@
       <div class="er-panel">
         <div class="er-head">
           <div>
-            <h2 class="er-title">📋 ${wingIcon} ${activeWing} Entered Results &amp; Master Program Matrix</h2>
+            <h2 class="er-title">📊 ${wingIcon} ${activeWing} Entered Results &amp; Master Program Matrix</h2>
             <p class="er-sub">
               Track &amp; update every program's <strong>Schedule Status</strong> (Upcoming / Ongoing / Completed), <strong>Result Status</strong> (Not Entered / Draft / CP / Published), <strong>2nd Check</strong>, <strong>Lock</strong>, and live Team Points.
             </p>
@@ -1510,7 +1646,7 @@
           </div>
         </div>
 
-        <!-- Search & Dropdown Filters -->
+        <!-- Single-Row Horizontal Search & Dropdown Filters -->
         <div class="er-filters">
           <input id="erSearchInp" class="er-inp" type="text" value="${esc(ui.search)}"
             placeholder="🔍 Search code, program name, category, stage..." />
@@ -1692,41 +1828,59 @@
   }
 
   // =========================================================
-  // 11. BOOTSTRAP & SIDEBAR INTEROPERABILITY
+  // 11. BOOTSTRAP & SEAMLESS SIDEBAR INTEROPERABILITY
   // =========================================================
   function boot() {
     injectStyles();
     ensureEnteredResultsSection();
     ensureEnteredResultsSidebarButton();
+    renumberSidebarMenus();
     hideLegacyMatrixInItemsTab();
     loadAllData(true);
 
     setTimeout(() => {
       ensureEnteredResultsSidebarButton();
+      renumberSidebarMenus();
       hideLegacyMatrixInItemsTab();
     }, 550);
     setTimeout(() => {
       ensureEnteredResultsSidebarButton();
+      renumberSidebarMenus();
       hideLegacyMatrixInItemsTab();
     }, 1400);
 
-    // Close Entered Results tab cleanly whenever ANY OTHER admin menu button is clicked
+    // Coordinate sidebar highlights across Tabs 1–7, 8. Entered Results, 9. Stage Schedule & 10. Gallery
     document.addEventListener('click', e => {
       const btn = e.target && e.target.closest('button');
       if (!btn || btn.id === 'erAdminNavBtn') return;
       if (btn.closest('#section-entered-results') || btn.closest('#erModalWrap')) return;
 
+      const txt = (btn.textContent || '').trim();
       const inSidebar = Boolean(btn.closest('aside, nav, [id*="sidebar" i], [class*="sidebar" i]'));
+      const isGalleryBtn = inSidebar && (btn.dataset.erIsGalleryBtn === '1' || /\bGallery\b/i.test(txt));
       const isNavLike = inSidebar ||
-        /^(1\.|2\.|3\.|4\.|5\.|6\.|7\.|8\.|⚖️|📊)/i.test((btn.textContent || '').trim()) ||
+        /^(1\.|2\.|3\.|4\.|5\.|6\.|7\.|8\.|9\.|10\.|⚖️|📊)/i.test(txt) ||
         (btn.getAttribute('onclick') || '').includes('showSection');
 
-      if (isNavLike && st.isActiveTab) {
+      if (isGalleryBtn) {
         closeEnteredResultsTab();
+        st.isGalleryActive = true;
+        // Apply unified purple highlight right after Gallery's click handler finishes
+        setTimeout(() => setSidebarCustomHighlight(btn), 30);
+        setTimeout(() => setSidebarCustomHighlight(btn), 160);
+        return;
+      }
+
+      if (isNavLike) {
+        if (st.isActiveTab) closeEnteredResultsTab();
+        if (st.isGalleryActive || document.querySelector('.er-sb-active, [data-er-inactive="1"]')) {
+          st.isGalleryActive = false;
+          clearSidebarCustomHighlight();
+        }
       }
     }, true);
 
-    // Keep legacy matrix hidden in 4. Items and keep sidebar button mounted if sidebar re-renders
+    // Keep numbering, matrix hiding, and sidebar button intact on DOM updates
     let obsTimer = null;
     const obs = new MutationObserver(() => {
       clearTimeout(obsTimer);
@@ -1734,6 +1888,8 @@
         hideLegacyMatrixInItemsTab();
         if (!document.getElementById('erAdminNavBtn')) {
           ensureEnteredResultsSidebarButton();
+        } else {
+          renumberSidebarMenus();
         }
       }, 150);
     });
@@ -1744,6 +1900,7 @@
         if (session) {
           setTimeout(() => {
             ensureEnteredResultsSidebarButton();
+            renumberSidebarMenus();
             hideLegacyMatrixInItemsTab();
             loadAllData(true);
           }, 450);
