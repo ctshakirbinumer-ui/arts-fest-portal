@@ -1,6 +1,7 @@
 // entered-results-tab.js - Dedicated "8. Entered Results" Admin Menu Tab
 // Moves Master Program Matrix out of 4. Items into "8. Entered Results"
-// Renumbers "9. Stage Schedule" & "10. Gallery" and unifies Active Sidebar Highlight + Clean Layouts
+// Fixes: Single active purple highlight, exact alignment & single icons for 8. Entered Results & 10. Gallery,
+// crisp white active text, zero scroll jump on Gallery, and balanced Gallery upload form grid.
 (function () {
   if (!window.location.pathname.toLowerCase().includes('admin')) return;
   if (window.__erTabModuleLoaded) return;
@@ -9,6 +10,11 @@
   const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
   const isSports = activeWing === 'Sports';
   const wingIcon = isSports ? '⚽' : '🎨';
+
+  const SIDEBAR_ACTIVE_CLASSES = [
+    'active', 'asb-active', 'tab-active', 'active-tab', 'is-active', 'selected',
+    'bg-indigo-600', 'bg-purple-600', 'bg-violet-600', 'bg-emerald-600', 'bg-blue-600', 'text-white'
+  ];
 
   const st = {
     fest: null,
@@ -170,529 +176,637 @@
   };
 
   // =========================================================
-  // 2. STYLES (UNIFIED SIDEBAR HIGHLIGHT + HORIZONTAL FILTER BAR + GALLERY POLISH)
+  // 2. STYLES (KEPT AT END OF <head> TO WIN OVER theme-contrast-fix.js)
   // =========================================================
   function injectStyles() {
-    if (document.getElementById('erTabStyles')) return;
-    const style = document.createElement('style');
-    style.id = 'erTabStyles';
-    style.textContent = `
-      /* Cleanly hide ONLY the relocated Master Program Matrix inside 4. Items */
-      [data-er-relocated-matrix="1"] {
-        display: none !important;
-      }
-      /* Safely hide other admin sections only while Entered Results tab is active */
-      [data-er-hidden-section="1"] {
-        display: none !important;
-      }
+    let style = document.getElementById('erTabStyles');
+    if (!style) {
+      style = document.createElement('style');
+      style.id = 'erTabStyles';
+      style.textContent = `
+        /* Cleanly hide ONLY the relocated Master Program Matrix inside 4. Items */
+        [data-er-relocated-matrix="1"] {
+          display: none !important;
+        }
+        /* Safely hide other admin sections only while Entered Results tab is active */
+        [data-er-hidden-section="1"] {
+          display: none !important;
+        }
 
-      /* Unified Native-Style Active & Inactive Sidebar Highlight for 8. Entered Results & 10. Gallery */
-      html body button.er-sb-active,
-      html body button.er-sb-active[type="button"] {
-        background-color: #4f46e5 !important;
-        background-image: linear-gradient(135deg, #4f46e5 0%, #6366f1 55%, #7c3aed 100%) !important;
-        color: #ffffff !important;
-        -webkit-text-fill-color: #ffffff !important;
-        border-color: transparent !important;
-        outline: none !important;
-        box-shadow: 0 8px 20px -6px rgba(79, 70, 229, 0.55) !important;
-      }
-      html body[data-fest-wing="Sports"] button.er-sb-active,
-      html body[data-fest-wing="Sports"] button.er-sb-active[type="button"] {
-        background-color: #059669 !important;
-        background-image: linear-gradient(135deg, #059669 0%, #0d9488 60%, #0284c7 100%) !important;
-        box-shadow: 0 8px 20px -6px rgba(5, 150, 105, 0.52) !important;
-      }
-      html body button.er-sb-active *,
-      html body button.er-sb-active[type="button"] * {
-        color: #ffffff !important;
-        -webkit-text-fill-color: #ffffff !important;
-      }
-      html body button.er-sb-active #erNavEnteredCount {
-        background: rgba(255, 255, 255, 0.24) !important;
-        color: #ffffff !important;
-        -webkit-text-fill-color: #ffffff !important;
-      }
+        /* Single, Crisp Pseudo-Icon Override (Prevents Double Icons like 🏆📊 and 📅🖼️) */
+        html body button[data-er-pseudo-ico]::before {
+          content: attr(data-er-pseudo-ico) !important;
+        }
 
-      /* Suppress stale purple highlight on other tabs while 8. Entered Results or 10. Gallery is active */
-      html body button[data-er-inactive="1"],
-      html body button[data-er-inactive="1"][type="button"] {
-        background-color: transparent !important;
-        background-image: none !important;
-        color: #334155 !important;
-        -webkit-text-fill-color: #334155 !important;
-        box-shadow: none !important;
-        border-color: transparent !important;
-        outline: none !important;
-      }
-      html body button[data-er-inactive="1"] * {
-        color: inherit !important;
-        -webkit-text-fill-color: inherit !important;
-      }
-      html body.fest-dark button[data-er-inactive="1"],
-      html body.fest-dark button[data-er-inactive="1"][type="button"] {
-        color: #cbd5e1 !important;
-        -webkit-text-fill-color: #cbd5e1 !important;
-      }
-      html body button[data-er-inactive="1"]:hover {
-        background-color: rgba(79, 70, 229, 0.08) !important;
-      }
-      html body.fest-dark button[data-er-inactive="1"]:hover {
-        background-color: rgba(255, 255, 255, 0.06) !important;
-      }
+        /* Exact Alignment & Zero Clipping on 8. Entered Results Sidebar Button */
+        html body #erAdminNavBtn {
+          width: 100% !important;
+          max-width: 100% !important;
+          box-sizing: border-box !important;
+          display: flex !important;
+          align-items: center !important;
+          justify-content: flex-start !important;
+          margin-left: 0 !important;
+          margin-right: 0 !important;
+          overflow: hidden !important;
+          transform: none !important;
+        }
+        #erAdminNavBtn .er-sb-lbl {
+          flex: 1 1 auto;
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          text-align: left;
+        }
+        #erAdminNavBtn #erNavEnteredCount {
+          margin-left: 6px;
+          font-size: 10px;
+          font-weight: 800;
+          padding: 2px 6px;
+          border-radius: 999px;
+          background: rgba(99, 102, 241, 0.14);
+          flex-shrink: 0;
+          line-height: 1.2;
+        }
 
-      /* Polish Public Photo Gallery Manager form layout so inputs never clip */
-      #section-gallery form,
-      [id*="gallery" i] form {
-        display: grid !important;
-        grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)) !important;
-        gap: 12px !important;
-        align-items: end !important;
-      }
-      #section-gallery input[type="file"],
-      [id*="gallery" i] input[type="file"] {
-        width: 100% !important;
-        max-width: 100% !important;
-        box-sizing: border-box !important;
-      }
+        /* Unified Native-Style Active Purple Highlight & Crisp Pure White Text for ALL Sidebar Tabs */
+        html body aside button.active,
+        html body aside button.asb-active,
+        html body aside button.er-sb-active,
+        html body nav button.active,
+        html body nav button.asb-active,
+        html body nav button.er-sb-active,
+        html body [id*="sidebar" i] button.active,
+        html body [id*="sidebar" i] button.asb-active,
+        html body [id*="sidebar" i] button.er-sb-active,
+        html body [class*="sidebar" i] button.active,
+        html body [class*="sidebar" i] button.asb-active,
+        html body [class*="sidebar" i] button.er-sb-active,
+        html body #erAdminNavBtn.er-sb-active,
+        html body button.er-gallery-nav-btn.er-sb-active {
+          background-color: #4f46e5 !important;
+          background-image: linear-gradient(135deg, #4f46e5 0%, #6366f1 55%, #7c3aed 100%) !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+          border-color: transparent !important;
+          outline: none !important;
+          box-shadow: 0 8px 20px -6px rgba(79, 70, 229, 0.52) !important;
+          transform: none !important;
+        }
+        html body[data-fest-wing="Sports"] aside button.active,
+        html body[data-fest-wing="Sports"] aside button.asb-active,
+        html body[data-fest-wing="Sports"] aside button.er-sb-active,
+        html body[data-fest-wing="Sports"] [id*="sidebar" i] button.active,
+        html body[data-fest-wing="Sports"] [id*="sidebar" i] button.asb-active,
+        html body[data-fest-wing="Sports"] [id*="sidebar" i] button.er-sb-active,
+        html body[data-fest-wing="Sports"] #erAdminNavBtn.er-sb-active,
+        html body[data-fest-wing="Sports"] button.er-gallery-nav-btn.er-sb-active {
+          background-color: #059669 !important;
+          background-image: linear-gradient(135deg, #059669 0%, #0d9488 60%, #0284c7 100%) !important;
+          box-shadow: 0 8px 20px -6px rgba(5, 150, 105, 0.50) !important;
+        }
+        html body aside button.active *,
+        html body aside button.asb-active *,
+        html body aside button.er-sb-active *,
+        html body [id*="sidebar" i] button.active *,
+        html body [id*="sidebar" i] button.asb-active *,
+        html body [id*="sidebar" i] button.er-sb-active *,
+        html body [class*="sidebar" i] button.active *,
+        html body [class*="sidebar" i] button.asb-active *,
+        html body [class*="sidebar" i] button.er-sb-active *,
+        html body #erAdminNavBtn.er-sb-active *,
+        html body button.er-gallery-nav-btn.er-sb-active * {
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+        }
+        html body #erAdminNavBtn.er-sb-active #erNavEnteredCount {
+          background: rgba(255, 255, 255, 0.24) !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+        }
 
-      #section-entered-results {
-        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-      }
-      .er-panel {
-        background: rgba(255, 255, 255, 0.98);
-        border: 1px solid #e2e8f0;
-        border-radius: 22px;
-        padding: 22px;
-        box-shadow: 0 14px 36px -16px rgba(15, 23, 42, 0.10);
-      }
-      body.fest-dark .er-panel {
-        background: rgba(15, 23, 42, 0.94);
-        border-color: #334155;
-        color: #f8fafc;
-      }
-      .er-head {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 12px;
-        margin-bottom: 16px;
-      }
-      .er-title {
-        margin: 0;
-        font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
-        font-size: 20px;
-        font-weight: 900;
-        line-height: 1.25;
-      }
-      .er-sub {
-        margin: 4px 0 0;
-        font-size: 12.5px;
-        opacity: 0.74;
-        font-weight: 500;
-      }
+        /* Cleanly De-Highlight Inactive Sidebar Buttons (Zero Dual-Purple Tabs!) */
+        html body aside button[data-er-inactive="1"],
+        html body [id*="sidebar" i] button[data-er-inactive="1"],
+        html body [class*="sidebar" i] button[data-er-inactive="1"],
+        html body button[data-er-inactive="1"] {
+          background-color: transparent !important;
+          background-image: none !important;
+          color: #334155 !important;
+          -webkit-text-fill-color: #334155 !important;
+          box-shadow: none !important;
+          border-color: transparent !important;
+          outline: none !important;
+          transform: none !important;
+        }
+        html body button[data-er-inactive="1"] * {
+          color: inherit !important;
+          -webkit-text-fill-color: inherit !important;
+        }
+        html body.fest-dark aside button[data-er-inactive="1"],
+        html body.fest-dark [id*="sidebar" i] button[data-er-inactive="1"],
+        html body.fest-dark button[data-er-inactive="1"] {
+          color: #cbd5e1 !important;
+          -webkit-text-fill-color: #cbd5e1 !important;
+        }
+        html body button[data-er-inactive="1"]:hover {
+          background-color: rgba(79, 70, 229, 0.08) !important;
+        }
+        html body.fest-dark button[data-er-inactive="1"]:hover {
+          background-color: rgba(255, 255, 255, 0.06) !important;
+        }
 
-      /* Team KPI Strip */
-      .er-team-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-        gap: 11px;
-        margin-bottom: 15px;
-      }
-      .er-team-card {
-        padding: 13px 15px;
-        border-radius: 16px;
-        border: 1.5px solid #e2e8f0;
-        background: #ffffff;
-        box-shadow: 0 4px 14px -8px rgba(15, 23, 42, 0.08);
-      }
-      body.fest-dark .er-team-card {
-        background: #1e293b;
-        border-color: #334155;
-      }
-      .er-team-top {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        margin-bottom: 8px;
-      }
-      .er-team-name {
-        font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
-        font-size: 14px;
-        font-weight: 900;
-        text-transform: uppercase;
-      }
-      .er-team-stats {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 9px;
-        font-size: 11.5px;
-        font-weight: 800;
-      }
+        /* Polish 10. Gallery Manager: Prevent Height Collapse + Balanced 4-Column Form Grid */
+        [data-er-gal-root="1"] {
+          min-height: 540px !important;
+        }
+        form[data-er-gal-form="1"] {
+          display: grid !important;
+          grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+          gap: 12px !important;
+          align-items: end !important;
+        }
+        form[data-er-gal-form="1"] > :nth-child(5) {
+          grid-column: span 1 !important;
+        }
+        form[data-er-gal-form="1"] > :nth-child(6) {
+          grid-column: span 2 !important;
+        }
+        form[data-er-gal-form="1"] > :nth-child(7) {
+          grid-column: span 1 !important;
+          width: 100% !important;
+          justify-self: stretch !important;
+        }
+        form[data-er-gal-form="1"] > :nth-child(7) button,
+        form[data-er-gal-form="1"] button[type="submit"] {
+          width: 100% !important;
+          min-height: 40px !important;
+          justify-content: center !important;
+        }
+        form[data-er-gal-form="1"] input,
+        form[data-er-gal-form="1"] select {
+          width: 100% !important;
+          max-width: 100% !important;
+          box-sizing: border-box !important;
+        }
+        @media (max-width: 880px) {
+          form[data-er-gal-form="1"] {
+            grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+          }
+          form[data-er-gal-form="1"] > :nth-child(6),
+          form[data-er-gal-form="1"] > :nth-child(7) {
+            grid-column: span 2 !important;
+          }
+        }
+        @media (max-width: 560px) {
+          form[data-er-gal-form="1"] {
+            grid-template-columns: 1fr !important;
+          }
+          form[data-er-gal-form="1"] > :nth-child(n) {
+            grid-column: span 1 !important;
+          }
+        }
 
-      /* Status Filter Pill Strip */
-      .er-pills-wrap {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        margin-bottom: 14px;
-        padding: 12px 14px;
-        border-radius: 16px;
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
-      }
-      body.fest-dark .er-pills-wrap {
-        background: rgba(30, 41, 59, 0.55);
-        border-color: #334155;
-      }
-      .er-pills-row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        align-items: center;
-      }
-      .er-pills-lbl {
-        font-size: 10.5px;
-        font-weight: 900;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        opacity: 0.65;
-        margin-right: 4px;
-        min-width: 68px;
-      }
-      html body button.er-pill[type="button"] {
-        border: 1.5px solid #cbd5e1 !important;
-        background-color: #ffffff !important;
-        color: #1e293b !important;
-        -webkit-text-fill-color: #1e293b !important;
-        padding: 5px 11px;
-        border-radius: 999px;
-        font-size: 11.5px;
-        font-weight: 800;
-        cursor: pointer;
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        white-space: nowrap;
-        transition: all 0.14s ease;
-      }
-      body.fest-dark button.er-pill[type="button"] {
-        background-color: #0f172a !important;
-        border-color: #475569 !important;
-        color: #e2e8f0 !important;
-        -webkit-text-fill-color: #e2e8f0 !important;
-      }
-      html body button.er-pill.active[type="button"] {
-        border-color: transparent !important;
-        background-color: #4f46e5 !important;
-        background-image: linear-gradient(135deg, #4f46e5, #6d28d9) !important;
-        color: #ffffff !important;
-        -webkit-text-fill-color: #ffffff !important;
-        box-shadow: 0 4px 12px -4px rgba(79, 70, 229, 0.45);
-      }
-      html body[data-fest-wing="Sports"] button.er-pill.active[type="button"] {
-        background-color: #059669 !important;
-        background-image: linear-gradient(135deg, #059669, #0d9488) !important;
-      }
+        #section-entered-results {
+          font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+        }
+        .er-panel {
+          background: rgba(255, 255, 255, 0.98);
+          border: 1px solid #e2e8f0;
+          border-radius: 22px;
+          padding: 22px;
+          box-shadow: 0 14px 36px -16px rgba(15, 23, 42, 0.10);
+        }
+        body.fest-dark .er-panel {
+          background: rgba(15, 23, 42, 0.94);
+          border-color: #334155;
+          color: #f8fafc;
+        }
+        .er-head {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: flex-start;
+          justify-content: space-between;
+          gap: 12px;
+          margin-bottom: 16px;
+        }
+        .er-title {
+          margin: 0;
+          font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+          font-size: 20px;
+          font-weight: 900;
+          line-height: 1.25;
+        }
+        .er-sub {
+          margin: 4px 0 0;
+          font-size: 12.5px;
+          opacity: 0.74;
+          font-weight: 500;
+        }
 
-      /* FIXED: Clean Single-Row Horizontal Filters Bar */
-      .er-filters {
-        display: flex !important;
-        flex-wrap: wrap !important;
-        gap: 8px !important;
-        margin-bottom: 14px !important;
-        align-items: center !important;
-      }
-      .er-filters .er-inp {
-        flex: 2 1 210px !important;
-        width: auto !important;
-        min-width: 175px !important;
-      }
-      .er-filters .er-sel {
-        flex: 1 1 130px !important;
-        width: auto !important;
-        min-width: 120px !important;
-      }
-      .er-inp, .er-sel {
-        border: 1.5px solid #cbd5e1 !important;
-        border-radius: 11px !important;
-        padding: 8px 11px !important;
-        font-size: 12.5px !important;
-        background: #ffffff !important;
-        color: #0f172a !important;
-        outline: none;
-        box-sizing: border-box;
-        font-family: inherit;
-      }
-      body.fest-dark .er-inp, body.fest-dark .er-sel {
-        background: #0f172a !important;
-        border-color: #475569 !important;
-        color: #f8fafc !important;
-      }
+        /* Team KPI Strip */
+        .er-team-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+          gap: 11px;
+          margin-bottom: 15px;
+        }
+        .er-team-card {
+          padding: 13px 15px;
+          border-radius: 16px;
+          border: 1.5px solid #e2e8f0;
+          background: #ffffff;
+          box-shadow: 0 4px 14px -8px rgba(15, 23, 42, 0.08);
+        }
+        body.fest-dark .er-team-card {
+          background: #1e293b;
+          border-color: #334155;
+        }
+        .er-team-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          margin-bottom: 8px;
+        }
+        .er-team-name {
+          font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+          font-size: 14px;
+          font-weight: 900;
+          text-transform: uppercase;
+        }
+        .er-team-stats {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 9px;
+          font-size: 11.5px;
+          font-weight: 800;
+        }
 
-      /* Buttons */
-      .er-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
-      html body button.er-btn[type="button"],
-      html body button.er-btn[type="submit"] {
-        border: 1px solid #cbd5e1 !important;
-        background-color: #ffffff !important;
-        color: #0f172a !important;
-        -webkit-text-fill-color: #0f172a !important;
-        padding: 7px 12px;
-        border-radius: 10px;
-        font-size: 12px;
-        font-weight: 800;
-        cursor: pointer;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 5px;
-        white-space: nowrap;
-        transition: all 0.14s ease;
-      }
-      body.fest-dark button.er-btn[type="button"],
-      body.fest-dark button.er-btn[type="submit"] {
-        background-color: #1e293b !important;
-        border-color: #475569 !important;
-        color: #f8fafc !important;
-        -webkit-text-fill-color: #f8fafc !important;
-      }
-      html body button.er-btn.primary[type="button"],
-      html body button.er-btn.primary[type="submit"] {
-        border: none !important;
-        background-color: #4f46e5 !important;
-        background-image: linear-gradient(135deg, #4f46e5, #6d28d9) !important;
-        color: #ffffff !important;
-        -webkit-text-fill-color: #ffffff !important;
-      }
-      html body[data-fest-wing="Sports"] button.er-btn.primary[type="button"],
-      html body[data-fest-wing="Sports"] button.er-btn.primary[type="submit"] {
-        background-color: #059669 !important;
-        background-image: linear-gradient(135deg, #059669, #0d9488) !important;
-      }
-      html body button.er-btn.pdf[type="button"] {
-        border: none !important;
-        background-color: #e11d48 !important;
-        background-image: linear-gradient(135deg, #e11d48, #be123c) !important;
-        color: #ffffff !important;
-        -webkit-text-fill-color: #ffffff !important;
-      }
-      html body button.er-btn.excel[type="button"] {
-        border: none !important;
-        background-color: #059669 !important;
-        background-image: linear-gradient(135deg, #059669, #047857) !important;
-        color: #ffffff !important;
-        -webkit-text-fill-color: #ffffff !important;
-      }
-      html body button.er-btn.mini[type="button"] {
-        padding: 4px 8px;
-        font-size: 11px;
-        border-radius: 8px;
-      }
-      html body button.er-btn.checked-on[type="button"] {
-        background-color: #dcfce7 !important;
-        border-color: #22c55e !important;
-        color: #166534 !important;
-        -webkit-text-fill-color: #166534 !important;
-      }
-      html body button.er-btn.locked-on[type="button"] {
-        background-color: #fee2e2 !important;
-        border-color: #ef4444 !important;
-        color: #991b1b !important;
-        -webkit-text-fill-color: #991b1b !important;
-      }
-      html body button.er-btn:disabled { opacity: 0.48; cursor: not-allowed; }
+        /* Status Filter Pill Strip */
+        .er-pills-wrap {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          margin-bottom: 14px;
+          padding: 12px 14px;
+          border-radius: 16px;
+          background: #f8fafc;
+          border: 1px solid #e2e8f0;
+        }
+        body.fest-dark .er-pills-wrap {
+          background: rgba(30, 41, 59, 0.55);
+          border-color: #334155;
+        }
+        .er-pills-row {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+          align-items: center;
+        }
+        .er-pills-lbl {
+          font-size: 10.5px;
+          font-weight: 900;
+          text-transform: uppercase;
+          letter-spacing: 0.05em;
+          opacity: 0.65;
+          margin-right: 4px;
+          min-width: 68px;
+        }
+        html body button.er-pill[type="button"] {
+          border: 1.5px solid #cbd5e1 !important;
+          background-color: #ffffff !important;
+          color: #1e293b !important;
+          -webkit-text-fill-color: #1e293b !important;
+          padding: 5px 11px;
+          border-radius: 999px;
+          font-size: 11.5px;
+          font-weight: 800;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          white-space: nowrap;
+          transition: all 0.14s ease;
+        }
+        body.fest-dark button.er-pill[type="button"] {
+          background-color: #0f172a !important;
+          border-color: #475569 !important;
+          color: #e2e8f0 !important;
+          -webkit-text-fill-color: #e2e8f0 !important;
+        }
+        html body button.er-pill.active[type="button"] {
+          border-color: transparent !important;
+          background-color: #4f46e5 !important;
+          background-image: linear-gradient(135deg, #4f46e5, #6d28d9) !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+          box-shadow: 0 4px 12px -4px rgba(79, 70, 229, 0.45);
+        }
+        html body[data-fest-wing="Sports"] button.er-pill.active[type="button"] {
+          background-color: #059669 !important;
+          background-image: linear-gradient(135deg, #059669, #0d9488) !important;
+        }
 
-      /* Table */
-      .er-table-wrap {
-        width: 100%;
-        overflow-x: auto;
-        border: 1.5px solid #e2e8f0;
-        border-radius: 16px;
-      }
-      body.fest-dark .er-table-wrap { border-color: #334155; }
-      .er-table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 12.5px;
-      }
-      .er-table th {
-        background: #f1f5f9 !important;
-        padding: 11px 11px !important;
-        text-align: left;
-        font-size: 11px;
-        font-weight: 800;
-        text-transform: uppercase;
-        letter-spacing: 0.03em;
-        border-bottom: 1.5px solid #e2e8f0 !important;
-        white-space: nowrap;
-      }
-      .er-table th.num, .er-table td.num { text-align: center; }
-      .er-table td {
-        padding: 10px 11px !important;
-        border-bottom: 1px solid #f1f5f9 !important;
-        vertical-align: middle;
-      }
-      .er-table tbody tr:nth-child(even) { background: rgba(248, 250, 252, 0.7); }
-      .er-table tbody tr:hover { background: rgba(238, 242, 255, 0.55); }
-      body.fest-dark .er-table th { background: #1e293b !important; border-color: #334155 !important; }
-      body.fest-dark .er-table td { border-color: rgba(51, 65, 85, 0.5) !important; }
-      body.fest-dark .er-table tbody tr:nth-child(even) { background: rgba(30, 41, 59, 0.35); }
-      body.fest-dark .er-table tbody tr:hover { background: rgba(79, 70, 229, 0.14); }
+        /* Clean Single-Row Horizontal Filters Bar */
+        .er-filters {
+          display: flex !important;
+          flex-wrap: wrap !important;
+          gap: 8px !important;
+          margin-bottom: 14px !important;
+          align-items: center !important;
+        }
+        .er-filters .er-inp {
+          flex: 2 1 210px !important;
+          width: auto !important;
+          min-width: 175px !important;
+        }
+        .er-filters .er-sel {
+          flex: 1 1 130px !important;
+          width: auto !important;
+          min-width: 120px !important;
+        }
+        .er-inp, .er-sel {
+          border: 1.5px solid #cbd5e1 !important;
+          border-radius: 11px !important;
+          padding: 8px 11px !important;
+          font-size: 12.5px !important;
+          background: #ffffff !important;
+          color: #0f172a !important;
+          outline: none;
+          box-sizing: border-box;
+          font-family: inherit;
+        }
+        body.fest-dark .er-inp, body.fest-dark .er-sel {
+          background: #0f172a !important;
+          border-color: #475569 !important;
+          color: #f8fafc !important;
+        }
 
-      /* Inline Status Dropdowns */
-      .er-inline-sel {
-        border: 1.5px solid #cbd5e1 !important;
-        border-radius: 9px !important;
-        padding: 5px 8px !important;
-        font-size: 11.5px !important;
-        font-weight: 800 !important;
-        background: #ffffff !important;
-        color: #0f172a !important;
-        cursor: pointer;
-        width: auto !important;
-        max-width: 175px;
-      }
-      body.fest-dark .er-inline-sel {
-        background: #0f172a !important;
-        border-color: #475569 !important;
-        color: #f8fafc !important;
-      }
-      .er-inline-sel.st-published, .er-inline-sel.sc-completed {
-        border-color: #22c55e !important;
-        background: #f0fdf4 !important;
-        color: #166534 !important;
-      }
-      .er-inline-sel.st-checked, .er-inline-sel.sc-upcoming {
-        border-color: #3b82f6 !important;
-        background: #eff6ff !important;
-        color: #1d4ed8 !important;
-      }
-      .er-inline-sel.st-entering {
-        border-color: #f59e0b !important;
-        background: #fffbeb !important;
-        color: #92400e !important;
-      }
-      .er-inline-sel.sc-ongoing {
-        border-color: #ef4444 !important;
-        background: #fef2f2 !important;
-        color: #b91c1c !important;
-      }
-      body.fest-dark .er-inline-sel.st-published,
-      body.fest-dark .er-inline-sel.sc-completed {
-        background: rgba(22, 163, 74, 0.22) !important;
-        color: #86efac !important;
-      }
-      body.fest-dark .er-inline-sel.st-checked,
-      body.fest-dark .er-inline-sel.sc-upcoming {
-        background: rgba(59, 130, 246, 0.22) !important;
-        color: #93c5fd !important;
-      }
-      body.fest-dark .er-inline-sel.st-entering {
-        background: rgba(245, 158, 11, 0.22) !important;
-        color: #fcd34d !important;
-      }
-      body.fest-dark .er-inline-sel.sc-ongoing {
-        background: rgba(239, 68, 68, 0.25) !important;
-        color: #fca5a5 !important;
-      }
+        /* Buttons */
+        .er-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+        html body button.er-btn[type="button"],
+        html body button.er-btn[type="submit"] {
+          border: 1px solid #cbd5e1 !important;
+          background-color: #ffffff !important;
+          color: #0f172a !important;
+          -webkit-text-fill-color: #0f172a !important;
+          padding: 7px 12px;
+          border-radius: 10px;
+          font-size: 12px;
+          font-weight: 800;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 5px;
+          white-space: nowrap;
+          transition: all 0.14s ease;
+        }
+        body.fest-dark button.er-btn[type="button"],
+        body.fest-dark button.er-btn[type="submit"] {
+          background-color: #1e293b !important;
+          border-color: #475569 !important;
+          color: #f8fafc !important;
+          -webkit-text-fill-color: #f8fafc !important;
+        }
+        html body button.er-btn.primary[type="button"],
+        html body button.er-btn.primary[type="submit"] {
+          border: none !important;
+          background-color: #4f46e5 !important;
+          background-image: linear-gradient(135deg, #4f46e5, #6d28d9) !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+        }
+        html body[data-fest-wing="Sports"] button.er-btn.primary[type="button"],
+        html body[data-fest-wing="Sports"] button.er-btn.primary[type="submit"] {
+          background-color: #059669 !important;
+          background-image: linear-gradient(135deg, #059669, #0d9488) !important;
+        }
+        html body button.er-btn.pdf[type="button"] {
+          border: none !important;
+          background-color: #e11d48 !important;
+          background-image: linear-gradient(135deg, #e11d48, #be123c) !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+        }
+        html body button.er-btn.excel[type="button"] {
+          border: none !important;
+          background-color: #059669 !important;
+          background-image: linear-gradient(135deg, #059669, #047857) !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+        }
+        html body button.er-btn.mini[type="button"] {
+          padding: 4px 8px;
+          font-size: 11px;
+          border-radius: 8px;
+        }
+        html body button.er-btn.checked-on[type="button"] {
+          background-color: #dcfce7 !important;
+          border-color: #22c55e !important;
+          color: #166534 !important;
+          -webkit-text-fill-color: #166534 !important;
+        }
+        html body button.er-btn.locked-on[type="button"] {
+          background-color: #fee2e2 !important;
+          border-color: #ef4444 !important;
+          color: #991b1b !important;
+          -webkit-text-fill-color: #991b1b !important;
+        }
+        html body button.er-btn:disabled { opacity: 0.48; cursor: not-allowed; }
 
-      /* Code Box & Badges */
-      .er-code-box {
-        display: inline-block;
-        padding: 4px 8px;
-        border-radius: 8px;
-        border: 1.5px dashed #cbd5e1;
-        font-family: ui-monospace, monospace;
-        font-size: 11.5px;
-        font-weight: 800;
-        background: #f8fafc;
-        color: #334155;
-      }
-      body.fest-dark .er-code-box {
-        background: #1e293b;
-        border-color: #475569;
-        color: #e2e8f0;
-      }
-      .er-badge {
-        display: inline-flex;
-        align-items: center;
-        gap: 3px;
-        padding: 2px 8px;
-        border-radius: 999px;
-        font-size: 10.5px;
-        font-weight: 800;
-        white-space: nowrap;
-      }
-      .er-b-green { background: #dcfce7; color: #166534; }
-      .er-b-blue { background: #dbeafe; color: #1d4ed8; }
-      .er-b-amber { background: #fef3c7; color: #92400e; }
-      .er-b-red { background: #fee2e2; color: #b91c1c; }
-      .er-b-purple { background: #f3e8ff; color: #6b21a8; }
-      .er-b-slate { background: #f1f5f9; color: #475569; }
-      body.fest-dark .er-b-slate { background: #1e293b; color: #cbd5e1; }
+        /* Table */
+        .er-table-wrap {
+          width: 100%;
+          overflow-x: auto;
+          border: 1.5px solid #e2e8f0;
+          border-radius: 16px;
+        }
+        body.fest-dark .er-table-wrap { border-color: #334155; }
+        .er-table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 12.5px;
+        }
+        .er-table th {
+          background: #f1f5f9 !important;
+          padding: 11px 11px !important;
+          text-align: left;
+          font-size: 11px;
+          font-weight: 800;
+          text-transform: uppercase;
+          letter-spacing: 0.03em;
+          border-bottom: 1.5px solid #e2e8f0 !important;
+          white-space: nowrap;
+        }
+        .er-table th.num, .er-table td.num { text-align: center; }
+        .er-table td {
+          padding: 10px 11px !important;
+          border-bottom: 1px solid #f1f5f9 !important;
+          vertical-align: middle;
+        }
+        .er-table tbody tr:nth-child(even) { background: rgba(248, 250, 252, 0.7); }
+        .er-table tbody tr:hover { background: rgba(238, 242, 255, 0.55); }
+        body.fest-dark .er-table th { background: #1e293b !important; border-color: #334155 !important; }
+        body.fest-dark .er-table td { border-color: rgba(51, 65, 85, 0.5) !important; }
+        body.fest-dark .er-table tbody tr:nth-child(even) { background: rgba(30, 41, 59, 0.35); }
+        body.fest-dark .er-table tbody tr:hover { background: rgba(79, 70, 229, 0.14); }
 
-      html body button.er-prog-link[type="button"] {
-        border: none !important;
-        background: transparent !important;
-        padding: 0 !important;
-        font-size: 13.5px;
-        font-weight: 900;
-        color: #0f172a !important;
-        -webkit-text-fill-color: #0f172a !important;
-        text-align: left;
-        cursor: pointer;
-        text-decoration: underline;
-        text-decoration-color: rgba(79, 70, 229, 0.30);
-        text-underline-offset: 2px;
-      }
-      html body button.er-prog-link[type="button"]:hover {
-        color: #4f46e5 !important;
-        -webkit-text-fill-color: #4f46e5 !important;
-        text-decoration-color: #4f46e5;
-      }
-      body.fest-dark button.er-prog-link[type="button"] {
-        color: #f8fafc !important;
-        -webkit-text-fill-color: #f8fafc !important;
-      }
+        /* Inline Status Dropdowns */
+        .er-inline-sel {
+          border: 1.5px solid #cbd5e1 !important;
+          border-radius: 9px !important;
+          padding: 5px 8px !important;
+          font-size: 11.5px !important;
+          font-weight: 800 !important;
+          background: #ffffff !important;
+          color: #0f172a !important;
+          cursor: pointer;
+          width: auto !important;
+          max-width: 175px;
+        }
+        body.fest-dark .er-inline-sel {
+          background: #0f172a !important;
+          border-color: #475569 !important;
+          color: #f8fafc !important;
+        }
+        .er-inline-sel.st-published, .er-inline-sel.sc-completed {
+          border-color: #22c55e !important;
+          background: #f0fdf4 !important;
+          color: #166534 !important;
+        }
+        .er-inline-sel.st-checked, .er-inline-sel.sc-upcoming {
+          border-color: #3b82f6 !important;
+          background: #eff6ff !important;
+          color: #1d4ed8 !important;
+        }
+        .er-inline-sel.st-entering {
+          border-color: #f59e0b !important;
+          background: #fffbeb !important;
+          color: #92400e !important;
+        }
+        .er-inline-sel.sc-ongoing {
+          border-color: #ef4444 !important;
+          background: #fef2f2 !important;
+          color: #b91c1c !important;
+        }
+        body.fest-dark .er-inline-sel.st-published,
+        body.fest-dark .er-inline-sel.sc-completed {
+          background: rgba(22, 163, 74, 0.22) !important;
+          color: #86efac !important;
+        }
+        body.fest-dark .er-inline-sel.st-checked,
+        body.fest-dark .er-inline-sel.sc-upcoming {
+          background: rgba(59, 130, 246, 0.22) !important;
+          color: #93c5fd !important;
+        }
+        body.fest-dark .er-inline-sel.st-entering {
+          background: rgba(245, 158, 11, 0.22) !important;
+          color: #fcd34d !important;
+        }
+        body.fest-dark .er-inline-sel.sc-ongoing {
+          background: rgba(239, 68, 68, 0.25) !important;
+          color: #fca5a5 !important;
+        }
 
-      /* Modals */
-      .er-modal-bg {
-        position: fixed;
-        inset: 0;
-        z-index: 10160;
-        background: rgba(2, 6, 23, 0.78);
-        backdrop-filter: blur(6px);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 16px;
-        font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
-      }
-      .er-modal-box {
-        background: #ffffff;
-        color: #0f172a;
-        width: 100%;
-        max-width: 720px;
-        max-height: 90vh;
-        overflow-y: auto;
-        border-radius: 22px;
-        padding: 22px;
-        box-shadow: 0 28px 68px rgba(0, 0, 0, 0.5);
-      }
-      body.fest-dark .er-modal-box {
-        background: #0f172a;
-        color: #f8fafc;
-        border: 1px solid #334155;
-      }
-    `;
+        /* Code Box & Badges */
+        .er-code-box {
+          display: inline-block;
+          padding: 4px 8px;
+          border-radius: 8px;
+          border: 1.5px dashed #cbd5e1;
+          font-family: ui-monospace, monospace;
+          font-size: 11.5px;
+          font-weight: 800;
+          background: #f8fafc;
+          color: #334155;
+        }
+        body.fest-dark .er-code-box {
+          background: #1e293b;
+          border-color: #475569;
+          color: #e2e8f0;
+        }
+        .er-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          padding: 2px 8px;
+          border-radius: 999px;
+          font-size: 10.5px;
+          font-weight: 800;
+          white-space: nowrap;
+        }
+        .er-b-green { background: #dcfce7; color: #166534; }
+        .er-b-blue { background: #dbeafe; color: #1d4ed8; }
+        .er-b-amber { background: #fef3c7; color: #92400e; }
+        .er-b-red { background: #fee2e2; color: #b91c1c; }
+        .er-b-purple { background: #f3e8ff; color: #6b21a8; }
+        .er-b-slate { background: #f1f5f9; color: #475569; }
+        body.fest-dark .er-b-slate { background: #1e293b; color: #cbd5e1; }
+
+        html body button.er-prog-link[type="button"] {
+          border: none !important;
+          background: transparent !important;
+          padding: 0 !important;
+          font-size: 13.5px;
+          font-weight: 900;
+          color: #0f172a !important;
+          -webkit-text-fill-color: #0f172a !important;
+          text-align: left;
+          cursor: pointer;
+          text-decoration: underline;
+          text-decoration-color: rgba(79, 70, 229, 0.30);
+          text-underline-offset: 2px;
+        }
+        html body button.er-prog-link[type="button"]:hover {
+          color: #4f46e5 !important;
+          -webkit-text-fill-color: #4f46e5 !important;
+          text-decoration-color: #4f46e5;
+        }
+        body.fest-dark button.er-prog-link[type="button"] {
+          color: #f8fafc !important;
+          -webkit-text-fill-color: #f8fafc !important;
+        }
+
+        /* Modals */
+        .er-modal-bg {
+          position: fixed;
+          inset: 0;
+          z-index: 10160;
+          background: rgba(2, 6, 23, 0.78);
+          backdrop-filter: blur(6px);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 16px;
+          font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+        }
+        .er-modal-box {
+          background: #ffffff;
+          color: #0f172a;
+          width: 100%;
+          max-width: 720px;
+          max-height: 90vh;
+          overflow-y: auto;
+          border-radius: 22px;
+          padding: 22px;
+          box-shadow: 0 28px 68px rgba(0, 0, 0, 0.5);
+        }
+        body.fest-dark .er-modal-box {
+          background: #0f172a;
+          color: #f8fafc;
+          border: 1px solid #334155;
+        }
+      `;
+    }
+    // Always keep at the end of <head> so active text & button styles win over theme-contrast-fix.js
     document.head.appendChild(style);
   }
 
   // =========================================================
-  // 3. REMOVE MASTER PROGRAM MATRIX FROM 4. ITEMS
+  // 3. REMOVE MASTER PROGRAM MATRIX FROM 4. ITEMS & POLISH GALLERY
   // =========================================================
   function hideLegacyMatrixInItemsTab() {
     const secItems = document.getElementById('section-items');
@@ -719,9 +833,25 @@
     });
   }
 
+  function polishGalleryPanel() {
+    const galTitle = Array.from(document.querySelectorAll('h1, h2, h3, div')).find(el => {
+      if (el.children.length > 1) return false;
+      return /Public\s+Photo\s+Gallery\s+Manager/i.test((el.textContent || '').trim());
+    });
+    if (!galTitle) return;
+
+    const root = galTitle.closest('#section-gallery, section, [id*="gallery" i]') || galTitle.parentElement?.parentElement;
+    if (root) root.setAttribute('data-er-gal-root', '1');
+
+    const form = root && root.querySelector('form');
+    if (form && form.children.length >= 6) {
+      form.setAttribute('data-er-gal-form', '1');
+    }
+  }
+
   // =========================================================
-  // 4. SIDEBAR MENU NUMBERING (8. Entered Results, 9. Stage Schedule, 10. Gallery)
-  //    & UNIFIED ACTIVE HIGHLIGHTING
+  // 4. SIDEBAR MENU NUMBERING (8. Entered Results, 9. Stage Schedule, 10. Gallery),
+  //    SINGLE-ICON NORMALIZATION & UNIFIED ACTIVE HIGHLIGHTING
   // =========================================================
   function ensureEnteredResultsSection() {
     let sec = document.getElementById('section-entered-results');
@@ -756,7 +886,6 @@
 
   function replaceButtonNumberLabel(btn, pattern, replacement) {
     if (!btn) return;
-    // Update the deepest text node containing the label so icons/event listeners stay 100% intact
     const walker = document.createTreeWalker(btn, NodeFilter.SHOW_TEXT, null);
     let node;
     while ((node = walker.nextNode())) {
@@ -766,6 +895,104 @@
         if (next !== txt) node.nodeValue = next;
         return;
       }
+    }
+  }
+
+  function setSingleSidebarIcon(btn, emoji, cleanLabel, opts = {}) {
+    if (!btn) return;
+
+    const beforeContent = getComputedStyle(btn, '::before').content;
+    const hasPseudoIcon = Boolean(
+      beforeContent &&
+      beforeContent !== 'none' &&
+      beforeContent !== 'normal' &&
+      beforeContent !== '""' &&
+      beforeContent !== "''"
+    );
+
+    // Replace any emoji stored inside data-* attributes copied from a cloned tab
+    Array.from(btn.attributes).forEach(attr => {
+      if (attr.name.startsWith('data-') && !attr.name.startsWith('data-er-')) {
+        const val = String(attr.value || '').trim();
+        if (val && val.length <= 6 && !/[a-zA-Z0-9]/.test(val)) {
+          btn.setAttribute(attr.name, emoji);
+        }
+      }
+    });
+
+    if (hasPseudoIcon) {
+      btn.setAttribute('data-er-pseudo-ico', emoji);
+      if (opts.rebuildInner) {
+        btn.innerHTML =
+          `<span class="er-sb-lbl">${esc(cleanLabel)}</span>` +
+          (opts.badgeHtml || '');
+      } else {
+        // Clean duplicate emoji inside 10. Gallery while keeping its event listeners intact
+        Array.from(btn.children).forEach(ch => {
+          if (ch.id === 'erNavEnteredCount') return;
+          const t = (ch.textContent || '').trim();
+          if (ch.children.length === 0 && t && !/[a-zA-Z0-9]/.test(t) && t.length <= 6) {
+            ch.remove();
+          } else if (/Gallery/i.test(t) && ch.children.length === 0) {
+            ch.textContent = cleanLabel;
+          }
+        });
+        const walker = document.createTreeWalker(btn, NodeFilter.SHOW_TEXT, null);
+        let n;
+        while ((n = walker.nextNode())) {
+          if (/Gallery/i.test(n.nodeValue || '')) {
+            n.nodeValue = cleanLabel;
+          }
+        }
+      }
+      return;
+    }
+
+    // No CSS ::before icon -> icon lives in a child element inside the button
+    const iconChild = Array.from(btn.children).find(ch =>
+      ch.querySelector('svg') ||
+      /ico|icon/i.test(ch.className || '') ||
+      (ch.children.length === 0 && ch.textContent.trim().length > 0 && ch.textContent.trim().length <= 6 && !/[a-zA-Z0-9]/.test(ch.textContent.trim()))
+    );
+
+    if (iconChild) {
+      if (opts.rebuildInner) {
+        const preservedIcon = iconChild.cloneNode(true);
+        preservedIcon.textContent = emoji;
+        btn.innerHTML = '';
+        btn.appendChild(preservedIcon);
+
+        const lbl = document.createElement('span');
+        lbl.className = 'er-sb-lbl';
+        lbl.textContent = cleanLabel;
+        btn.appendChild(lbl);
+
+        if (opts.badgeHtml) {
+          const tmp = document.createElement('div');
+          tmp.innerHTML = opts.badgeHtml;
+          if (tmp.firstElementChild) btn.appendChild(tmp.firstElementChild);
+        }
+      } else {
+        iconChild.textContent = emoji;
+        Array.from(btn.children).forEach(ch => {
+          if (ch === iconChild) return;
+          if (/Gallery/i.test(ch.textContent || '') && ch.children.length === 0) {
+            ch.textContent = cleanLabel;
+          }
+        });
+        Array.from(btn.childNodes).forEach(n => {
+          if (n.nodeType === 3 && /Gallery/i.test(n.nodeValue || '')) {
+            n.nodeValue = cleanLabel;
+          }
+        });
+      }
+    } else if (opts.rebuildInner) {
+      btn.innerHTML =
+        `<span style="margin-right:8px;flex-shrink:0;">${emoji}</span>` +
+        `<span class="er-sb-lbl">${esc(cleanLabel)}</span>` +
+        (opts.badgeHtml || '');
+    } else {
+      replaceButtonNumberLabel(btn, /(?:🖼️\s*)?(?:9\.|10\.)?\s*Gallery/i, `${emoji} ${cleanLabel}`);
     }
   }
 
@@ -779,11 +1006,13 @@
       const txt = (btn.textContent || '').trim();
       if (/8\.\s*Stage\s*Schedule/i.test(txt)) {
         replaceButtonNumberLabel(btn, /8\.(\s*Stage\s*Schedule)/i, '9.$1');
-      } else if (/9\.\s*Gallery/i.test(txt)) {
-        replaceButtonNumberLabel(btn, /9\.(\s*Gallery)/i, '10.$1');
+      } else if (/(?:9\.|10\.)?\s*Gallery/i.test(txt)) {
         btn.dataset.erIsGalleryBtn = '1';
-      } else if (/10\.\s*Gallery|\bGallery\b/i.test(txt)) {
-        btn.dataset.erIsGalleryBtn = '1';
+        btn.classList.add('er-gallery-nav-btn');
+        if (btn.dataset.erGalFixed !== '1' || /9\.\s*Gallery|📅|🖼️.*🖼️/i.test(txt)) {
+          setSingleSidebarIcon(btn, '🖼️', '10. Gallery', { rebuildInner: false });
+          btn.dataset.erGalFixed = '1';
+        }
       }
     });
   }
@@ -796,10 +1025,21 @@
     buttons.forEach(b => {
       if (b === activeBtn) {
         b.removeAttribute('data-er-inactive');
+        b.style.removeProperty('background');
+        b.style.removeProperty('background-color');
+        b.style.removeProperty('background-image');
+        b.style.removeProperty('box-shadow');
+        b.style.removeProperty('border-color');
+        b.style.removeProperty('transform');
         b.classList.add('er-sb-active');
       } else {
-        b.classList.remove('er-sb-active');
+        b.classList.remove('er-sb-active', ...SIDEBAR_ACTIVE_CLASSES);
         b.setAttribute('data-er-inactive', '1');
+        b.style.setProperty('background', 'transparent', 'important');
+        b.style.setProperty('background-image', 'none', 'important');
+        b.style.setProperty('box-shadow', 'none', 'important');
+        b.style.setProperty('border-color', 'transparent', 'important');
+        b.style.setProperty('transform', 'none', 'important');
       }
     });
   }
@@ -811,6 +1051,12 @@
     Array.from(navInfo.container.querySelectorAll('button')).forEach(b => {
       b.classList.remove('er-sb-active');
       b.removeAttribute('data-er-inactive');
+      b.style.removeProperty('background');
+      b.style.removeProperty('background-color');
+      b.style.removeProperty('background-image');
+      b.style.removeProperty('box-shadow');
+      b.style.removeProperty('border-color');
+      b.style.removeProperty('transform');
     });
   }
 
@@ -840,44 +1086,20 @@
     btn.removeAttribute('data-section');
     btn.removeAttribute('data-target');
     btn.removeAttribute('data-tab');
-    btn.classList.remove(
-      'active', 'asb-active', 'tab-active', 'active-tab',
-      'bg-indigo-600', 'bg-emerald-600', 'bg-purple-600', 'text-white'
-    );
+    btn.classList.remove(...SIDEBAR_ACTIVE_CLASSES);
     btn.title = '8. Entered Results — Schedule, Status, Time & Team Points';
 
-    // Match the exact native emoji + numbered label look of tabs 1–7, 9, 10
-    const childSpans = Array.from(btn.querySelectorAll('span'));
-    const hasRichLayout = childSpans.length >= 2;
-
-    if (hasRichLayout) {
-      const icoSpan = childSpans.find(s =>
-        s.querySelector('svg') || /ico/i.test(s.className || '') || s.textContent.trim().length <= 3
-      );
-      if (icoSpan) icoSpan.textContent = '📊';
-
-      const textSpans = childSpans.filter(s => s !== icoSpan && s.children.length === 0);
-      if (textSpans[0]) textSpans[0].textContent = '8. Entered Results';
-      if (textSpans[1]) textSpans[1].textContent = 'Status, Schedule & Points';
-
-      const oldBadge = btn.querySelector('[class*="badge" i]');
-      if (oldBadge) oldBadge.remove();
-
-      const badge = document.createElement('span');
-      badge.id = 'erNavEnteredCount';
-      badge.style.cssText = 'margin-left:auto;font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:999px;background:rgba(99,102,241,0.14);color:inherit;flex-shrink:0;';
-      badge.textContent = st.loaded
-        ? `${st.items.filter(it => (st.resultsByItemId[String(it.id)] || []).length > 0).length}/${st.items.length}`
-        : '0';
-      btn.appendChild(badge);
-    } else {
-      btn.innerHTML =
-        '<span style="margin-right:8px;">📊</span>' +
-        '<span>8. Entered Results</span>' +
-        '<span id="erNavEnteredCount" style="margin-left:auto;font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:999px;background:rgba(99,102,241,0.14);">0</span>';
-    }
-
+    // Insert into DOM first so getComputedStyle(btn, '::before') accurately detects CSS pseudo-icons
     template.insertAdjacentElement('afterend', btn);
+
+    const initialBadge = st.loaded
+      ? `${st.items.filter(it => (st.resultsByItemId[String(it.id)] || []).length > 0).length}/${st.items.length}`
+      : '0';
+
+    setSingleSidebarIcon(btn, '📊', '8. Entered Results', {
+      rebuildInner: true,
+      badgeHtml: `<span id="erNavEnteredCount">${initialBadge}</span>`
+    });
 
     btn.addEventListener('click', e => {
       e.preventDefault();
@@ -906,15 +1128,17 @@
       });
     }
 
-    // Also hide Gallery section if it lives outside parent
-    const galSec = document.getElementById('section-gallery');
+    const galSec = document.getElementById('section-gallery') || document.querySelector('[data-er-gal-root="1"]');
     if (galSec && galSec !== sec) galSec.setAttribute('data-er-hidden-section', '1');
 
     sec.classList.remove('hidden');
     sec.style.display = 'block';
 
     const btn = document.getElementById('erAdminNavBtn');
-    if (btn) setSidebarCustomHighlight(btn);
+    if (btn) {
+      setSidebarCustomHighlight(btn);
+      setTimeout(() => { if (st.isActiveTab) setSidebarCustomHighlight(btn); }, 80);
+    }
 
     renderEnteredResultsView();
     loadAllData(true);
@@ -1010,6 +1234,7 @@
       renumberSidebarMenus();
       updateNavBadgeCount();
       hideLegacyMatrixInItemsTab();
+      polishGalleryPanel();
 
       if (st.isActiveTab) {
         renderEnteredResultsView();
@@ -1836,17 +2061,23 @@
     ensureEnteredResultsSidebarButton();
     renumberSidebarMenus();
     hideLegacyMatrixInItemsTab();
+    polishGalleryPanel();
     loadAllData(true);
 
+    // Keep our stylesheet at the end of <head> after theme-contrast-fix.js finishes loading
     setTimeout(() => {
+      injectStyles();
       ensureEnteredResultsSidebarButton();
       renumberSidebarMenus();
       hideLegacyMatrixInItemsTab();
+      polishGalleryPanel();
     }, 550);
     setTimeout(() => {
+      injectStyles();
       ensureEnteredResultsSidebarButton();
       renumberSidebarMenus();
       hideLegacyMatrixInItemsTab();
+      polishGalleryPanel();
     }, 1400);
 
     // Coordinate sidebar highlights across Tabs 1–7, 8. Entered Results, 9. Stage Schedule & 10. Gallery
@@ -1863,11 +2094,22 @@
         (btn.getAttribute('onclick') || '').includes('showSection');
 
       if (isGalleryBtn) {
+        const savedScrollY = window.scrollY;
         closeEnteredResultsTab();
         st.isGalleryActive = true;
-        // Apply unified purple highlight right after Gallery's click handler finishes
-        setTimeout(() => setSidebarCustomHighlight(btn), 30);
-        setTimeout(() => setSidebarCustomHighlight(btn), 160);
+
+        const keepGalleryClean = () => {
+          if (!st.isGalleryActive) return;
+          setSidebarCustomHighlight(btn);
+          polishGalleryPanel();
+          if (savedScrollY > 40 && window.scrollY < 15) {
+            window.scrollTo({ top: savedScrollY, behavior: 'instant' });
+          }
+        };
+
+        setTimeout(keepGalleryClean, 25);
+        setTimeout(keepGalleryClean, 120);
+        setTimeout(keepGalleryClean, 280);
         return;
       }
 
@@ -1880,16 +2122,24 @@
       }
     }, true);
 
-    // Keep numbering, matrix hiding, and sidebar button intact on DOM updates
+    // Keep numbering, single icons, Gallery polish, and active highlight intact on DOM updates
     let obsTimer = null;
     const obs = new MutationObserver(() => {
       clearTimeout(obsTimer);
       obsTimer = setTimeout(() => {
         hideLegacyMatrixInItemsTab();
+        polishGalleryPanel();
         if (!document.getElementById('erAdminNavBtn')) {
           ensureEnteredResultsSidebarButton();
         } else {
           renumberSidebarMenus();
+        }
+        if (st.isActiveTab) {
+          const erBtn = document.getElementById('erAdminNavBtn');
+          if (erBtn) setSidebarCustomHighlight(erBtn);
+        } else if (st.isGalleryActive) {
+          const galBtn = document.querySelector('.er-gallery-nav-btn');
+          if (galBtn) setSidebarCustomHighlight(galBtn);
         }
       }, 150);
     });
@@ -1899,9 +2149,11 @@
       db.auth.onAuthStateChange((_e, session) => {
         if (session) {
           setTimeout(() => {
+            injectStyles();
             ensureEnteredResultsSidebarButton();
             renumberSidebarMenus();
             hideLegacyMatrixInItemsTab();
+            polishGalleryPanel();
             loadAllData(true);
           }, 450);
         }
