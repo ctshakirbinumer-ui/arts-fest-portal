@@ -416,6 +416,7 @@ const db = window.supabase.createClient(
     'portal-explorer.js',
     'double-entry-monitor.js',
     'entered-results-tab.js',
+    'participants-hub.js',
     'theme-contrast-fix.js'
   ];
 
