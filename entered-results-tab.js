@@ -1,7 +1,8 @@
 // entered-results-tab.js - Dedicated "8. Entered Results" Admin Menu Tab
 // Moves Master Program Matrix out of 4. Items into "8. Entered Results"
-// Fixes: Single active purple highlight, exact alignment & single icons for 8. Entered Results & 10. Gallery,
-// crisp white active text, zero scroll jump on Gallery, and balanced Gallery upload form grid.
+// - Schedule Status: Read-only & Auto-updated live from "9. Stage Schedule" (Date & Time)
+// - Result Status: 5-Stage Workflow (Not Entered -> Entering... (Draft) -> Entered -> Checked to Publish -> Published)
+// - Removed "2nd Check" completely; keeps Lock, Team Points, Program Inspector, PDF/Excel Export, & Sidebar/Gallery Fixes
 (function () {
   if (!window.location.pathname.toLowerCase().includes('admin')) return;
   if (window.__erTabModuleLoaded) return;
@@ -35,7 +36,6 @@
     resultsByItemId: {},
     schema: {
       statusCol: 'result_status',
-      doubleCol: 'is_double_entered',
       lockCol: 'is_locked',
       pubAtCol: 'published_at'
     },
@@ -50,7 +50,7 @@
     cat: '',
     type: '',
     stageType: '',
-    resultFilter: 'all',   // all | not_entered | entering | entered | checked | published | double | locked
+    resultFilter: 'all',   // all | not_entered | entering | entered | checked | published | locked
     scheduleFilter: 'all'  // all | Ongoing | Upcoming | Completed | not_scheduled
   };
 
@@ -99,14 +99,18 @@
     const raw = String((item && item[st.schema.statusCol]) || item?.result_status || '').trim().toLowerCase();
     if (raw === 'published') return 'published';
     if (raw === 'checked' || raw === 'cp' || raw === 'checked_to_publish') return 'checked';
-    if (raw === 'entering' || raw === 'draft' || raw === 'entered') return 'entering';
-    if (resList && resList.length > 0) return 'entering';
+    if (raw === 'entered') return 'entered';
+    if (raw === 'entering' || raw === 'draft') return 'entering';
+    if (resList && resList.length > 0) return 'entered';
     return 'not_entered';
   }
 
-  function isDoubleChecked(item) {
-    if (!item) return false;
-    return Boolean(item[st.schema.doubleCol] ?? item.is_double_entered ?? item.double_entered);
+  function formatResultStatusLabel(code) {
+    if (code === 'published') return 'Published';
+    if (code === 'checked') return 'Checked to Publish';
+    if (code === 'entered') return 'Entered';
+    if (code === 'entering') return 'Entering... (Draft)';
+    return 'Not Entered';
   }
 
   function isItemLocked(item) {
@@ -119,11 +123,114 @@
     return item[st.schema.pubAtCol] || item.published_at || item.result_published_at || '';
   }
 
-  function getScheduleStatus(sched) {
+  // =========================================================
+  // AUTO SCHEDULE STATUS ENGINE (DRIVEN BY STAGE SCHEDULE DATE & TIME)
+  // =========================================================
+  function parseScheduleDateParts(dateStr) {
+    const s = String(dateStr || '').trim();
+    if (!s) return null;
+
+    // YYYY-MM-DD or YYYY/MM/DD
+    let m = s.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})$/);
+    if (m) return { y: parseInt(m[1], 10), m: parseInt(m[2], 10), d: parseInt(m[3], 10) };
+
+    // DD-MM-YYYY or DD/MM/YYYY
+    m = s.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})$/);
+    if (m) return { y: parseInt(m[3], 10), m: parseInt(m[2], 10), d: parseInt(m[1], 10) };
+
+    // Natural date string e.g. "14 Dec 2026"
+    const parsed = new Date(s);
+    if (!isNaN(parsed.getTime())) {
+      return { y: parsed.getFullYear(), m: parsed.getMonth() + 1, d: parsed.getDate() };
+    }
+    return null;
+  }
+
+  function parseSingleTimeToMinutes(str) {
+    const s = String(str || '').trim().toLowerCase();
+    const m = s.match(/(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?/i);
+    if (!m) return null;
+    let h = parseInt(m[1], 10);
+    const min = m[2] ? parseInt(m[2], 10) : 0;
+    const ap = (m[3] || '').toLowerCase();
+    if (h > 23 || min > 59) return null;
+    if (ap === 'pm' && h < 12) h += 12;
+    if (ap === 'am' && h === 12) h = 0;
+    return h * 60 + min;
+  }
+
+  function parseScheduleTimeRange(timeStr) {
+    const raw = String(timeStr || '').trim();
+    if (!raw) return null;
+
+    // Check range like "10:00 AM - 11:30 AM" or "10:00 to 11:00"
+    const rangeParts = raw.split(/\s*(?:-|–|—|\bto\b)\s*/i).filter(Boolean);
+    if (rangeParts.length >= 2) {
+      let endMin = parseSingleTimeToMinutes(rangeParts[1]);
+      let startStr = rangeParts[0];
+      // Inherit AM/PM if written like "10:00 - 11:30 AM"
+      if (!/(am|pm)/i.test(startStr) && /(am|pm)/i.test(rangeParts[1])) {
+        const suffix = rangeParts[1].match(/(am|pm)/i)[1];
+        startStr = `${startStr} ${suffix}`;
+      }
+      let startMin = parseSingleTimeToMinutes(startStr);
+      if (startMin !== null) {
+        if (endMin !== null && endMin <= startMin && !/(am|pm)/i.test(rangeParts[1])) {
+          endMin += 12 * 60;
+        }
+        return { startMin, endMin: (endMin !== null && endMin > startMin) ? endMin : null };
+      }
+    }
+
+    const startMin = parseSingleTimeToMinutes(raw);
+    if (startMin !== null) return { startMin, endMin: null };
+    return null;
+  }
+
+  function getProgramDurationMinutes(item) {
+    const raw = String((item && item.time_limit) || '').trim().toLowerCase();
+    const m = raw.match(/(\d+(?:\.\d+)?)\s*(hr|hour|h|min|m)?/i);
+    if (m) {
+      let val = parseFloat(m[1]);
+      if (m[2] && m[2].startsWith('h')) val *= 60;
+      if (Number.isFinite(val) && val > 0) {
+        return Math.min(240, Math.max(20, Math.round(val)));
+      }
+    }
+    return 60; // Default 60-minute ongoing window if no end time is specified
+  }
+
+  function getAutoScheduleStatus(sched, item) {
     if (!sched) return 'not_scheduled';
-    const s = String(sched.status || 'Upcoming').trim().toLowerCase();
-    if (s === 'ongoing' || s === 'live') return 'Ongoing';
-    if (s === 'completed' || s === 'done') return 'Completed';
+
+    const manualStatus = String(sched.status || '').trim().toLowerCase();
+    if (manualStatus === 'completed' || manualStatus === 'done') return 'Completed';
+    if (manualStatus === 'ongoing' || manualStatus === 'live') return 'Ongoing';
+
+    const dp = parseScheduleDateParts(sched.date);
+    const tr = parseScheduleTimeRange(sched.time);
+    const now = new Date();
+
+    if (dp) {
+      if (tr && tr.startMin !== null) {
+        const startDt = new Date(dp.y, dp.m - 1, dp.d, Math.floor(tr.startMin / 60), tr.startMin % 60, 0);
+        const endDt = tr.endMin !== null
+          ? new Date(dp.y, dp.m - 1, dp.d, Math.floor(tr.endMin / 60), tr.endMin % 60, 0)
+          : new Date(startDt.getTime() + getProgramDurationMinutes(item) * 60000);
+
+        if (now < startDt) return 'Upcoming';
+        if (now >= startDt && now <= endDt) return 'Ongoing';
+        return 'Completed';
+      }
+
+      // Date set without specific time
+      const todayKey = now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
+      const schedKey = dp.y * 10000 + dp.m * 100 + dp.d;
+      if (schedKey > todayKey) return 'Upcoming';
+      if (schedKey === todayKey) return 'Ongoing';
+      return 'Completed';
+    }
+
     return 'Upcoming';
   }
 
@@ -140,7 +247,7 @@
   }
 
   // =========================================================
-  // 1. NETWORK HELPER & AUTO-SYNC
+  // 1. NETWORK HELPER & AUTO-STATUS SYNC (ENTERING / ENTERED)
   // =========================================================
   const prevFetch = window.fetch.bind(window);
 
@@ -158,16 +265,103 @@
     }
   }
 
+  async function autoSetItemStatus(itemId, targetStatus, allowedCurrentStatuses) {
+    if (typeof db === 'undefined' || !itemId) return;
+    const item = st.itemsById[String(itemId)];
+    if (!item || isItemLocked(item)) return;
+
+    const current = String(item[st.schema.statusCol] || item.result_status || '').trim().toLowerCase() || 'not_entered';
+    if (!allowedCurrentStatuses.includes(current)) return;
+
+    const payload = {};
+    payload[st.schema.statusCol] = targetStatus;
+    try {
+      const { error } = await db.from('items').update(payload).eq('id', item.id);
+      if (!error) {
+        item[st.schema.statusCol] = targetStatus;
+        item.result_status = targetStatus;
+        updateNavBadgeCount();
+        if (st.isActiveTab) renderEnteredResultsView();
+      }
+    } catch (_) {}
+  }
+
+  // Detect live editing inside "7. Results" -> auto-mark as "entering" (Continuous tense: Entering... Draft)
+  function bindLiveEnteringDetector() {
+    const onResultsEdit = e => {
+      const secRes = document.getElementById('section-results');
+      if (!secRes || !secRes.contains(e.target)) return;
+      const tag = (e.target.tagName || '').toUpperCase();
+      if (!['INPUT', 'SELECT', 'TEXTAREA'].includes(tag)) return;
+
+      // Identify the selected program inside 7. Results
+      let selectedItemId = '';
+      const selects = Array.from(secRes.querySelectorAll('select'));
+      for (const sel of selects) {
+        const val = String(sel.value || '').trim();
+        if (val && st.itemsById[val]) {
+          selectedItemId = val;
+          // Only trigger "entering" when user interacts with fields OTHER than the program selector itself,
+          // or if user already started filling winner/position/marks
+          if (e.target === sel) return;
+          break;
+        }
+      }
+
+      if (selectedItemId) {
+        autoSetItemStatus(selectedItemId, 'entering', ['not_entered', '']);
+      }
+    };
+
+    document.addEventListener('input', onResultsEdit, true);
+    document.addEventListener('change', onResultsEdit, true);
+  }
+
   window.fetch = async function (input, init) {
     const rawUrl = typeof input === 'string'
       ? input
       : (input instanceof URL ? input.toString() : (input && input.url ? input.url : ''));
     const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
 
+    let savedResultItemIds = [];
+    if (method === 'POST' && /\/rest\/v1\/results(\?|$)/.test(rawUrl) && init && typeof init.body === 'string') {
+      try {
+        const parsed = JSON.parse(init.body);
+        const list = Array.isArray(parsed) ? parsed : [parsed];
+        const idSet = new Set();
+        list.forEach(r => { if (r && r.item_id) idSet.add(String(r.item_id)); });
+        savedResultItemIds = Array.from(idSet);
+      } catch (_) {}
+    }
+
     const res = await prevFetch(input, init);
 
     if (res.ok && ['POST', 'PATCH', 'DELETE'].includes(method) &&
         /\/rest\/v1\/(items|results|stage_schedules|registrations|teams|categories|point_adjustments)/.test(rawUrl)) {
+      // Once results are saved -> automatically promote from not_entered/entering to "entered"
+      if (savedResultItemIds.length > 0) {
+        setTimeout(async () => {
+          for (const id of savedResultItemIds) {
+            await autoSetItemStatus(id, 'entered', ['not_entered', 'entering', 'draft', '']);
+          }
+          loadAllData(true);
+        }, 550);
+      }
+
+      // If results were deleted, check if any "entered" item now has 0 results and revert to "not_entered"
+      if (method === 'DELETE' && /\/rest\/v1\/results/.test(rawUrl)) {
+        setTimeout(async () => {
+          await loadAllData(true);
+          for (const it of st.items) {
+            const cur = String(it[st.schema.statusCol] || it.result_status || '').trim().toLowerCase();
+            const cnt = (st.resultsByItemId[String(it.id)] || []).length;
+            if (cnt === 0 && (cur === 'entered' || cur === 'entering')) {
+              await autoSetItemStatus(it.id, 'not_entered', ['entered', 'entering']);
+            }
+          }
+        }, 550);
+      }
+
       clearTimeout(window.__erSyncTimer);
       window.__erSyncTimer = setTimeout(() => loadAllData(true), 420);
     }
@@ -599,15 +793,9 @@
           -webkit-text-fill-color: #ffffff !important;
         }
         html body button.er-btn.mini[type="button"] {
-          padding: 4px 8px;
+          padding: 4px 10px;
           font-size: 11px;
           border-radius: 8px;
-        }
-        html body button.er-btn.checked-on[type="button"] {
-          background-color: #dcfce7 !important;
-          border-color: #22c55e !important;
-          color: #166534 !important;
-          -webkit-text-fill-color: #166534 !important;
         }
         html body button.er-btn.locked-on[type="button"] {
           background-color: #fee2e2 !important;
@@ -654,7 +842,41 @@
         body.fest-dark .er-table tbody tr:nth-child(even) { background: rgba(30, 41, 59, 0.35); }
         body.fest-dark .er-table tbody tr:hover { background: rgba(79, 70, 229, 0.14); }
 
-        /* Inline Status Dropdowns */
+        /* Auto Read-Only Schedule Status Pill */
+        .er-sched-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 4px 10px;
+          border-radius: 999px;
+          font-size: 11.5px;
+          font-weight: 800;
+          white-space: nowrap;
+          border: 1.5px solid #cbd5e1;
+          background: #f8fafc;
+          color: #475569;
+        }
+        .er-sched-pill.sc-upcoming {
+          border-color: #93c5fd;
+          background: #eff6ff;
+          color: #1d4ed8;
+        }
+        .er-sched-pill.sc-ongoing {
+          border-color: #fca5a5;
+          background: #fef2f2;
+          color: #b91c1c;
+        }
+        .er-sched-pill.sc-completed {
+          border-color: #86efac;
+          background: #f0fdf4;
+          color: #166534;
+        }
+        body.fest-dark .er-sched-pill { background: #1e293b; border-color: #475569; color: #cbd5e1; }
+        body.fest-dark .er-sched-pill.sc-upcoming { background: rgba(59, 130, 246, 0.22); border-color: #60a5fa; color: #93c5fd; }
+        body.fest-dark .er-sched-pill.sc-ongoing { background: rgba(239, 68, 68, 0.25); border-color: #f87171; color: #fca5a5; }
+        body.fest-dark .er-sched-pill.sc-completed { background: rgba(22, 163, 74, 0.22); border-color: #4ade80; color: #86efac; }
+
+        /* Inline Result Status Dropdown */
         .er-inline-sel {
           border: 1.5px solid #cbd5e1 !important;
           border-radius: 9px !important;
@@ -665,50 +887,48 @@
           color: #0f172a !important;
           cursor: pointer;
           width: auto !important;
-          max-width: 175px;
+          max-width: 185px;
         }
         body.fest-dark .er-inline-sel {
           background: #0f172a !important;
           border-color: #475569 !important;
           color: #f8fafc !important;
         }
-        .er-inline-sel.st-published, .er-inline-sel.sc-completed {
+        .er-inline-sel.st-published {
           border-color: #22c55e !important;
           background: #f0fdf4 !important;
           color: #166534 !important;
         }
-        .er-inline-sel.st-checked, .er-inline-sel.sc-upcoming {
+        .er-inline-sel.st-checked {
           border-color: #3b82f6 !important;
           background: #eff6ff !important;
           color: #1d4ed8 !important;
+        }
+        .er-inline-sel.st-entered {
+          border-color: #8b5cf6 !important;
+          background: #f5f3ff !important;
+          color: #5b21b6 !important;
         }
         .er-inline-sel.st-entering {
           border-color: #f59e0b !important;
           background: #fffbeb !important;
           color: #92400e !important;
         }
-        .er-inline-sel.sc-ongoing {
-          border-color: #ef4444 !important;
-          background: #fef2f2 !important;
-          color: #b91c1c !important;
-        }
-        body.fest-dark .er-inline-sel.st-published,
-        body.fest-dark .er-inline-sel.sc-completed {
+        body.fest-dark .er-inline-sel.st-published {
           background: rgba(22, 163, 74, 0.22) !important;
           color: #86efac !important;
         }
-        body.fest-dark .er-inline-sel.st-checked,
-        body.fest-dark .er-inline-sel.sc-upcoming {
+        body.fest-dark .er-inline-sel.st-checked {
           background: rgba(59, 130, 246, 0.22) !important;
           color: #93c5fd !important;
+        }
+        body.fest-dark .er-inline-sel.st-entered {
+          background: rgba(139, 92, 246, 0.24) !important;
+          color: #c4b5fd !important;
         }
         body.fest-dark .er-inline-sel.st-entering {
           background: rgba(245, 158, 11, 0.22) !important;
           color: #fcd34d !important;
-        }
-        body.fest-dark .er-inline-sel.sc-ongoing {
-          background: rgba(239, 68, 68, 0.25) !important;
-          color: #fca5a5 !important;
         }
 
         /* Code Box & Badges */
@@ -801,7 +1021,6 @@
         }
       `;
     }
-    // Always keep at the end of <head> so active text & button styles win over theme-contrast-fix.js
     document.head.appendChild(style);
   }
 
@@ -910,7 +1129,6 @@
       beforeContent !== "''"
     );
 
-    // Replace any emoji stored inside data-* attributes copied from a cloned tab
     Array.from(btn.attributes).forEach(attr => {
       if (attr.name.startsWith('data-') && !attr.name.startsWith('data-er-')) {
         const val = String(attr.value || '').trim();
@@ -927,7 +1145,6 @@
           `<span class="er-sb-lbl">${esc(cleanLabel)}</span>` +
           (opts.badgeHtml || '');
       } else {
-        // Clean duplicate emoji inside 10. Gallery while keeping its event listeners intact
         Array.from(btn.children).forEach(ch => {
           if (ch.id === 'erNavEnteredCount') return;
           const t = (ch.textContent || '').trim();
@@ -948,7 +1165,6 @@
       return;
     }
 
-    // No CSS ::before icon -> icon lives in a child element inside the button
     const iconChild = Array.from(btn.children).find(ch =>
       ch.querySelector('svg') ||
       /ico|icon/i.test(ch.className || '') ||
@@ -1089,7 +1305,6 @@
     btn.classList.remove(...SIDEBAR_ACTIVE_CLASSES);
     btn.title = '8. Entered Results — Schedule, Status, Time & Team Points';
 
-    // Insert into DOM first so getComputedStyle(btn, '::before') accurately detects CSS pseudo-icons
     template.insertAdjacentElement('afterend', btn);
 
     const initialBadge = st.loaded
@@ -1166,7 +1381,6 @@
     if (!st.items.length) return;
     const keys = new Set(Object.keys(st.items[0]));
     st.schema.statusCol = ['result_status', 'status'].find(k => keys.has(k)) || 'result_status';
-    st.schema.doubleCol = ['is_double_entered', 'double_entered', 'second_check', 'is_second_check'].find(k => keys.has(k)) || 'is_double_entered';
     st.schema.lockCol = ['is_locked', 'locked'].find(k => keys.has(k)) || 'is_locked';
     st.schema.pubAtCol = ['published_at', 'result_published_at', 'updated_at'].find(k => keys.has(k)) || 'published_at';
   }
@@ -1266,8 +1480,7 @@
       const regs = st.regsByItemId[String(it.id)] || [];
       const resList = st.resultsByItemId[String(it.id)] || [];
       const resStatus = getEffectiveResultStatus(it, resList);
-      const schedStatus = getScheduleStatus(sched);
-      const dbl = isDoubleChecked(it);
+      const schedStatus = getAutoScheduleStatus(sched, it);
       const locked = isItemLocked(it);
       const pubAt = resStatus === 'published' ? getPublishedAt(it) : '';
 
@@ -1298,7 +1511,6 @@
         hasResults: resList.length > 0,
         resStatus,
         schedStatus,
-        dbl,
         locked,
         pubAt,
         stageType: it.stage_type === 'Non-Stage' ? 'Non-Stage' : 'Stage',
@@ -1325,10 +1537,9 @@
       total: rows.length,
       not_entered: rows.filter(r => r.resStatus === 'not_entered').length,
       entering: rows.filter(r => r.resStatus === 'entering').length,
-      entered: rows.filter(r => r.hasResults).length,
+      entered: rows.filter(r => r.resStatus === 'entered').length,
       checked: rows.filter(r => r.resStatus === 'checked').length,
       published: rows.filter(r => r.resStatus === 'published').length,
-      double: rows.filter(r => r.dbl).length,
       locked: rows.filter(r => r.locked).length,
       sc_ongoing: rows.filter(r => r.schedStatus === 'Ongoing').length,
       sc_upcoming: rows.filter(r => r.schedStatus === 'Upcoming').length,
@@ -1344,16 +1555,15 @@
 
       if (ui.resultFilter === 'not_entered' && r.resStatus !== 'not_entered') return false;
       if (ui.resultFilter === 'entering' && r.resStatus !== 'entering') return false;
-      if (ui.resultFilter === 'entered' && !r.hasResults) return false;
+      if (ui.resultFilter === 'entered' && r.resStatus !== 'entered') return false;
       if (ui.resultFilter === 'checked' && r.resStatus !== 'checked') return false;
       if (ui.resultFilter === 'published' && r.resStatus !== 'published') return false;
-      if (ui.resultFilter === 'double' && !r.dbl) return false;
       if (ui.resultFilter === 'locked' && !r.locked) return false;
 
       if (ui.scheduleFilter !== 'all' && r.schedStatus !== ui.scheduleFilter) return false;
 
       if (q) {
-        const hay = `${r.item.item_code || ''} ${r.item.name} ${r.cat ? r.cat.name + ' ' + (r.cat.code || '') : ''} ${r.itemType} ${r.stageType} ${r.sched ? (r.sched.stage || '') + ' ' + (r.sched.date || '') : ''}`.toLowerCase();
+        const hay = `${r.item.item_code || ''} ${r.item.name} ${r.cat ? r.cat.name + ' ' + (r.cat.code || '') : ''} ${r.itemType} ${r.stageType} ${r.sched ? (r.sched.stage || '') + ' ' + (r.sched.date || '') + ' ' + (r.sched.time || '') : ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -1363,7 +1573,7 @@
   }
 
   // =========================================================
-  // 7. DIRECT DATABASE UPDATES (RESULT STATUS, 2ND CHECK, LOCK, SCHEDULE STATUS)
+  // 7. DIRECT DATABASE UPDATES (RESULT STATUS & LOCK)
   // =========================================================
   async function updateItemFieldSmart(itemId, payload) {
     const cleanPayload = Object.assign({}, payload);
@@ -1409,28 +1619,13 @@
       }
       const lbl = nextStatus === 'published' ? '🚀 Published (P)'
         : (nextStatus === 'checked' ? '✅ Checked to Publish (CP)'
-        : (nextStatus === 'entering' ? '✍️ Entering... (Draft)' : '📋 Not Entered'));
+        : (nextStatus === 'entered' ? '📥 Entered'
+        : (nextStatus === 'entering' ? '✍️ Entering... (Draft)' : '📋 Not Entered')));
       notify(`${item.name} → ${lbl}`);
       renderEnteredResultsView();
     } catch (err) {
       notify('Error updating result status: ' + err.message, true);
       renderEnteredResultsView();
-    }
-  }
-
-  async function handleToggle2ndCheck(itemId) {
-    const item = st.itemsById[String(itemId)];
-    if (!item) return;
-    const nextVal = !isDoubleChecked(item);
-    const payload = {};
-    payload[st.schema.doubleCol] = nextVal;
-    try {
-      await updateItemFieldSmart(item.id, payload);
-      item[st.schema.doubleCol] = nextVal;
-      notify(`${item.name}: ${nextVal ? '✅ 2nd Check Marked' : '2nd Check Removed'}`);
-      renderEnteredResultsView();
-    } catch (err) {
-      notify('Could not update 2nd Check: ' + err.message, true);
     }
   }
 
@@ -1450,158 +1645,9 @@
     }
   }
 
-  async function handleScheduleStatusChange(itemId, nextSchedStatus) {
-    const item = st.itemsById[String(itemId)];
-    if (!item) return;
-    const existing = st.schedByItemId[String(itemId)];
-
-    try {
-      if (nextSchedStatus === 'not_scheduled') {
-        if (existing) {
-          if (!confirm(`Remove schedule entry for "${item.name}" and mark as Not Scheduled?`)) {
-            renderEnteredResultsView();
-            return;
-          }
-          const { error } = await db.from('stage_schedules').delete().eq('id', existing.id);
-          if (error) throw error;
-          st.schedules = st.schedules.filter(s => String(s.id) !== String(existing.id));
-          delete st.schedByItemId[String(itemId)];
-          notify(`"${item.name}" marked as Not Scheduled.`);
-        }
-      } else if (existing) {
-        const { error } = await db
-          .from('stage_schedules')
-          .update({ status: nextSchedStatus })
-          .eq('id', existing.id);
-        if (error) throw error;
-        existing.status = nextSchedStatus;
-        notify(`"${item.name}" schedule → ${nextSchedStatus}!`);
-      } else {
-        const { data, error } = await db
-          .from('stage_schedules')
-          .insert({
-            item_id: item.id,
-            stage: item.stage_type === 'Non-Stage' ? 'Hall 1' : 'Stage 1',
-            date: new Date().toISOString().slice(0, 10),
-            time: '',
-            status: nextSchedStatus,
-            wing: activeWing
-          })
-          .select();
-        if (error) throw error;
-        const created = Array.isArray(data) && data[0] ? data[0] : null;
-        if (created) {
-          st.schedules.push(created);
-          st.schedByItemId[String(itemId)] = created;
-        }
-        notify(`"${item.name}" schedule set to ${nextSchedStatus}!`);
-      }
-
-      renderEnteredResultsView();
-    } catch (err) {
-      notify('Schedule update error: ' + err.message, true);
-      renderEnteredResultsView();
-    }
-  }
-
   // =========================================================
-  // 8. QUICK SCHEDULE EDIT MODAL & PROGRAM INSPECTOR MODAL
+  // 8. PROGRAM INSPECTOR MODAL
   // =========================================================
-  function openQuickScheduleModal(itemId) {
-    const item = st.itemsById[String(itemId)];
-    if (!item) return;
-    const sched = st.schedByItemId[String(itemId)] || null;
-
-    document.getElementById('erModalWrap')?.remove();
-    const wrap = document.createElement('div');
-    wrap.id = 'erModalWrap';
-    wrap.className = 'er-modal-bg';
-    wrap.innerHTML = `
-      <div class="er-modal-box" style="max-width:480px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-          <div>
-            <h3 style="margin:0;font-size:17px;font-weight:900;">📅 Edit Program Schedule</h3>
-            <div style="font-size:12px;opacity:0.75;margin-top:2px;">${esc(item.name)}</div>
-          </div>
-          <button type="button" id="erModClose" style="border:none;background:#e2e8f0;color:#0f172a;width:30px;height:30px;border-radius:999px;font-weight:800;cursor:pointer;">✕</button>
-        </div>
-
-        <form id="erSchedForm" style="display:flex;flex-direction:column;gap:11px;">
-          <div>
-            <label style="display:block;font-size:11.5px;font-weight:800;margin-bottom:4px;">Program Live Status</label>
-            <select id="erScStatus" class="er-sel" style="width:100%;">
-              <option value="Upcoming" ${(!sched || getScheduleStatus(sched) === 'Upcoming') ? 'selected' : ''}>📅 Upcoming (നടക്കാൻ പോകുന്നത്)</option>
-              <option value="Ongoing" ${sched && getScheduleStatus(sched) === 'Ongoing' ? 'selected' : ''}>🔴 Ongoing (നടന്നുകൊണ്ടിരിക്കുന്നത്)</option>
-              <option value="Completed" ${sched && getScheduleStatus(sched) === 'Completed' ? 'selected' : ''}>✅ Completed (നടന്നത്)</option>
-            </select>
-          </div>
-          <div>
-            <label style="display:block;font-size:11.5px;font-weight:800;margin-bottom:4px;">Stage / Hall / Ground</label>
-            <input id="erScStage" class="er-inp" type="text" value="${esc(sched ? (sched.stage || '') : (item.stage_type === 'Non-Stage' ? 'Hall 1' : 'Stage 1'))}" placeholder="e.g. Stage 1 / Hall 2" style="width:100%;" />
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-            <div>
-              <label style="display:block;font-size:11.5px;font-weight:800;margin-bottom:4px;">Date</label>
-              <input id="erScDate" class="er-inp" type="date" value="${esc(sched && /^\d{4}-\d{2}-\d{2}$/.test(sched.date || '') ? sched.date : '')}" style="width:100%;" />
-            </div>
-            <div>
-              <label style="display:block;font-size:11.5px;font-weight:800;margin-bottom:4px;">Time</label>
-              <input id="erScTime" class="er-inp" type="text" value="${esc(sched ? (sched.time || '') : '')}" placeholder="e.g. 10:30 AM" style="width:100%;" />
-            </div>
-          </div>
-          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;">
-            <button type="button" id="erModCancel" class="er-btn">Cancel</button>
-            <button type="submit" id="erScSaveBtn" class="er-btn primary">💾 Save Schedule</button>
-          </div>
-        </form>
-      </div>
-    `;
-    document.body.appendChild(wrap);
-    wrap.addEventListener('click', e => { if (e.target === wrap) wrap.remove(); });
-    document.getElementById('erModClose').onclick = () => wrap.remove();
-    document.getElementById('erModCancel').onclick = () => wrap.remove();
-
-    document.getElementById('erSchedForm').onsubmit = async e => {
-      e.preventDefault();
-      const status = document.getElementById('erScStatus').value;
-      const stage = document.getElementById('erScStage').value.trim() || 'Main Stage';
-      const date = document.getElementById('erScDate').value.trim();
-      const time = document.getElementById('erScTime').value.trim();
-      const btn = document.getElementById('erScSaveBtn');
-      btn.disabled = true;
-      btn.textContent = 'Saving...';
-
-      try {
-        if (sched) {
-          const { error } = await db
-            .from('stage_schedules')
-            .update({ status, stage, date, time })
-            .eq('id', sched.id);
-          if (error) throw error;
-          Object.assign(sched, { status, stage, date, time });
-        } else {
-          const { data, error } = await db
-            .from('stage_schedules')
-            .insert({ item_id: item.id, status, stage, date, time, wing: activeWing })
-            .select();
-          if (error) throw error;
-          const created = Array.isArray(data) && data[0] ? data[0] : null;
-          if (created) {
-            st.schedules.push(created);
-            st.schedByItemId[String(item.id)] = created;
-          }
-        }
-        wrap.remove();
-        notify(`✅ Schedule saved for "${item.name}"!`);
-        renderEnteredResultsView();
-      } catch (err) {
-        notify('Error: ' + err.message, true);
-        btn.disabled = false;
-        btn.textContent = '💾 Save Schedule';
-      }
-    };
-  }
-
   function openProgramInspectorModal(itemId) {
     const item = st.itemsById[String(itemId)];
     if (!item) return;
@@ -1610,7 +1656,7 @@
     const regs = st.regsByItemId[String(itemId)] || [];
     const resList = st.resultsByItemId[String(itemId)] || [];
     const resStatus = getEffectiveResultStatus(item, resList);
-    const schedStatus = getScheduleStatus(sched);
+    const schedStatus = getAutoScheduleStatus(sched, item);
 
     document.getElementById('erModalWrap')?.remove();
     const wrap = document.createElement('div');
@@ -1625,7 +1671,7 @@
               ${cat ? `<span class="er-badge er-b-slate">${esc(cat.name)}</span>` : ''}
               <span class="er-badge er-b-purple">${esc(getItemType(item))}</span>
               ${!isSports ? `<span class="er-badge er-b-amber">${item.stage_type === 'Non-Stage' ? '✍️ Non-Stage' : '🎭 Stage'}</span>` : ''}
-              <span class="er-badge ${schedStatus === 'Ongoing' ? 'er-b-red' : (schedStatus === 'Completed' ? 'er-b-green' : 'er-b-slate')}">
+              <span class="er-badge ${schedStatus === 'Ongoing' ? 'er-b-red' : (schedStatus === 'Completed' ? 'er-b-green' : (schedStatus === 'Upcoming' ? 'er-b-blue' : 'er-b-slate'))}">
                 ${schedStatus === 'not_scheduled' ? '⚪ Not Scheduled' : esc(schedStatus)}
               </span>
             </div>
@@ -1636,7 +1682,7 @@
         </div>
 
         <div style="font-weight:900;font-size:14px;margin-bottom:8px;">
-          🏆 Entered Results (${resList.length}) — Status: <span style="text-transform:uppercase;color:#4f46e5;">${esc(resStatus)}</span>
+          🏆 Entered Results (${resList.length}) — Status: <span style="color:#4f46e5;">${esc(formatResultStatusLabel(resStatus))}</span>
         </div>
         ${resList.length === 0
           ? `<div style="padding:12px;border-radius:11px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12.5px;opacity:0.75;margin-bottom:16px;">No results entered yet for this program.</div>`
@@ -1744,7 +1790,6 @@
               <th>Category</th>
               <th>Schedule Status</th>
               <th>Result Status</th>
-              <th>2nd Check</th>
               <th>Published Date &amp; Time</th>
               ${st.teams.map(t => `<th class="num">${esc(t.code || t.name)}</th>`).join('')}
             </tr>
@@ -1755,9 +1800,8 @@
                 <td>${esc(r.item.item_code || '—')}</td>
                 <td><strong>${esc(r.item.name)}</strong></td>
                 <td>${esc(r.cat ? r.cat.name : '—')}</td>
-                <td>${esc(r.schedStatus === 'not_scheduled' ? 'Not Scheduled' : r.schedStatus)}${r.sched && r.sched.stage ? ' (' + esc(r.sched.stage) + ')' : ''}</td>
-                <td>${esc(r.resStatus.toUpperCase())}</td>
-                <td class="num">${r.dbl ? 'Yes' : 'No'}</td>
+                <td>${esc(r.schedStatus === 'not_scheduled' ? 'Not Scheduled' : r.schedStatus)}${r.sched ? ' (' + esc([r.sched.stage, r.sched.date, r.sched.time].filter(Boolean).join(' • ')) + ')' : ''}</td>
+                <td>${esc(formatResultStatusLabel(r.resStatus))}</td>
                 <td>${esc(fmtDateTime(r.pubAt))}</td>
                 ${st.teams.map(t => `<td class="num">${fmtNum(r.teamPts[String(t.id)] || 0)}</td>`).join('')}
               </tr>
@@ -1784,10 +1828,9 @@
           'Type': r.itemType,
           'Stage/Non-Stage': r.stageType,
           'Schedule Status': r.schedStatus === 'not_scheduled' ? 'Not Scheduled' : r.schedStatus,
-          'Stage / Time': r.sched ? [r.sched.stage, r.sched.date, r.sched.time].filter(Boolean).join(' • ') : '',
-          'Result Status': r.resStatus.toUpperCase(),
-          'Results Entered': r.resList.length,
-          '2nd Check': r.dbl ? 'Yes' : 'No',
+          'Stage / Date / Time': r.sched ? [r.sched.stage, r.sched.date, r.sched.time].filter(Boolean).join(' • ') : '',
+          'Result Status': formatResultStatusLabel(r.resStatus),
+          'Results Count': r.resList.length,
           'Locked': r.locked ? 'Yes' : 'No',
           'Published Date & Time': r.pubAt ? fmtDateTime(r.pubAt) : 'Not published'
         };
@@ -1821,7 +1864,7 @@
           <div>
             <h2 class="er-title">📊 ${wingIcon} ${activeWing} Entered Results &amp; Master Program Matrix</h2>
             <p class="er-sub">
-              Track &amp; update every program's <strong>Schedule Status</strong> (Upcoming / Ongoing / Completed), <strong>Result Status</strong> (Not Entered / Draft / CP / Published), <strong>2nd Check</strong>, <strong>Lock</strong>, and live Team Points.
+              <strong>Schedule Status</strong> auto-updates live from <strong>9. Stage Schedule</strong> (Date &amp; Time) • Manage <strong>Result Status</strong> (Not Entered / Entering / Entered / CP / Published), Lock &amp; Team Points.
             </p>
           </div>
           <div class="er-actions">
@@ -1854,11 +1897,10 @@
             <span class="er-pills-lbl">Results:</span>
             <button type="button" class="er-pill ${ui.resultFilter === 'all' ? 'active' : ''}" data-er-rf="all">🎯 Total (${counts.total})</button>
             <button type="button" class="er-pill ${ui.resultFilter === 'not_entered' ? 'active' : ''}" data-er-rf="not_entered">📋 Not Entered (${counts.not_entered})</button>
-            <button type="button" class="er-pill ${ui.resultFilter === 'entering' ? 'active' : ''}" data-er-rf="entering">✍️ Entering / Draft (${counts.entering})</button>
+            <button type="button" class="er-pill ${ui.resultFilter === 'entering' ? 'active' : ''}" data-er-rf="entering">✍️ Entering... (${counts.entering})</button>
             <button type="button" class="er-pill ${ui.resultFilter === 'entered' ? 'active' : ''}" data-er-rf="entered">📥 Entered (${counts.entered})</button>
             <button type="button" class="er-pill ${ui.resultFilter === 'checked' ? 'active' : ''}" data-er-rf="checked">✅ CP (${counts.checked})</button>
             <button type="button" class="er-pill ${ui.resultFilter === 'published' ? 'active' : ''}" data-er-rf="published">🚀 Published (${counts.published})</button>
-            <button type="button" class="er-pill ${ui.resultFilter === 'double' ? 'active' : ''}" data-er-rf="double">✔️ 2nd Check (${counts.double})</button>
             <button type="button" class="er-pill ${ui.resultFilter === 'locked' ? 'active' : ''}" data-er-rf="locked">🔒 Locked (${counts.locked})</button>
           </div>
           <div class="er-pills-row">
@@ -1897,10 +1939,9 @@
             <option value="all" ${ui.resultFilter === 'all' ? 'selected' : ''}>All Result Status</option>
             <option value="not_entered" ${ui.resultFilter === 'not_entered' ? 'selected' : ''}>📋 Not Entered</option>
             <option value="entering" ${ui.resultFilter === 'entering' ? 'selected' : ''}>✍️ Entering... (Draft)</option>
-            <option value="entered" ${ui.resultFilter === 'entered' ? 'selected' : ''}>📥 Entered (Has Results)</option>
+            <option value="entered" ${ui.resultFilter === 'entered' ? 'selected' : ''}>📥 Entered</option>
             <option value="checked" ${ui.resultFilter === 'checked' ? 'selected' : ''}>✅ Checked to Publish (CP)</option>
             <option value="published" ${ui.resultFilter === 'published' ? 'selected' : ''}>🚀 Published (P)</option>
-            <option value="double" ${ui.resultFilter === 'double' ? 'selected' : ''}>✔️ 2nd Check Done</option>
             <option value="locked" ${ui.resultFilter === 'locked' ? 'selected' : ''}>🔒 Locked</option>
           </select>
           <select id="erSchedFilterSel" class="er-sel">
@@ -1919,7 +1960,7 @@
               <tr>
                 <th>Code</th>
                 <th>Program &amp; Category</th>
-                <th>Schedule Status</th>
+                <th>Schedule Status (Auto)</th>
                 <th>Result Status (P / CP)</th>
                 <th>Published Date &amp; Time</th>
                 ${st.teams.map(t => `<th class="num" title="${esc(t.name)}">${esc(t.code || t.name.slice(0, 4).toUpperCase())}</th>`).join('')}
@@ -1934,12 +1975,16 @@
                     const scCls = r.schedStatus === 'Ongoing' ? 'sc-ongoing'
                       : (r.schedStatus === 'Completed' ? 'sc-completed'
                       : (r.schedStatus === 'Upcoming' ? 'sc-upcoming' : ''));
+                    const scLabel = r.schedStatus === 'Ongoing' ? '🔴 Ongoing'
+                      : (r.schedStatus === 'Completed' ? '✅ Completed'
+                      : (r.schedStatus === 'Upcoming' ? '📅 Upcoming' : '⚪ Not Scheduled'));
                     const rsCls = r.resStatus === 'published' ? 'st-published'
                       : (r.resStatus === 'checked' ? 'st-checked'
-                      : (r.resStatus === 'entering' ? 'st-entering' : ''));
+                      : (r.resStatus === 'entered' ? 'st-entered'
+                      : (r.resStatus === 'entering' ? 'st-entering' : '')));
                     const schedMeta = r.sched
                       ? [r.sched.stage, r.sched.date, r.sched.time].filter(Boolean).join(' • ')
-                      : 'No schedule set';
+                      : 'Not set in Stage Schedule';
 
                     return `
                       <tr>
@@ -1954,29 +1999,19 @@
                           </div>
                         </td>
                         <td>
-                          <div style="display:flex;align-items:center;gap:5px;">
-                            <select class="er-inline-sel ${scCls}" data-er-sc-sel="${esc(r.item.id)}">
-                              <option value="not_scheduled" ${r.schedStatus === 'not_scheduled' ? 'selected' : ''}>⚪ Not Scheduled</option>
-                              <option value="Upcoming" ${r.schedStatus === 'Upcoming' ? 'selected' : ''}>📅 Upcoming</option>
-                              <option value="Ongoing" ${r.schedStatus === 'Ongoing' ? 'selected' : ''}>🔴 Ongoing</option>
-                              <option value="Completed" ${r.schedStatus === 'Completed' ? 'selected' : ''}>✅ Completed</option>
-                            </select>
-                            <button type="button" class="er-btn mini" data-er-sc-edit="${esc(r.item.id)}" title="Edit Stage, Date & Time">✏️</button>
-                          </div>
-                          <div style="font-size:11px;opacity:0.7;margin-top:4px;">${esc(schedMeta)}</div>
+                          <div><span class="er-sched-pill ${scCls}">${scLabel}</span></div>
+                          <div style="font-size:11px;opacity:0.74;margin-top:4px;">${esc(schedMeta)}</div>
                         </td>
                         <td>
                           <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-start;">
                             <select class="er-inline-sel ${rsCls}" data-er-rs-sel="${esc(r.item.id)}" ${r.locked ? 'disabled' : ''}>
                               <option value="not_entered" ${r.resStatus === 'not_entered' ? 'selected' : ''}>📋 Not Entered</option>
                               <option value="entering" ${r.resStatus === 'entering' ? 'selected' : ''}>✍️ Entering... (Draft)</option>
+                              <option value="entered" ${r.resStatus === 'entered' ? 'selected' : ''}>📥 Entered</option>
                               <option value="checked" ${r.resStatus === 'checked' ? 'selected' : ''}>✅ Checked to Publish</option>
                               <option value="published" ${r.resStatus === 'published' ? 'selected' : ''}>🚀 Published</option>
                             </select>
                             <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                              <button type="button" class="er-btn mini ${r.dbl ? 'checked-on' : ''}" data-er-dbl="${esc(r.item.id)}">
-                                ${r.dbl ? '✅ 2nd Check ✓' : '✅ 2nd Check'}
-                              </button>
                               <button type="button" class="er-btn mini ${r.locked ? 'locked-on' : ''}" data-er-lock="${esc(r.item.id)}">
                                 ${r.locked ? '🔒 Locked' : '🔓 Lock'}
                               </button>
@@ -2035,17 +2070,8 @@
     sec.querySelectorAll('[data-er-inspect]').forEach(b => {
       b.onclick = () => openProgramInspectorModal(b.dataset.erInspect);
     });
-    sec.querySelectorAll('[data-er-sc-sel]').forEach(sel => {
-      sel.onchange = () => handleScheduleStatusChange(sel.dataset.erScSel, sel.value);
-    });
-    sec.querySelectorAll('[data-er-sc-edit]').forEach(b => {
-      b.onclick = () => openQuickScheduleModal(b.dataset.erScEdit);
-    });
     sec.querySelectorAll('[data-er-rs-sel]').forEach(sel => {
       sel.onchange = () => handleResultStatusChange(sel.dataset.erRsSel, sel.value);
-    });
-    sec.querySelectorAll('[data-er-dbl]').forEach(b => {
-      b.onclick = () => handleToggle2ndCheck(b.dataset.erDbl);
     });
     sec.querySelectorAll('[data-er-lock]').forEach(b => {
       b.onclick = () => handleToggleLock(b.dataset.erLock);
@@ -2053,7 +2079,7 @@
   }
 
   // =========================================================
-  // 11. BOOTSTRAP & SEAMLESS SIDEBAR INTEROPERABILITY
+  // 11. BOOTSTRAP, LIVE CLOCK REFRESH & SIDEBAR INTEROPERABILITY
   // =========================================================
   function boot() {
     injectStyles();
@@ -2062,9 +2088,14 @@
     renumberSidebarMenus();
     hideLegacyMatrixInItemsTab();
     polishGalleryPanel();
+    bindLiveEnteringDetector();
     loadAllData(true);
 
-    // Keep our stylesheet at the end of <head> after theme-contrast-fix.js finishes loading
+    // Re-evaluate live clock-based Schedule Status every 30 seconds while tab is open
+    setInterval(() => {
+      if (st.isActiveTab && st.loaded) renderEnteredResultsView();
+    }, 30000);
+
     setTimeout(() => {
       injectStyles();
       ensureEnteredResultsSidebarButton();
@@ -2080,7 +2111,6 @@
       polishGalleryPanel();
     }, 1400);
 
-    // Coordinate sidebar highlights across Tabs 1–7, 8. Entered Results, 9. Stage Schedule & 10. Gallery
     document.addEventListener('click', e => {
       const btn = e.target && e.target.closest('button');
       if (!btn || btn.id === 'erAdminNavBtn') return;
@@ -2122,7 +2152,6 @@
       }
     }, true);
 
-    // Keep numbering, single icons, Gallery polish, and active highlight intact on DOM updates
     let obsTimer = null;
     const obs = new MutationObserver(() => {
       clearTimeout(obsTimer);
