@@ -2377,3 +2377,226 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 })();
+// Independent Pointer-Aware Scrolling for Admin Sidebar (1–13 Menus) & Main Content
+(function () {
+  if (!window.location.pathname.toLowerCase().includes('admin')) return;
+  if (window.__shSidebarScrollLoaded) return;
+  window.__shSidebarScrollLoaded = true;
+
+  let boundCard = null;
+  let boundScrollEl = null;
+  let rafId = null;
+
+  function ensureSidebarScrollStyles() {
+    let style = document.getElementById('shSidebarScrollStyles');
+    if (!style) {
+      style = document.createElement('style');
+      style.id = 'shSidebarScrollStyles';
+      style.textContent = `
+        @media (min-width: 901px) {
+          html body [data-sh-scroll-sidebar="1"] {
+            position: sticky !important;
+            top: var(--sh-sb-sticky-top, 64px) !important;
+            max-height: calc(100vh - var(--sh-sb-avail-top, 64px) - 12px) !important;
+            align-self: flex-start !important;
+            overscroll-behavior: contain !important;
+            box-sizing: border-box !important;
+          }
+          html body [data-sh-scroll-sidebar="1"][data-sh-has-inner-nav="1"] {
+            display: flex !important;
+            flex-direction: column !important;
+            overflow: hidden !important;
+          }
+          html body [data-sh-scroll-sidebar="1"][data-sh-has-inner-nav="0"] {
+            overflow-y: auto !important;
+            overflow-x: hidden !important;
+            padding-bottom: 14px !important;
+            scrollbar-width: thin !important;
+            scrollbar-color: rgba(99, 102, 241, 0.42) transparent !important;
+          }
+          html body [data-sh-scroll-mid="1"] {
+            flex: 1 1 auto !important;
+            min-height: 0 !important;
+            display: flex !important;
+            flex-direction: column !important;
+            overflow: hidden !important;
+          }
+          html body [data-sh-scroll-nav="1"] {
+            flex: 1 1 auto !important;
+            min-height: 0 !important;
+            overflow-y: auto !important;
+            overflow-x: hidden !important;
+            overscroll-behavior: contain !important;
+            padding-bottom: 14px !important;
+            scrollbar-width: thin !important;
+            scrollbar-color: rgba(99, 102, 241, 0.42) transparent !important;
+          }
+          html body [data-sh-scroll-nav="1"]::-webkit-scrollbar,
+          html body [data-sh-scroll-sidebar="1"][data-sh-has-inner-nav="0"]::-webkit-scrollbar {
+            width: 5px;
+          }
+          html body [data-sh-scroll-nav="1"]::-webkit-scrollbar-track,
+          html body [data-sh-scroll-sidebar="1"][data-sh-has-inner-nav="0"]::-webkit-scrollbar-track {
+            background: transparent;
+          }
+          html body [data-sh-scroll-nav="1"]::-webkit-scrollbar-thumb,
+          html body [data-sh-scroll-sidebar="1"][data-sh-has-inner-nav="0"]::-webkit-scrollbar-thumb {
+            background: rgba(99, 102, 241, 0.38);
+            border-radius: 999px;
+          }
+          html body [data-sh-scroll-nav="1"]:hover::-webkit-scrollbar-thumb,
+          html body [data-sh-scroll-sidebar="1"][data-sh-has-inner-nav="0"]:hover::-webkit-scrollbar-thumb {
+            background: rgba(79, 70, 229, 0.68);
+          }
+          html body.fest-dark [data-sh-scroll-nav="1"]::-webkit-scrollbar-thumb,
+          html body.fest-dark [data-sh-scroll-sidebar="1"][data-sh-has-inner-nav="0"]::-webkit-scrollbar-thumb {
+            background: rgba(148, 163, 184, 0.35);
+          }
+        }
+      `;
+    }
+    document.head.appendChild(style);
+  }
+
+  function detectSidebarParts() {
+    const sampleBtn =
+      document.getElementById('shAdminNavBtn') ||
+      document.getElementById('erAdminNavBtn') ||
+      Array.from(document.querySelectorAll('aside button, nav button, [id*="sidebar" i] button, [class*="sidebar" i] button'))
+        .find(b => /Fest\s*Info|Categories|Items/i.test((b.textContent || '').trim()));
+
+    if (!sampleBtn || !sampleBtn.parentElement) return null;
+
+    const buttonsWrap = sampleBtn.parentElement;
+    let sidebarCard = buttonsWrap;
+    let cur = buttonsWrap;
+
+    while (cur && cur !== document.body) {
+      const tag = (cur.tagName || '').toUpperCase();
+      const idCls = ((cur.id || '') + ' ' + (cur.className || '')).toLowerCase();
+      if (
+        tag === 'ASIDE' ||
+        /sidebar|sidenav|asb-panel|asb-rail/.test(idCls) ||
+        (/ADMIN\s+NAVIGATION/i.test(cur.textContent || '') && cur.offsetWidth > 0 && cur.offsetWidth <= 400)
+      ) {
+        sidebarCard = cur;
+        if (tag === 'ASIDE') break;
+      }
+      if (cur.parentElement && cur.parentElement.offsetWidth > window.innerWidth * 0.55) {
+        break;
+      }
+      cur = cur.parentElement;
+    }
+
+    return {
+      sidebarCard,
+      buttonsWrap,
+      separateNav: buttonsWrap !== sidebarCard
+    };
+  }
+
+  function updateSidebarViewportHeight() {
+    if (!boundCard || !boundCard.isConnected || window.innerWidth < 901) return;
+
+    const topBar = document.getElementById('festWingSwitcherBar');
+    const topBarBottom = topBar ? Math.max(0, Math.round(topBar.getBoundingClientRect().bottom)) : 0;
+    const stickyTop = Math.max(14, topBarBottom + 10);
+
+    const rect = boundCard.getBoundingClientRect();
+    const minVisibleHeight = 240;
+    const availTop = Math.min(
+      Math.max(stickyTop, Math.round(rect.top)),
+      Math.max(stickyTop, window.innerHeight - minVisibleHeight)
+    );
+
+    boundCard.style.setProperty('--sh-sb-sticky-top', `${stickyTop}px`);
+    boundCard.style.setProperty('--sh-sb-avail-top', `${availTop}px`);
+  }
+
+  function scheduleHeightSync() {
+    if (rafId) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      updateSidebarViewportHeight();
+    });
+  }
+
+  function onSidebarWheel(e) {
+    if (window.innerWidth < 901 || !boundScrollEl || !boundScrollEl.isConnected) return;
+    if (e.ctrlKey || e.metaKey) return; // Allow browser zoom (Ctrl + Wheel)
+
+    const canScroll = boundScrollEl.scrollHeight > boundScrollEl.clientHeight + 2;
+    if (!canScroll) return;
+
+    // Keep scrolling strictly inside the sidebar when pointer is hovering over it
+    e.preventDefault();
+    e.stopPropagation();
+
+    let dy = e.deltaY;
+    if (e.deltaMode === 1) dy *= 32;
+    else if (e.deltaMode === 2) dy *= boundScrollEl.clientHeight;
+
+    boundScrollEl.scrollTop += dy;
+  }
+
+  function bindSidebarScrolling() {
+    const parts = detectSidebarParts();
+    if (!parts) return;
+
+    const { sidebarCard, buttonsWrap, separateNav } = parts;
+    sidebarCard.setAttribute('data-sh-scroll-sidebar', '1');
+    sidebarCard.setAttribute('data-sh-has-inner-nav', separateNav ? '1' : '0');
+
+    if (separateNav) {
+      buttonsWrap.setAttribute('data-sh-scroll-nav', '1');
+      // Ensure any intermediate wrapper between sidebarCard and buttonsWrap passes flex height cleanly
+      let mid = buttonsWrap.parentElement;
+      while (mid && mid !== sidebarCard) {
+        mid.setAttribute('data-sh-scroll-mid', '1');
+        mid = mid.parentElement;
+      }
+      // Keep the "ADMIN NAVIGATION" header fixed at top of sidebar while menu items scroll
+      Array.from(sidebarCard.children).forEach(ch => {
+        if (ch !== buttonsWrap && !ch.contains(buttonsWrap)) {
+          ch.style.flexShrink = '0';
+        }
+      });
+    }
+
+    boundScrollEl = separateNav ? buttonsWrap : sidebarCard;
+
+    if (boundCard !== sidebarCard) {
+      if (boundCard) boundCard.removeEventListener('wheel', onSidebarWheel, { passive: false });
+      boundCard = sidebarCard;
+      boundCard.addEventListener('wheel', onSidebarWheel, { passive: false });
+    }
+
+    updateSidebarViewportHeight();
+  }
+
+  function init() {
+    ensureSidebarScrollStyles();
+    bindSidebarScrolling();
+    setTimeout(() => { ensureSidebarScrollStyles(); bindSidebarScrolling(); }, 500);
+    setTimeout(bindSidebarScrolling, 1500);
+
+    window.addEventListener('scroll', scheduleHeightSync, { passive: true });
+    window.addEventListener('resize', scheduleHeightSync, { passive: true });
+
+    let obsTimer = null;
+    const obs = new MutationObserver(() => {
+      clearTimeout(obsTimer);
+      obsTimer = setTimeout(() => {
+        if (!boundCard || !boundCard.isConnected || !boundCard.hasAttribute('data-sh-scroll-sidebar')) {
+          bindSidebarScrolling();
+        } else {
+          scheduleHeightSync();
+        }
+      }, 180);
+    });
+    if (document.body) obs.observe(document.body, { childList: true, subtree: true });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();
