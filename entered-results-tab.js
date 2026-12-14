@@ -1,0 +1,1757 @@
+// entered-results-tab.js - Dedicated "Entered Results" Admin Menu Tab
+// Moves the Master Program Matrix out of 4. Items into its own dedicated Admin Sidebar Menu
+// with Live Schedule Status Editing (Upcoming / Ongoing / Completed / Not Scheduled),
+// Result Status Control (Not Entered / Entering Draft / CP / Published / 2nd Check / Lock),
+// Team-wise Points Matrix, Clickable Program Inspector, and PDF/Excel Export.
+(function () {
+  if (!window.location.pathname.toLowerCase().includes('admin')) return;
+  if (window.__erTabModuleLoaded) return;
+  window.__erTabModuleLoaded = true;
+
+  const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
+  const isSports = activeWing === 'Sports';
+  const wingIcon = isSports ? '⚽' : '🎨';
+
+  const st = {
+    fest: null,
+    teams: [],
+    categories: [],
+    items: [],
+    participants: [],
+    registrations: [],
+    results: [],
+    schedules: [],
+    adjustments: [],
+    teamsById: {},
+    catsById: {},
+    partsById: {},
+    itemsById: {},
+    schedByItemId: {},
+    regsByItemId: {},
+    resultsByItemId: {},
+    schema: {
+      statusCol: 'result_status',
+      doubleCol: 'is_double_entered',
+      lockCol: 'is_locked',
+      pubAtCol: 'published_at'
+    },
+    loading: false,
+    loaded: false,
+    isActiveTab: false
+  };
+
+  const ui = {
+    search: '',
+    cat: '',
+    type: '',
+    stageType: '',
+    resultFilter: 'all',   // all | not_entered | entering | entered | checked | published | double | locked
+    scheduleFilter: 'all'  // all | Ongoing | Upcoming | Completed | not_scheduled
+  };
+
+  function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, m => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[m]));
+  }
+
+  function notify(msg, isError = false) {
+    if (typeof showToast === 'function') showToast(msg, isError);
+    else alert(msg);
+  }
+
+  function fmtNum(n) {
+    const num = Number(n) || 0;
+    return Number.isInteger(num) ? String(num) : num.toFixed(1);
+  }
+
+  function fmtDateTime(iso) {
+    if (!iso) return 'Not published';
+    try {
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return 'Not published';
+      return d.toLocaleString('en-IN', {
+        day: '2-digit', month: 'short', year: 'numeric',
+        hour: '2-digit', minute: '2-digit', hour12: true
+      });
+    } catch (_) {
+      return 'Not published';
+    }
+  }
+
+  function getAdmNo(p) {
+    return String((p && (p.admission_no || p.chest_no)) || '').trim();
+  }
+
+  function getItemType(item) {
+    if (!item) return 'Individual';
+    return String(
+      item.type || item.item_type || item.program_type || item.event_type || item.kind || 'Individual'
+    ).trim() || 'Individual';
+  }
+
+  function getEffectiveResultStatus(item, resList) {
+    const raw = String((item && item[st.schema.statusCol]) || item?.result_status || '').trim().toLowerCase();
+    if (raw === 'published') return 'published';
+    if (raw === 'checked' || raw === 'cp' || raw === 'checked_to_publish') return 'checked';
+    if (raw === 'entering' || raw === 'draft' || raw === 'entered') return 'entering';
+    if (resList && resList.length > 0) return 'entering';
+    return 'not_entered';
+  }
+
+  function isDoubleChecked(item) {
+    if (!item) return false;
+    return Boolean(item[st.schema.doubleCol] ?? item.is_double_entered ?? item.double_entered);
+  }
+
+  function isItemLocked(item) {
+    if (!item) return false;
+    return Boolean(item[st.schema.lockCol] ?? item.is_locked ?? item.locked);
+  }
+
+  function getPublishedAt(item) {
+    if (!item) return '';
+    return item[st.schema.pubAtCol] || item.published_at || item.result_published_at || '';
+  }
+
+  function getScheduleStatus(sched) {
+    if (!sched) return 'not_scheduled';
+    const s = String(sched.status || 'Upcoming').trim().toLowerCase();
+    if (s === 'ongoing' || s === 'live') return 'Ongoing';
+    if (s === 'completed' || s === 'done') return 'Completed';
+    return 'Upcoming';
+  }
+
+  async function ensureSheetJS() {
+    if (window.XLSX) return window.XLSX;
+    await new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+      s.onload = resolve;
+      s.onerror = () => reject(new Error('Could not load Excel library.'));
+      document.head.appendChild(s);
+    });
+    return window.XLSX;
+  }
+
+  // =========================================================
+  // 1. NETWORK HELPER & AUTO-SYNC
+  // =========================================================
+  const prevFetch = window.fetch.bind(window);
+
+  async function restGet(endpoint) {
+    const baseUrl = typeof SUPABASE_URL !== 'undefined' ? SUPABASE_URL : (window.db && window.db.supabaseUrl);
+    const apiKey = typeof SUPABASE_KEY !== 'undefined' ? SUPABASE_KEY : (window.db && window.db.supabaseKey);
+    if (!baseUrl || !apiKey) return [];
+    try {
+      const res = await prevFetch(`${baseUrl}/rest/v1/${endpoint}`, {
+        headers: { apikey: apiKey, Authorization: 'Bearer ' + apiKey }
+      });
+      return res.ok ? res.json() : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  window.fetch = async function (input, init) {
+    const rawUrl = typeof input === 'string'
+      ? input
+      : (input instanceof URL ? input.toString() : (input && input.url ? input.url : ''));
+    const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+
+    const res = await prevFetch(input, init);
+
+    if (res.ok && ['POST', 'PATCH', 'DELETE'].includes(method) &&
+        /\/rest\/v1\/(items|results|stage_schedules|registrations|teams|categories|point_adjustments)/.test(rawUrl)) {
+      clearTimeout(window.__erSyncTimer);
+      window.__erSyncTimer = setTimeout(() => loadAllData(true), 420);
+    }
+
+    return res;
+  };
+
+  // =========================================================
+  // 2. STYLES
+  // =========================================================
+  function injectStyles() {
+    if (document.getElementById('erTabStyles')) return;
+    const style = document.createElement('style');
+    style.id = 'erTabStyles';
+    style.textContent = `
+      /* Cleanly hide ONLY the relocated Master Program Matrix inside 4. Items */
+      [data-er-relocated-matrix="1"] {
+        display: none !important;
+      }
+      /* Safely hide other admin sections only while Entered Results tab is active */
+      [data-er-hidden-section="1"] {
+        display: none !important;
+      }
+
+      #section-entered-results {
+        font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+      }
+      .er-panel {
+        background: rgba(255, 255, 255, 0.98);
+        border: 1px solid #e2e8f0;
+        border-radius: 22px;
+        padding: 22px;
+        box-shadow: 0 14px 36px -16px rgba(15, 23, 42, 0.10);
+      }
+      body.fest-dark .er-panel {
+        background: rgba(15, 23, 42, 0.94);
+        border-color: #334155;
+        color: #f8fafc;
+      }
+      .er-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+      .er-title {
+        margin: 0;
+        font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+        font-size: 20px;
+        font-weight: 900;
+        line-height: 1.25;
+      }
+      .er-sub {
+        margin: 4px 0 0;
+        font-size: 12.5px;
+        opacity: 0.74;
+        font-weight: 500;
+      }
+
+      /* Team KPI Strip */
+      .er-team-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+        gap: 11px;
+        margin-bottom: 15px;
+      }
+      .er-team-card {
+        padding: 13px 15px;
+        border-radius: 16px;
+        border: 1.5px solid #e2e8f0;
+        background: #ffffff;
+        box-shadow: 0 4px 14px -8px rgba(15, 23, 42, 0.08);
+      }
+      body.fest-dark .er-team-card {
+        background: #1e293b;
+        border-color: #334155;
+      }
+      .er-team-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+      .er-team-name {
+        font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+        font-size: 14px;
+        font-weight: 900;
+        text-transform: uppercase;
+      }
+      .er-team-stats {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 9px;
+        font-size: 11.5px;
+        font-weight: 800;
+      }
+
+      /* Status Filter Pill Strip */
+      .er-pills-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-bottom: 14px;
+        padding: 12px 14px;
+        border-radius: 16px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+      }
+      body.fest-dark .er-pills-wrap {
+        background: rgba(30, 41, 59, 0.55);
+        border-color: #334155;
+      }
+      .er-pills-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+      }
+      .er-pills-lbl {
+        font-size: 10.5px;
+        font-weight: 900;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        opacity: 0.65;
+        margin-right: 4px;
+        min-width: 68px;
+      }
+      html body button.er-pill[type="button"] {
+        border: 1.5px solid #cbd5e1 !important;
+        background-color: #ffffff !important;
+        color: #1e293b !important;
+        -webkit-text-fill-color: #1e293b !important;
+        padding: 5px 11px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        font-weight: 800;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        white-space: nowrap;
+        transition: all 0.14s ease;
+      }
+      body.fest-dark button.er-pill[type="button"] {
+        background-color: #0f172a !important;
+        border-color: #475569 !important;
+        color: #e2e8f0 !important;
+        -webkit-text-fill-color: #e2e8f0 !important;
+      }
+      html body button.er-pill.active[type="button"] {
+        border-color: transparent !important;
+        background-color: #4f46e5 !important;
+        background-image: linear-gradient(135deg, #4f46e5, #6d28d9) !important;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+        box-shadow: 0 4px 12px -4px rgba(79, 70, 229, 0.45);
+      }
+      html body[data-fest-wing="Sports"] button.er-pill.active[type="button"] {
+        background-color: #059669 !important;
+        background-image: linear-gradient(135deg, #059669, #0d9488) !important;
+      }
+
+      /* Filters Bar */
+      .er-filters {
+        display: grid;
+        grid-template-columns: 1.7fr repeat(auto-fit, minmax(145px, 1fr));
+        gap: 8px;
+        margin-bottom: 14px;
+      }
+      @media (max-width: 820px) {
+        .er-filters { grid-template-columns: 1fr 1fr; }
+      }
+      .er-inp, .er-sel {
+        border: 1.5px solid #cbd5e1 !important;
+        border-radius: 11px !important;
+        padding: 8px 11px !important;
+        font-size: 12.5px !important;
+        background: #ffffff !important;
+        color: #0f172a !important;
+        outline: none;
+        box-sizing: border-box;
+        font-family: inherit;
+      }
+      body.fest-dark .er-inp, body.fest-dark .er-sel {
+        background: #0f172a !important;
+        border-color: #475569 !important;
+        color: #f8fafc !important;
+      }
+
+      /* Buttons */
+      .er-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+      html body button.er-btn[type="button"],
+      html body button.er-btn[type="submit"] {
+        border: 1px solid #cbd5e1 !important;
+        background-color: #ffffff !important;
+        color: #0f172a !important;
+        -webkit-text-fill-color: #0f172a !important;
+        padding: 7px 12px;
+        border-radius: 10px;
+        font-size: 12px;
+        font-weight: 800;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        white-space: nowrap;
+        transition: all 0.14s ease;
+      }
+      body.fest-dark button.er-btn[type="button"],
+      body.fest-dark button.er-btn[type="submit"] {
+        background-color: #1e293b !important;
+        border-color: #475569 !important;
+        color: #f8fafc !important;
+        -webkit-text-fill-color: #f8fafc !important;
+      }
+      html body button.er-btn.primary[type="button"],
+      html body button.er-btn.primary[type="submit"] {
+        border: none !important;
+        background-color: #4f46e5 !important;
+        background-image: linear-gradient(135deg, #4f46e5, #6d28d9) !important;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+      }
+      html body[data-fest-wing="Sports"] button.er-btn.primary[type="button"],
+      html body[data-fest-wing="Sports"] button.er-btn.primary[type="submit"] {
+        background-color: #059669 !important;
+        background-image: linear-gradient(135deg, #059669, #0d9488) !important;
+      }
+      html body button.er-btn.pdf[type="button"] {
+        border: none !important;
+        background-color: #e11d48 !important;
+        background-image: linear-gradient(135deg, #e11d48, #be123c) !important;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+      }
+      html body button.er-btn.excel[type="button"] {
+        border: none !important;
+        background-color: #059669 !important;
+        background-image: linear-gradient(135deg, #059669, #047857) !important;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+      }
+      html body button.er-btn.mini[type="button"] {
+        padding: 4px 8px;
+        font-size: 11px;
+        border-radius: 8px;
+      }
+      html body button.er-btn.checked-on[type="button"] {
+        background-color: #dcfce7 !important;
+        border-color: #22c55e !important;
+        color: #166534 !important;
+        -webkit-text-fill-color: #166534 !important;
+      }
+      html body button.er-btn.locked-on[type="button"] {
+        background-color: #fee2e2 !important;
+        border-color: #ef4444 !important;
+        color: #991b1b !important;
+        -webkit-text-fill-color: #991b1b !important;
+      }
+      html body button.er-btn:disabled { opacity: 0.48; cursor: not-allowed; }
+
+      /* Table */
+      .er-table-wrap {
+        width: 100%;
+        overflow-x: auto;
+        border: 1.5px solid #e2e8f0;
+        border-radius: 16px;
+      }
+      body.fest-dark .er-table-wrap { border-color: #334155; }
+      .er-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12.5px;
+      }
+      .er-table th {
+        background: #f1f5f9 !important;
+        padding: 11px 11px !important;
+        text-align: left;
+        font-size: 11px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        border-bottom: 1.5px solid #e2e8f0 !important;
+        white-space: nowrap;
+      }
+      .er-table th.num, .er-table td.num { text-align: center; }
+      .er-table td {
+        padding: 10px 11px !important;
+        border-bottom: 1px solid #f1f5f9 !important;
+        vertical-align: middle;
+      }
+      .er-table tbody tr:nth-child(even) { background: rgba(248, 250, 252, 0.7); }
+      .er-table tbody tr:hover { background: rgba(238, 242, 255, 0.55); }
+      body.fest-dark .er-table th { background: #1e293b !important; border-color: #334155 !important; }
+      body.fest-dark .er-table td { border-color: rgba(51, 65, 85, 0.5) !important; }
+      body.fest-dark .er-table tbody tr:nth-child(even) { background: rgba(30, 41, 59, 0.35); }
+      body.fest-dark .er-table tbody tr:hover { background: rgba(79, 70, 229, 0.14); }
+
+      /* Inline Status Dropdowns */
+      .er-inline-sel {
+        border: 1.5px solid #cbd5e1 !important;
+        border-radius: 9px !important;
+        padding: 5px 8px !important;
+        font-size: 11.5px !important;
+        font-weight: 800 !important;
+        background: #ffffff !important;
+        color: #0f172a !important;
+        cursor: pointer;
+        max-width: 175px;
+      }
+      body.fest-dark .er-inline-sel {
+        background: #0f172a !important;
+        border-color: #475569 !important;
+        color: #f8fafc !important;
+      }
+      .er-inline-sel.st-published, .er-inline-sel.sc-completed {
+        border-color: #22c55e !important;
+        background: #f0fdf4 !important;
+        color: #166534 !important;
+      }
+      .er-inline-sel.st-checked, .er-inline-sel.sc-upcoming {
+        border-color: #3b82f6 !important;
+        background: #eff6ff !important;
+        color: #1d4ed8 !important;
+      }
+      .er-inline-sel.st-entering {
+        border-color: #f59e0b !important;
+        background: #fffbeb !important;
+        color: #92400e !important;
+      }
+      .er-inline-sel.sc-ongoing {
+        border-color: #ef4444 !important;
+        background: #fef2f2 !important;
+        color: #b91c1c !important;
+      }
+      body.fest-dark .er-inline-sel.st-published,
+      body.fest-dark .er-inline-sel.sc-completed {
+        background: rgba(22, 163, 74, 0.22) !important;
+        color: #86efac !important;
+      }
+      body.fest-dark .er-inline-sel.st-checked,
+      body.fest-dark .er-inline-sel.sc-upcoming {
+        background: rgba(59, 130, 246, 0.22) !important;
+        color: #93c5fd !important;
+      }
+      body.fest-dark .er-inline-sel.st-entering {
+        background: rgba(245, 158, 11, 0.22) !important;
+        color: #fcd34d !important;
+      }
+      body.fest-dark .er-inline-sel.sc-ongoing {
+        background: rgba(239, 68, 68, 0.25) !important;
+        color: #fca5a5 !important;
+      }
+
+      /* Code Box & Badges */
+      .er-code-box {
+        display: inline-block;
+        padding: 4px 8px;
+        border-radius: 8px;
+        border: 1.5px dashed #cbd5e1;
+        font-family: ui-monospace, monospace;
+        font-size: 11.5px;
+        font-weight: 800;
+        background: #f8fafc;
+        color: #334155;
+      }
+      body.fest-dark .er-code-box {
+        background: #1e293b;
+        border-color: #475569;
+        color: #e2e8f0;
+      }
+      .er-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 10.5px;
+        font-weight: 800;
+        white-space: nowrap;
+      }
+      .er-b-green { background: #dcfce7; color: #166534; }
+      .er-b-blue { background: #dbeafe; color: #1d4ed8; }
+      .er-b-amber { background: #fef3c7; color: #92400e; }
+      .er-b-red { background: #fee2e2; color: #b91c1c; }
+      .er-b-purple { background: #f3e8ff; color: #6b21a8; }
+      .er-b-slate { background: #f1f5f9; color: #475569; }
+      body.fest-dark .er-b-slate { background: #1e293b; color: #cbd5e1; }
+
+      html body button.er-prog-link[type="button"] {
+        border: none !important;
+        background: transparent !important;
+        padding: 0 !important;
+        font-size: 13.5px;
+        font-weight: 900;
+        color: #0f172a !important;
+        -webkit-text-fill-color: #0f172a !important;
+        text-align: left;
+        cursor: pointer;
+        text-decoration: underline;
+        text-decoration-color: rgba(79, 70, 229, 0.30);
+        text-underline-offset: 2px;
+      }
+      html body button.er-prog-link[type="button"]:hover {
+        color: #4f46e5 !important;
+        -webkit-text-fill-color: #4f46e5 !important;
+        text-decoration-color: #4f46e5;
+      }
+      body.fest-dark button.er-prog-link[type="button"] {
+        color: #f8fafc !important;
+        -webkit-text-fill-color: #f8fafc !important;
+      }
+
+      /* Modals */
+      .er-modal-bg {
+        position: fixed;
+        inset: 0;
+        z-index: 10160;
+        background: rgba(2, 6, 23, 0.78);
+        backdrop-filter: blur(6px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      }
+      .er-modal-box {
+        background: #ffffff;
+        color: #0f172a;
+        width: 100%;
+        max-width: 720px;
+        max-height: 90vh;
+        overflow-y: auto;
+        border-radius: 22px;
+        padding: 22px;
+        box-shadow: 0 28px 68px rgba(0, 0, 0, 0.5);
+      }
+      body.fest-dark .er-modal-box {
+        background: #0f172a;
+        color: #f8fafc;
+        border: 1px solid #334155;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  // =========================================================
+  // 3. REMOVE MASTER PROGRAM MATRIX FROM 4. ITEMS
+  // =========================================================
+  function hideLegacyMatrixInItemsTab() {
+    const secItems = document.getElementById('section-items');
+    if (!secItems) return;
+
+    const headings = Array.from(secItems.querySelectorAll('h1, h2, h3, h4, div')).filter(el => {
+      const t = (el.textContent || '').trim();
+      return t.length < 160 && /Master\s+Program\s+Matrix/i.test(t);
+    });
+
+    headings.forEach(h => {
+      // Find the tightest card container inside #section-items that does NOT wrap the add-item form or bulk upload box
+      let target = h;
+      let cur = h.parentElement;
+      while (cur && cur !== secItems) {
+        if (cur.id === 'biPanelBox' || cur.querySelector('#biOpenModalBtn') || cur.querySelector('form')) {
+          break;
+        }
+        target = cur;
+        cur = cur.parentElement;
+      }
+      if (target && target !== secItems && target.id !== 'biPanelBox' && !target.querySelector('form')) {
+        target.setAttribute('data-er-relocated-matrix', '1');
+      }
+    });
+  }
+
+  // =========================================================
+  // 4. CREATE "Entered Results" ADMIN SIDEBAR BUTTON & SECTION
+  // =========================================================
+  function ensureEnteredResultsSection() {
+    let sec = document.getElementById('section-entered-results');
+    if (sec) return sec;
+
+    const refSec = document.getElementById('section-results') || document.getElementById('section-items');
+    if (!refSec || !refSec.parentElement) return null;
+
+    sec = document.createElement('section');
+    sec.id = 'section-entered-results';
+    sec.className = 'hidden';
+    sec.style.display = 'none';
+    refSec.parentElement.appendChild(sec);
+    return sec;
+  }
+
+  function findSidebarNavContainer() {
+    // Locate the sidebar or tab bar containing "7. Results" or "4. Items"
+    const btns = Array.from(document.querySelectorAll('aside button, nav button, [id*="sidebar" i] button, [class*="sidebar" i] button'));
+    const resultsBtn = btns.find(b => /7\.\s*Results|^Results$/i.test((b.textContent || '').trim()));
+    if (resultsBtn) return { container: resultsBtn.parentElement, anchorBtn: resultsBtn };
+
+    const itemsBtn = btns.find(b => /4\.\s*Items|^Items$/i.test((b.textContent || '').trim()));
+    if (itemsBtn) return { container: itemsBtn.parentElement, anchorBtn: itemsBtn };
+
+    // Fallback: look for native top tab buttons
+    const allBtns = Array.from(document.querySelectorAll('button')).filter(b =>
+      b.offsetParent !== null && /7\.\s*Results/i.test((b.textContent || '').trim())
+    );
+    if (allBtns[0]) return { container: allBtns[0].parentElement, anchorBtn: allBtns[0] };
+
+    return null;
+  }
+
+  function updateNavBadgeCount() {
+    const badge = document.getElementById('erNavEnteredCount');
+    if (!badge || !st.loaded) return;
+    const enteredCnt = st.items.filter(it => (st.resultsByItemId[String(it.id)] || []).length > 0).length;
+    badge.textContent = `${enteredCnt}/${st.items.length}`;
+  }
+
+  function ensureEnteredResultsSidebarButton() {
+    const existing = document.getElementById('erAdminNavBtn');
+    if (existing) {
+      updateNavBadgeCount();
+      return existing;
+    }
+
+    const navInfo = findSidebarNavContainer();
+    if (!navInfo || !navInfo.container || !navInfo.anchorBtn) return null;
+
+    const template = navInfo.anchorBtn;
+    const btn = template.cloneNode(true);
+    btn.id = 'erAdminNavBtn';
+    btn.type = 'button';
+    btn.removeAttribute('onclick');
+    btn.removeAttribute('data-section');
+    btn.removeAttribute('data-target');
+    btn.removeAttribute('data-tab');
+    btn.classList.remove('active', 'bg-indigo-600', 'bg-emerald-600', 'text-white');
+    btn.title = 'Entered Results — Schedule, Status, Time & Team Points';
+
+    // Update cloned button's inner text cleanly to preserve sidebar styling
+    const iconSvg = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>';
+    const childSpans = Array.from(btn.querySelectorAll('span'));
+    const hasRichLayout = childSpans.length >= 2;
+
+    if (hasRichLayout) {
+      // Find icon span, label span, and optional description/badge spans
+      const icoSpan = childSpans.find(s => s.querySelector('svg') || s.className.includes('ico') || s.textContent.trim().length <= 2);
+      if (icoSpan) icoSpan.innerHTML = iconSvg;
+
+      const textSpans = childSpans.filter(s => s !== icoSpan && s.children.length === 0);
+      if (textSpans[0]) {
+        textSpans[0].textContent = 'Entered Results';
+      }
+      if (textSpans[1]) {
+        textSpans[1].textContent = 'Status, Schedule & Points';
+      }
+      // Remove any stale badge and append live count pill
+      const oldBadge = btn.querySelector('[class*="badge" i]');
+      if (oldBadge) oldBadge.remove();
+      const badge = document.createElement('span');
+      badge.id = 'erNavEnteredCount';
+      badge.style.cssText = 'margin-left:auto;font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:999px;background:rgba(99,102,241,0.16);color:inherit;';
+      badge.textContent = st.loaded ? `${st.items.filter(it => (st.resultsByItemId[String(it.id)] || []).length > 0).length}/${st.items.length}` : '0';
+      btn.appendChild(badge);
+    } else {
+      btn.innerHTML = `<span style="margin-right:6px;">📋</span><span>Entered Results</span> <span id="erNavEnteredCount" style="margin-left:auto;font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:999px;background:rgba(99,102,241,0.16);">0</span>`;
+    }
+
+    // Insert right after "7. Results" (or anchor button)
+    template.insertAdjacentElement('afterend', btn);
+
+    btn.addEventListener('click', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      openEnteredResultsTab();
+    });
+
+    updateNavBadgeCount();
+    return btn;
+  }
+
+  function openEnteredResultsTab() {
+    const sec = ensureEnteredResultsSection();
+    if (!sec) return;
+    st.isActiveTab = true;
+
+    // Safely hide sibling admin sections via attribute (without breaking native showSection)
+    const parent = sec.parentElement;
+    if (parent) {
+      Array.from(parent.children).forEach(ch => {
+        if (ch === sec) return;
+        if (ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE' || ch.tagName === 'HEADER' || ch.tagName === 'ASIDE') return;
+        if (ch.id === 'festWingSwitcherBar' || ch.id === 'msAdminPowerBar') return;
+        ch.setAttribute('data-er-hidden-section', '1');
+      });
+    }
+
+    sec.classList.remove('hidden');
+    sec.style.display = 'block';
+
+    // Highlight Entered Results button in sidebar
+    const btn = document.getElementById('erAdminNavBtn');
+    if (btn && btn.parentElement) {
+      Array.from(btn.parentElement.querySelectorAll('button')).forEach(b => {
+        b.classList.remove('active');
+      });
+      btn.classList.add('active');
+    }
+
+    renderEnteredResultsView();
+    loadAllData(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function closeEnteredResultsTab() {
+    if (!st.isActiveTab) return;
+    st.isActiveTab = false;
+
+    document.querySelectorAll('[data-er-hidden-section="1"]').forEach(el => {
+      el.removeAttribute('data-er-hidden-section');
+    });
+
+    const sec = document.getElementById('section-entered-results');
+    if (sec) {
+      sec.style.display = 'none';
+      sec.classList.add('hidden');
+    }
+
+    const btn = document.getElementById('erAdminNavBtn');
+    if (btn) btn.classList.remove('active');
+  }
+
+  // =========================================================
+  // 5. DATA LOADER & SCHEMA AUTO-DETECTION
+  // =========================================================
+  function detectItemColumns() {
+    if (!st.items.length) return;
+    const keys = new Set(Object.keys(st.items[0]));
+    st.schema.statusCol = ['result_status', 'status'].find(k => keys.has(k)) || 'result_status';
+    st.schema.doubleCol = ['is_double_entered', 'double_entered', 'second_check', 'is_second_check'].find(k => keys.has(k)) || 'is_double_entered';
+    st.schema.lockCol = ['is_locked', 'locked'].find(k => keys.has(k)) || 'is_locked';
+    st.schema.pubAtCol = ['published_at', 'result_published_at', 'updated_at'].find(k => keys.has(k)) || 'published_at';
+  }
+
+  async function loadAllData(silent = false) {
+    if (st.loading) return;
+    st.loading = true;
+    try {
+      const [festArr, teams, cats, items, parts, regs, results, scheds, adjs] = await Promise.all([
+        restGet('fest_settings?select=*&limit=1'),
+        restGet('teams?select=*&order=name.asc'),
+        restGet('categories?select=*&order=name.asc'),
+        restGet(`items?select=*&wing=eq.${activeWing}&order=name.asc`),
+        restGet('participants?select=*'),
+        restGet(`registrations?select=*&wing=eq.${activeWing}`),
+        restGet(`results?select=*&wing=eq.${activeWing}`),
+        restGet(`stage_schedules?select=*&wing=eq.${activeWing}`),
+        restGet(`point_adjustments?select=*&wing=eq.${activeWing}`)
+      ]);
+
+      st.fest = (Array.isArray(festArr) && festArr[0]) || null;
+      st.teams = Array.isArray(teams) ? teams : [];
+      st.categories = Array.isArray(cats) ? cats : [];
+      st.items = Array.isArray(items) ? items : [];
+      st.participants = Array.isArray(parts) ? parts : [];
+      st.registrations = Array.isArray(regs) ? regs : [];
+      st.results = Array.isArray(results) ? results : [];
+      st.schedules = Array.isArray(scheds) ? scheds : [];
+      st.adjustments = Array.isArray(adjs) ? adjs : [];
+
+      detectItemColumns();
+
+      st.teamsById = {};
+      st.teams.forEach(t => { st.teamsById[String(t.id)] = t; });
+      st.catsById = {};
+      st.categories.forEach(c => { st.catsById[String(c.id)] = c; });
+      st.partsById = {};
+      st.participants.forEach(p => { st.partsById[String(p.id)] = p; });
+      st.itemsById = {};
+      st.items.forEach(it => { st.itemsById[String(it.id)] = it; });
+
+      st.schedByItemId = {};
+      st.schedules.forEach(sc => {
+        if (sc.item_id) st.schedByItemId[String(sc.item_id)] = sc;
+      });
+
+      st.regsByItemId = {};
+      st.registrations.forEach(r => {
+        const k = String(r.item_id || '');
+        if (!k) return;
+        if (!st.regsByItemId[k]) st.regsByItemId[k] = [];
+        st.regsByItemId[k].push(r);
+      });
+
+      st.resultsByItemId = {};
+      st.results.forEach(r => {
+        const k = String(r.item_id || '');
+        if (!k) return;
+        if (!st.resultsByItemId[k]) st.resultsByItemId[k] = [];
+        st.resultsByItemId[k].push(r);
+      });
+
+      st.loaded = true;
+      ensureEnteredResultsSidebarButton();
+      updateNavBadgeCount();
+      hideLegacyMatrixInItemsTab();
+
+      if (st.isActiveTab) {
+        renderEnteredResultsView();
+      }
+    } catch (_) {
+    } finally {
+      st.loading = false;
+    }
+  }
+
+  // =========================================================
+  // 6. COMPUTE TEAM STANDINGS & ENRICHED ROWS
+  // =========================================================
+  function computeMatrixModel() {
+    const teamStats = {};
+    st.teams.forEach(t => {
+      teamStats[String(t.id)] = {
+        team: t,
+        p: 0,
+        cp: 0,
+        draft: 0,
+        entered: 0
+      };
+    });
+
+    const rows = st.items.map(it => {
+      const cat = st.catsById[String(it.category_id)] || null;
+      const sched = st.schedByItemId[String(it.id)] || null;
+      const regs = st.regsByItemId[String(it.id)] || [];
+      const resList = st.resultsByItemId[String(it.id)] || [];
+      const resStatus = getEffectiveResultStatus(it, resList);
+      const schedStatus = getScheduleStatus(sched);
+      const dbl = isDoubleChecked(it);
+      const locked = isItemLocked(it);
+      const pubAt = resStatus === 'published' ? getPublishedAt(it) : '';
+
+      const teamPts = {};
+      st.teams.forEach(t => { teamPts[String(t.id)] = 0; });
+
+      resList.forEach(r => {
+        const p = st.partsById[String(r.participant_id)];
+        const tid = String(r.team_id || (p && p.team_id) || '');
+        const pts = Number(r.points) || 0;
+        if (tid && tid in teamPts) {
+          teamPts[tid] += pts;
+          if (teamStats[tid]) {
+            teamStats[tid].entered += pts;
+            if (resStatus === 'published') teamStats[tid].p += pts;
+            else if (resStatus === 'checked') teamStats[tid].cp += pts;
+            else teamStats[tid].draft += pts;
+          }
+        }
+      });
+
+      return {
+        item: it,
+        cat,
+        sched,
+        regs,
+        resList,
+        hasResults: resList.length > 0,
+        resStatus,
+        schedStatus,
+        dbl,
+        locked,
+        pubAt,
+        stageType: it.stage_type === 'Non-Stage' ? 'Non-Stage' : 'Stage',
+        itemType: getItemType(it),
+        teamPts
+      };
+    });
+
+    // Add team point adjustments to Published & Entered totals
+    st.adjustments.forEach(a => {
+      if (a.target_type !== 'team') return;
+      const tid = String(a.team_id || '');
+      if (tid && teamStats[tid]) {
+        const pts = Number(a.points) || 0;
+        teamStats[tid].p += pts;
+        teamStats[tid].entered += pts;
+      }
+    });
+
+    const standings = Object.values(teamStats).sort((a, b) =>
+      b.p - a.p || b.entered - a.entered || String(a.team.name).localeCompare(String(b.team.name))
+    );
+
+    const counts = {
+      total: rows.length,
+      not_entered: rows.filter(r => r.resStatus === 'not_entered').length,
+      entering: rows.filter(r => r.resStatus === 'entering').length,
+      entered: rows.filter(r => r.hasResults).length,
+      checked: rows.filter(r => r.resStatus === 'checked').length,
+      published: rows.filter(r => r.resStatus === 'published').length,
+      double: rows.filter(r => r.dbl).length,
+      locked: rows.filter(r => r.locked).length,
+      sc_ongoing: rows.filter(r => r.schedStatus === 'Ongoing').length,
+      sc_upcoming: rows.filter(r => r.schedStatus === 'Upcoming').length,
+      sc_completed: rows.filter(r => r.schedStatus === 'Completed').length,
+      sc_none: rows.filter(r => r.schedStatus === 'not_scheduled').length
+    };
+
+    const q = ui.search.trim().toLowerCase();
+    const filtered = rows.filter(r => {
+      if (ui.cat && String(r.item.category_id) !== ui.cat) return false;
+      if (ui.type && r.itemType.toLowerCase() !== ui.type.toLowerCase()) return false;
+      if (!isSports && ui.stageType && r.stageType !== ui.stageType) return false;
+
+      if (ui.resultFilter === 'not_entered' && r.resStatus !== 'not_entered') return false;
+      if (ui.resultFilter === 'entering' && r.resStatus !== 'entering') return false;
+      if (ui.resultFilter === 'entered' && !r.hasResults) return false;
+      if (ui.resultFilter === 'checked' && r.resStatus !== 'checked') return false;
+      if (ui.resultFilter === 'published' && r.resStatus !== 'published') return false;
+      if (ui.resultFilter === 'double' && !r.dbl) return false;
+      if (ui.resultFilter === 'locked' && !r.locked) return false;
+
+      if (ui.scheduleFilter !== 'all' && r.schedStatus !== ui.scheduleFilter) return false;
+
+      if (q) {
+        const hay = `${r.item.item_code || ''} ${r.item.name} ${r.cat ? r.cat.name + ' ' + (r.cat.code || '') : ''} ${r.itemType} ${r.stageType} ${r.sched ? (r.sched.stage || '') + ' ' + (r.sched.date || '') : ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return { standings, counts, rows, filtered };
+  }
+
+  // =========================================================
+  // 7. DIRECT DATABASE UPDATES (RESULT STATUS, 2ND CHECK, LOCK, SCHEDULE STATUS)
+  // =========================================================
+  async function updateItemFieldSmart(itemId, payload) {
+    const cleanPayload = Object.assign({}, payload);
+    let attempts = 0;
+    while (attempts < 4) {
+      attempts++;
+      const { error } = await db.from('items').update(cleanPayload).eq('id', itemId);
+      if (!error) return true;
+      const msg = String(error.message || '');
+      const colMatch = msg.match(/Could not find the '([^']+)' column/i) ||
+                       msg.match(/column "([^"]+)" of relation "items" does not exist/i);
+      if (colMatch && colMatch[1] && colMatch[1] in cleanPayload) {
+        delete cleanPayload[colMatch[1]];
+        if (Object.keys(cleanPayload).length === 0) throw error;
+      } else {
+        throw error;
+      }
+    }
+    return false;
+  }
+
+  async function handleResultStatusChange(itemId, nextStatus) {
+    const item = st.itemsById[String(itemId)];
+    if (!item) return;
+    if (isItemLocked(item)) {
+      notify(`🔒 "${item.name}" is locked. Click Unlock first to change status.`, true);
+      renderEnteredResultsView();
+      return;
+    }
+
+    const payload = {};
+    payload[st.schema.statusCol] = nextStatus;
+    if (nextStatus === 'published' && st.schema.pubAtCol) {
+      payload[st.schema.pubAtCol] = new Date().toISOString();
+    }
+
+    try {
+      await updateItemFieldSmart(item.id, payload);
+      item[st.schema.statusCol] = nextStatus;
+      item.result_status = nextStatus;
+      if (nextStatus === 'published' && st.schema.pubAtCol) {
+        item[st.schema.pubAtCol] = payload[st.schema.pubAtCol];
+      }
+      const lbl = nextStatus === 'published' ? '🚀 Published (P)'
+        : (nextStatus === 'checked' ? '✅ Checked to Publish (CP)'
+        : (nextStatus === 'entering' ? '✍️ Entering... (Draft)' : '📋 Not Entered'));
+      notify(`${item.name} → ${lbl}`);
+      renderEnteredResultsView();
+    } catch (err) {
+      notify('Error updating result status: ' + err.message, true);
+      renderEnteredResultsView();
+    }
+  }
+
+  async function handleToggle2ndCheck(itemId) {
+    const item = st.itemsById[String(itemId)];
+    if (!item) return;
+    const nextVal = !isDoubleChecked(item);
+    const payload = {};
+    payload[st.schema.doubleCol] = nextVal;
+    try {
+      await updateItemFieldSmart(item.id, payload);
+      item[st.schema.doubleCol] = nextVal;
+      notify(`${item.name}: ${nextVal ? '✅ 2nd Check Marked' : '2nd Check Removed'}`);
+      renderEnteredResultsView();
+    } catch (err) {
+      notify('Could not update 2nd Check: ' + err.message, true);
+    }
+  }
+
+  async function handleToggleLock(itemId) {
+    const item = st.itemsById[String(itemId)];
+    if (!item) return;
+    const nextVal = !isItemLocked(item);
+    const payload = {};
+    payload[st.schema.lockCol] = nextVal;
+    try {
+      await updateItemFieldSmart(item.id, payload);
+      item[st.schema.lockCol] = nextVal;
+      notify(`${item.name}: ${nextVal ? '🔒 Locked' : '🔓 Unlocked'}`);
+      renderEnteredResultsView();
+    } catch (err) {
+      notify('Could not update lock: ' + err.message, true);
+    }
+  }
+
+  async function handleScheduleStatusChange(itemId, nextSchedStatus) {
+    const item = st.itemsById[String(itemId)];
+    if (!item) return;
+    const existing = st.schedByItemId[String(itemId)];
+
+    try {
+      if (nextSchedStatus === 'not_scheduled') {
+        if (existing) {
+          if (!confirm(`Remove schedule entry for "${item.name}" and mark as Not Scheduled?`)) {
+            renderEnteredResultsView();
+            return;
+          }
+          const { error } = await db.from('stage_schedules').delete().eq('id', existing.id);
+          if (error) throw error;
+          st.schedules = st.schedules.filter(s => String(s.id) !== String(existing.id));
+          delete st.schedByItemId[String(itemId)];
+          notify(`"${item.name}" marked as Not Scheduled.`);
+        }
+      } else if (existing) {
+        const { error } = await db
+          .from('stage_schedules')
+          .update({ status: nextSchedStatus })
+          .eq('id', existing.id);
+        if (error) throw error;
+        existing.status = nextSchedStatus;
+        notify(`"${item.name}" schedule → ${nextSchedStatus}!`);
+      } else {
+        const { data, error } = await db
+          .from('stage_schedules')
+          .insert({
+            item_id: item.id,
+            stage: item.stage_type === 'Non-Stage' ? 'Hall 1' : 'Stage 1',
+            date: new Date().toISOString().slice(0, 10),
+            time: '',
+            status: nextSchedStatus,
+            wing: activeWing
+          })
+          .select();
+        if (error) throw error;
+        const created = Array.isArray(data) && data[0] ? data[0] : null;
+        if (created) {
+          st.schedules.push(created);
+          st.schedByItemId[String(itemId)] = created;
+        }
+        notify(`"${item.name}" schedule set to ${nextSchedStatus}!`);
+      }
+
+      renderEnteredResultsView();
+    } catch (err) {
+      notify('Schedule update error: ' + err.message, true);
+      renderEnteredResultsView();
+    }
+  }
+
+  // =========================================================
+  // 8. QUICK SCHEDULE EDIT MODAL & PROGRAM INSPECTOR MODAL
+  // =========================================================
+  function openQuickScheduleModal(itemId) {
+    const item = st.itemsById[String(itemId)];
+    if (!item) return;
+    const sched = st.schedByItemId[String(itemId)] || null;
+
+    document.getElementById('erModalWrap')?.remove();
+    const wrap = document.createElement('div');
+    wrap.id = 'erModalWrap';
+    wrap.className = 'er-modal-bg';
+    wrap.innerHTML = `
+      <div class="er-modal-box" style="max-width:480px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+          <div>
+            <h3 style="margin:0;font-size:17px;font-weight:900;">📅 Edit Program Schedule</h3>
+            <div style="font-size:12px;opacity:0.75;margin-top:2px;">${esc(item.name)}</div>
+          </div>
+          <button type="button" id="erModClose" style="border:none;background:#e2e8f0;color:#0f172a;width:30px;height:30px;border-radius:999px;font-weight:800;cursor:pointer;">✕</button>
+        </div>
+
+        <form id="erSchedForm" style="display:flex;flex-direction:column;gap:11px;">
+          <div>
+            <label style="display:block;font-size:11.5px;font-weight:800;margin-bottom:4px;">Program Live Status</label>
+            <select id="erScStatus" class="er-sel" style="width:100%;">
+              <option value="Upcoming" ${(!sched || getScheduleStatus(sched) === 'Upcoming') ? 'selected' : ''}>📅 Upcoming (നടക്കാൻ പോകുന്നത്)</option>
+              <option value="Ongoing" ${sched && getScheduleStatus(sched) === 'Ongoing' ? 'selected' : ''}>🔴 Ongoing (നടന്നുകൊണ്ടിരിക്കുന്നത്)</option>
+              <option value="Completed" ${sched && getScheduleStatus(sched) === 'Completed' ? 'selected' : ''}>✅ Completed (നടന്നത്)</option>
+            </select>
+          </div>
+          <div>
+            <label style="display:block;font-size:11.5px;font-weight:800;margin-bottom:4px;">Stage / Hall / Ground</label>
+            <input id="erScStage" class="er-inp" type="text" value="${esc(sched ? (sched.stage || '') : (item.stage_type === 'Non-Stage' ? 'Hall 1' : 'Stage 1'))}" placeholder="e.g. Stage 1 / Hall 2" style="width:100%;" />
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div>
+              <label style="display:block;font-size:11.5px;font-weight:800;margin-bottom:4px;">Date</label>
+              <input id="erScDate" class="er-inp" type="date" value="${esc(sched && /^\d{4}-\d{2}-\d{2}$/.test(sched.date || '') ? sched.date : '')}" style="width:100%;" />
+            </div>
+            <div>
+              <label style="display:block;font-size:11.5px;font-weight:800;margin-bottom:4px;">Time</label>
+              <input id="erScTime" class="er-inp" type="text" value="${esc(sched ? (sched.time || '') : '')}" placeholder="e.g. 10:30 AM" style="width:100%;" />
+            </div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;">
+            <button type="button" id="erModCancel" class="er-btn">Cancel</button>
+            <button type="submit" id="erScSaveBtn" class="er-btn primary">💾 Save Schedule</button>
+          </div>
+        </form>
+      </div>
+    `;
+    document.body.appendChild(wrap);
+    wrap.addEventListener('click', e => { if (e.target === wrap) wrap.remove(); });
+    document.getElementById('erModClose').onclick = () => wrap.remove();
+    document.getElementById('erModCancel').onclick = () => wrap.remove();
+
+    document.getElementById('erSchedForm').onsubmit = async e => {
+      e.preventDefault();
+      const status = document.getElementById('erScStatus').value;
+      const stage = document.getElementById('erScStage').value.trim() || 'Main Stage';
+      const date = document.getElementById('erScDate').value.trim();
+      const time = document.getElementById('erScTime').value.trim();
+      const btn = document.getElementById('erScSaveBtn');
+      btn.disabled = true;
+      btn.textContent = 'Saving...';
+
+      try {
+        if (sched) {
+          const { error } = await db
+            .from('stage_schedules')
+            .update({ status, stage, date, time })
+            .eq('id', sched.id);
+          if (error) throw error;
+          Object.assign(sched, { status, stage, date, time });
+        } else {
+          const { data, error } = await db
+            .from('stage_schedules')
+            .insert({ item_id: item.id, status, stage, date, time, wing: activeWing })
+            .select();
+          if (error) throw error;
+          const created = Array.isArray(data) && data[0] ? data[0] : null;
+          if (created) {
+            st.schedules.push(created);
+            st.schedByItemId[String(item.id)] = created;
+          }
+        }
+        wrap.remove();
+        notify(`✅ Schedule saved for "${item.name}"!`);
+        renderEnteredResultsView();
+      } catch (err) {
+        notify('Error: ' + err.message, true);
+        btn.disabled = false;
+        btn.textContent = '💾 Save Schedule';
+      }
+    };
+  }
+
+  function openProgramInspectorModal(itemId) {
+    const item = st.itemsById[String(itemId)];
+    if (!item) return;
+    const cat = st.catsById[String(item.category_id)] || null;
+    const sched = st.schedByItemId[String(itemId)] || null;
+    const regs = st.regsByItemId[String(itemId)] || [];
+    const resList = st.resultsByItemId[String(itemId)] || [];
+    const resStatus = getEffectiveResultStatus(item, resList);
+    const schedStatus = getScheduleStatus(sched);
+
+    document.getElementById('erModalWrap')?.remove();
+    const wrap = document.createElement('div');
+    wrap.id = 'erModalWrap';
+    wrap.className = 'er-modal-bg';
+    wrap.innerHTML = `
+      <div class="er-modal-box">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px;">
+          <div>
+            <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px;">
+              ${item.item_code ? `<span class="er-badge er-b-blue">${esc(item.item_code)}</span>` : ''}
+              ${cat ? `<span class="er-badge er-b-slate">${esc(cat.name)}</span>` : ''}
+              <span class="er-badge er-b-purple">${esc(getItemType(item))}</span>
+              ${!isSports ? `<span class="er-badge er-b-amber">${item.stage_type === 'Non-Stage' ? '✍️ Non-Stage' : '🎭 Stage'}</span>` : ''}
+              <span class="er-badge ${schedStatus === 'Ongoing' ? 'er-b-red' : (schedStatus === 'Completed' ? 'er-b-green' : 'er-b-slate')}">
+                ${schedStatus === 'not_scheduled' ? '⚪ Not Scheduled' : esc(schedStatus)}
+              </span>
+            </div>
+            <h3 style="margin:0;font-size:20px;font-weight:900;">${esc(item.name)}</h3>
+            ${sched ? `<div style="font-size:12px;opacity:0.75;margin-top:3px;">📍 ${esc([sched.stage, sched.date, sched.time].filter(Boolean).join(' • '))}</div>` : ''}
+          </div>
+          <button type="button" id="erModClose" style="border:none;background:#e2e8f0;color:#0f172a;width:32px;height:32px;border-radius:999px;font-weight:800;cursor:pointer;">✕</button>
+        </div>
+
+        <div style="font-weight:900;font-size:14px;margin-bottom:8px;">
+          🏆 Entered Results (${resList.length}) — Status: <span style="text-transform:uppercase;color:#4f46e5;">${esc(resStatus)}</span>
+        </div>
+        ${resList.length === 0
+          ? `<div style="padding:12px;border-radius:11px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12.5px;opacity:0.75;margin-bottom:16px;">No results entered yet for this program.</div>`
+          : `<div class="er-table-wrap" style="margin-bottom:16px;">
+               <table class="er-table">
+                 <thead>
+                   <tr>
+                     <th>Position / Grade</th>
+                     <th>Winner (Adm No)</th>
+                     <th>Team</th>
+                     <th class="num">Points</th>
+                   </tr>
+                 </thead>
+                 <tbody>
+                   ${resList.map(r => {
+                     const p = st.partsById[String(r.participant_id)] || null;
+                     const t = st.teamsById[String(r.team_id || (p && p.team_id))] || null;
+                     return `
+                       <tr>
+                         <td>
+                           <span class="er-badge er-b-blue">${esc(r.position || '—')}</span>
+                           ${r.grade && r.grade !== 'None' ? `<span class="er-badge er-b-purple" style="margin-left:3px;">${esc(r.grade)}</span>` : ''}
+                         </td>
+                         <td style="font-weight:800;">${p ? `${esc(p.name)} (#${esc(getAdmNo(p))})` : esc(t ? t.name : '—')}</td>
+                         <td style="font-weight:700;">${esc(t ? t.name : '—')}</td>
+                         <td class="num" style="font-weight:900;color:#059669;">+${fmtNum(r.points)}</td>
+                       </tr>
+                     `;
+                   }).join('')}
+                 </tbody>
+               </table>
+             </div>`
+        }
+
+        <div style="font-weight:900;font-size:14px;margin-bottom:8px;">
+          👥 Registered Candidates (${regs.length})
+        </div>
+        ${regs.length === 0
+          ? `<div style="padding:12px;border-radius:11px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12.5px;opacity:0.75;">No candidates registered yet.</div>`
+          : `<div class="er-table-wrap">
+               <table class="er-table">
+                 <thead>
+                   <tr><th>Adm No</th><th>Candidate</th><th>Team</th><th>Song / Topic</th></tr>
+                 </thead>
+                 <tbody>
+                   ${regs.map(r => {
+                     const p = st.partsById[String(r.participant_id)] || null;
+                     const t = st.teamsById[String(r.team_id || (p && p.team_id))] || null;
+                     return `
+                       <tr>
+                         <td style="font-family:ui-monospace,monospace;font-weight:800;">#${esc(getAdmNo(p) || '—')}</td>
+                         <td style="font-weight:800;">${p ? esc(p.name) : esc(t ? t.name : '—')}</td>
+                         <td>${esc(t ? t.name : '—')}</td>
+                         <td style="font-size:12px;">${esc(r.item_title || '—')}</td>
+                       </tr>
+                     `;
+                   }).join('')}
+                 </tbody>
+               </table>
+             </div>`
+        }
+      </div>
+    `;
+    document.body.appendChild(wrap);
+    wrap.addEventListener('click', e => { if (e.target === wrap) wrap.remove(); });
+    document.getElementById('erModClose').onclick = () => wrap.remove();
+  }
+
+  // =========================================================
+  // 9. PDF & EXCEL EXPORTS
+  // =========================================================
+  function exportMatrixPDF(filtered) {
+    if (!filtered.length) { notify('No programs in current filter to export.', true); return; }
+    const f = st.fest || {};
+    const festName = isSports ? (f.sports_name || f.name || 'Sports Meet') : (f.name || 'Arts Fest');
+    const accent = isSports ? '#065f46' : '#312e81';
+    const w = window.open('', '_blank');
+    if (!w) { notify('Please allow pop-ups to print/save PDF.', true); return; }
+
+    w.document.write(`
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="UTF-8" />
+        <title>${esc(festName)} — ${activeWing} Entered Results &amp; Program Status</title>
+        <style>
+          @page { size: A4 landscape; margin: 10mm; }
+          body { font-family: system-ui, sans-serif; color: #0f172a; margin: 0; }
+          h1 { margin: 0 0 4px; font-size: 18px; color: ${accent}; text-align: center; text-transform: uppercase; }
+          p { margin: 0 0 12px; font-size: 11px; color: #475569; text-align: center; }
+          table { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+          th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; }
+          th { background: #f1f5f9; font-size: 9.5px; text-transform: uppercase; }
+          td.num, th.num { text-align: center; }
+        </style>
+      </head>
+      <body>
+        <h1>${esc(festName)} — ${activeWing} Entered Results &amp; Status Matrix</h1>
+        <p>Generated ${new Date().toLocaleString('en-IN')} • Showing ${filtered.length} programs</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Code</th>
+              <th>Program</th>
+              <th>Category</th>
+              <th>Schedule Status</th>
+              <th>Result Status</th>
+              <th>2nd Check</th>
+              <th>Published Date &amp; Time</th>
+              ${st.teams.map(t => `<th class="num">${esc(t.code || t.name)}</th>`).join('')}
+            </tr>
+          </thead>
+          <tbody>
+            ${filtered.map(r => `
+              <tr>
+                <td>${esc(r.item.item_code || '—')}</td>
+                <td><strong>${esc(r.item.name)}</strong></td>
+                <td>${esc(r.cat ? r.cat.name : '—')}</td>
+                <td>${esc(r.schedStatus === 'not_scheduled' ? 'Not Scheduled' : r.schedStatus)}${r.sched && r.sched.stage ? ' (' + esc(r.sched.stage) + ')' : ''}</td>
+                <td>${esc(r.resStatus.toUpperCase())}</td>
+                <td class="num">${r.dbl ? 'Yes' : 'No'}</td>
+                <td>${esc(fmtDateTime(r.pubAt))}</td>
+                ${st.teams.map(t => `<td class="num">${fmtNum(r.teamPts[String(t.id)] || 0)}</td>`).join('')}
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+        <script>window.onload=function(){setTimeout(function(){window.print();},300);}<\/script>
+      </body>
+      </html>
+    `);
+    w.document.close();
+  }
+
+  async function exportMatrixExcel(filtered) {
+    if (!filtered.length) { notify('No programs in current filter to export.', true); return; }
+    try {
+      const XLSX = await ensureSheetJS();
+      const rows = filtered.map((r, i) => {
+        const obj = {
+          'Sl.No': i + 1,
+          'Code': r.item.item_code || '',
+          'Program': r.item.name,
+          'Category': r.cat ? r.cat.name : '',
+          'Type': r.itemType,
+          'Stage/Non-Stage': r.stageType,
+          'Schedule Status': r.schedStatus === 'not_scheduled' ? 'Not Scheduled' : r.schedStatus,
+          'Stage / Time': r.sched ? [r.sched.stage, r.sched.date, r.sched.time].filter(Boolean).join(' • ') : '',
+          'Result Status': r.resStatus.toUpperCase(),
+          'Results Entered': r.resList.length,
+          '2nd Check': r.dbl ? 'Yes' : 'No',
+          'Locked': r.locked ? 'Yes' : 'No',
+          'Published Date & Time': r.pubAt ? fmtDateTime(r.pubAt) : 'Not published'
+        };
+        st.teams.forEach(t => {
+          obj[t.code || t.name] = r.teamPts[String(t.id)] || 0;
+        });
+        return obj;
+      });
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.json_to_sheet(rows);
+      XLSX.utils.book_append_sheet(wb, ws, `${activeWing}_Entered_Results`);
+      XLSX.writeFile(wb, `${activeWing}_Entered_Results_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      notify('✅ Excel downloaded!');
+    } catch (err) {
+      notify('Excel error: ' + err.message, true);
+    }
+  }
+
+  // =========================================================
+  // 10. MAIN RENDERER FOR "Entered Results" PAGE
+  // =========================================================
+  function renderEnteredResultsView() {
+    const sec = ensureEnteredResultsSection();
+    if (!sec) return;
+
+    const { standings, counts, filtered } = computeMatrixModel();
+
+    sec.innerHTML = `
+      <div class="er-panel">
+        <div class="er-head">
+          <div>
+            <h2 class="er-title">📋 ${wingIcon} ${activeWing} Entered Results &amp; Master Program Matrix</h2>
+            <p class="er-sub">
+              Track &amp; update every program's <strong>Schedule Status</strong> (Upcoming / Ongoing / Completed), <strong>Result Status</strong> (Not Entered / Draft / CP / Published), <strong>2nd Check</strong>, <strong>Lock</strong>, and live Team Points.
+            </p>
+          </div>
+          <div class="er-actions">
+            <button type="button" class="er-btn pdf" id="erExpPdfBtn">📄 PDF</button>
+            <button type="button" class="er-btn excel" id="erExpXlsBtn">📊 Excel</button>
+            <button type="button" class="er-btn primary" id="erSyncBtn">🔄 Sync Matrix</button>
+          </div>
+        </div>
+
+        <!-- Team Points KPI Strip -->
+        <div class="er-team-grid">
+          ${standings.map((s, idx) => `
+            <div class="er-team-card">
+              <div class="er-team-top">
+                <div class="er-team-name">#${idx + 1} ${esc(s.team.name)}</div>
+                <span class="er-badge er-b-green">P: ${fmtNum(s.p)}</span>
+              </div>
+              <div class="er-team-stats">
+                <span style="color:#0284c7;">+CP: ${fmtNum(s.cp)}</span>
+                <span style="color:#d97706;">+Draft: ${fmtNum(s.draft)}</span>
+                <span style="color:#4f46e5;">Entered: ${fmtNum(s.entered)}</span>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+
+        <!-- Clickable Result & Schedule Status Filter Pills -->
+        <div class="er-pills-wrap">
+          <div class="er-pills-row">
+            <span class="er-pills-lbl">Results:</span>
+            <button type="button" class="er-pill ${ui.resultFilter === 'all' ? 'active' : ''}" data-er-rf="all">🎯 Total (${counts.total})</button>
+            <button type="button" class="er-pill ${ui.resultFilter === 'not_entered' ? 'active' : ''}" data-er-rf="not_entered">📋 Not Entered (${counts.not_entered})</button>
+            <button type="button" class="er-pill ${ui.resultFilter === 'entering' ? 'active' : ''}" data-er-rf="entering">✍️ Entering / Draft (${counts.entering})</button>
+            <button type="button" class="er-pill ${ui.resultFilter === 'entered' ? 'active' : ''}" data-er-rf="entered">📥 Entered (${counts.entered})</button>
+            <button type="button" class="er-pill ${ui.resultFilter === 'checked' ? 'active' : ''}" data-er-rf="checked">✅ CP (${counts.checked})</button>
+            <button type="button" class="er-pill ${ui.resultFilter === 'published' ? 'active' : ''}" data-er-rf="published">🚀 Published (${counts.published})</button>
+            <button type="button" class="er-pill ${ui.resultFilter === 'double' ? 'active' : ''}" data-er-rf="double">✔️ 2nd Check (${counts.double})</button>
+            <button type="button" class="er-pill ${ui.resultFilter === 'locked' ? 'active' : ''}" data-er-rf="locked">🔒 Locked (${counts.locked})</button>
+          </div>
+          <div class="er-pills-row">
+            <span class="er-pills-lbl">Schedule:</span>
+            <button type="button" class="er-pill ${ui.scheduleFilter === 'all' ? 'active' : ''}" data-er-sf="all">📅 All Schedules</button>
+            <button type="button" class="er-pill ${ui.scheduleFilter === 'Ongoing' ? 'active' : ''}" data-er-sf="Ongoing">🔴 Ongoing (${counts.sc_ongoing})</button>
+            <button type="button" class="er-pill ${ui.scheduleFilter === 'Upcoming' ? 'active' : ''}" data-er-sf="Upcoming">📅 Upcoming (${counts.sc_upcoming})</button>
+            <button type="button" class="er-pill ${ui.scheduleFilter === 'Completed' ? 'active' : ''}" data-er-sf="Completed">✅ Completed (${counts.sc_completed})</button>
+            <button type="button" class="er-pill ${ui.scheduleFilter === 'not_scheduled' ? 'active' : ''}" data-er-sf="not_scheduled">⚪ Not Scheduled (${counts.sc_none})</button>
+          </div>
+        </div>
+
+        <!-- Search & Dropdown Filters -->
+        <div class="er-filters">
+          <input id="erSearchInp" class="er-inp" type="text" value="${esc(ui.search)}"
+            placeholder="🔍 Search code, program name, category, stage..." />
+          <select id="erCatSel" class="er-sel">
+            <option value="">All Categories</option>
+            ${st.categories.map(c => `<option value="${esc(c.id)}" ${ui.cat === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+          </select>
+          <select id="erTypeSel" class="er-sel">
+            <option value="">All Types</option>
+            <option value="Individual" ${ui.type === 'Individual' ? 'selected' : ''}>Individual</option>
+            <option value="Group" ${ui.type === 'Group' ? 'selected' : ''}>Group</option>
+            <option value="General" ${ui.type === 'General' ? 'selected' : ''}>General</option>
+            <option value="Kulliyya" ${ui.type === 'Kulliyya' ? 'selected' : ''}>Kulliyya</option>
+          </select>
+          ${!isSports ? `
+            <select id="erStageTypeSel" class="er-sel">
+              <option value="">Stage &amp; Non-Stage</option>
+              <option value="Stage" ${ui.stageType === 'Stage' ? 'selected' : ''}>🎭 Stage</option>
+              <option value="Non-Stage" ${ui.stageType === 'Non-Stage' ? 'selected' : ''}>✍️ Non-Stage</option>
+            </select>
+          ` : ''}
+          <select id="erResFilterSel" class="er-sel">
+            <option value="all" ${ui.resultFilter === 'all' ? 'selected' : ''}>All Result Status</option>
+            <option value="not_entered" ${ui.resultFilter === 'not_entered' ? 'selected' : ''}>📋 Not Entered</option>
+            <option value="entering" ${ui.resultFilter === 'entering' ? 'selected' : ''}>✍️ Entering... (Draft)</option>
+            <option value="entered" ${ui.resultFilter === 'entered' ? 'selected' : ''}>📥 Entered (Has Results)</option>
+            <option value="checked" ${ui.resultFilter === 'checked' ? 'selected' : ''}>✅ Checked to Publish (CP)</option>
+            <option value="published" ${ui.resultFilter === 'published' ? 'selected' : ''}>🚀 Published (P)</option>
+            <option value="double" ${ui.resultFilter === 'double' ? 'selected' : ''}>✔️ 2nd Check Done</option>
+            <option value="locked" ${ui.resultFilter === 'locked' ? 'selected' : ''}>🔒 Locked</option>
+          </select>
+          <select id="erSchedFilterSel" class="er-sel">
+            <option value="all" ${ui.scheduleFilter === 'all' ? 'selected' : ''}>All Schedules</option>
+            <option value="Ongoing" ${ui.scheduleFilter === 'Ongoing' ? 'selected' : ''}>🔴 Ongoing</option>
+            <option value="Upcoming" ${ui.scheduleFilter === 'Upcoming' ? 'selected' : ''}>📅 Upcoming</option>
+            <option value="Completed" ${ui.scheduleFilter === 'Completed' ? 'selected' : ''}>✅ Completed</option>
+            <option value="not_scheduled" ${ui.scheduleFilter === 'not_scheduled' ? 'selected' : ''}>⚪ Not Scheduled</option>
+          </select>
+        </div>
+
+        <!-- Master Matrix Table -->
+        <div class="er-table-wrap">
+          <table class="er-table">
+            <thead>
+              <tr>
+                <th>Code</th>
+                <th>Program &amp; Category</th>
+                <th>Schedule Status</th>
+                <th>Result Status (P / CP)</th>
+                <th>Published Date &amp; Time</th>
+                ${st.teams.map(t => `<th class="num" title="${esc(t.name)}">${esc(t.code || t.name.slice(0, 4).toUpperCase())}</th>`).join('')}
+              </tr>
+            </thead>
+            <tbody>
+              ${filtered.length === 0
+                ? `<tr><td colspan="${5 + st.teams.length}" style="text-align:center;padding:30px;opacity:0.72;">
+                     No ${activeWing} programs match the selected filters.
+                   </td></tr>`
+                : filtered.map(r => {
+                    const scCls = r.schedStatus === 'Ongoing' ? 'sc-ongoing'
+                      : (r.schedStatus === 'Completed' ? 'sc-completed'
+                      : (r.schedStatus === 'Upcoming' ? 'sc-upcoming' : ''));
+                    const rsCls = r.resStatus === 'published' ? 'st-published'
+                      : (r.resStatus === 'checked' ? 'st-checked'
+                      : (r.resStatus === 'entering' ? 'st-entering' : ''));
+                    const schedMeta = r.sched
+                      ? [r.sched.stage, r.sched.date, r.sched.time].filter(Boolean).join(' • ')
+                      : 'No schedule set';
+
+                    return `
+                      <tr>
+                        <td><span class="er-code-box">${esc(r.item.item_code || '—')}</span></td>
+                        <td>
+                          <button type="button" class="er-prog-link" data-er-inspect="${esc(r.item.id)}">${esc(r.item.name)}</button>
+                          <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;">
+                            ${r.cat ? `<span class="er-badge er-b-slate">${esc(r.cat.name)}</span>` : ''}
+                            <span class="er-badge er-b-purple">${esc(r.itemType)}</span>
+                            ${!isSports ? `<span class="er-badge ${r.stageType === 'Non-Stage' ? 'er-b-amber' : 'er-b-blue'}">${r.stageType === 'Non-Stage' ? '✍️ Non-Stage' : '🎭 Stage'}</span>` : ''}
+                            ${r.resList.length > 0 ? `<span class="er-badge er-b-green">🏆 ${r.resList.length} Result${r.resList.length > 1 ? 's' : ''}</span>` : ''}
+                          </div>
+                        </td>
+                        <td>
+                          <div style="display:flex;align-items:center;gap:5px;">
+                            <select class="er-inline-sel ${scCls}" data-er-sc-sel="${esc(r.item.id)}">
+                              <option value="not_scheduled" ${r.schedStatus === 'not_scheduled' ? 'selected' : ''}>⚪ Not Scheduled</option>
+                              <option value="Upcoming" ${r.schedStatus === 'Upcoming' ? 'selected' : ''}>📅 Upcoming</option>
+                              <option value="Ongoing" ${r.schedStatus === 'Ongoing' ? 'selected' : ''}>🔴 Ongoing</option>
+                              <option value="Completed" ${r.schedStatus === 'Completed' ? 'selected' : ''}>✅ Completed</option>
+                            </select>
+                            <button type="button" class="er-btn mini" data-er-sc-edit="${esc(r.item.id)}" title="Edit Stage, Date & Time">✏️</button>
+                          </div>
+                          <div style="font-size:11px;opacity:0.7;margin-top:4px;">${esc(schedMeta)}</div>
+                        </td>
+                        <td>
+                          <div style="display:flex;flex-direction:column;gap:5px;align-items:flex-start;">
+                            <select class="er-inline-sel ${rsCls}" data-er-rs-sel="${esc(r.item.id)}" ${r.locked ? 'disabled' : ''}>
+                              <option value="not_entered" ${r.resStatus === 'not_entered' ? 'selected' : ''}>📋 Not Entered</option>
+                              <option value="entering" ${r.resStatus === 'entering' ? 'selected' : ''}>✍️ Entering... (Draft)</option>
+                              <option value="checked" ${r.resStatus === 'checked' ? 'selected' : ''}>✅ Checked to Publish</option>
+                              <option value="published" ${r.resStatus === 'published' ? 'selected' : ''}>🚀 Published</option>
+                            </select>
+                            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                              <button type="button" class="er-btn mini ${r.dbl ? 'checked-on' : ''}" data-er-dbl="${esc(r.item.id)}">
+                                ${r.dbl ? '✅ 2nd Check ✓' : '✅ 2nd Check'}
+                              </button>
+                              <button type="button" class="er-btn mini ${r.locked ? 'locked-on' : ''}" data-er-lock="${esc(r.item.id)}">
+                                ${r.locked ? '🔒 Locked' : '🔓 Lock'}
+                              </button>
+                            </div>
+                          </div>
+                        </td>
+                        <td style="font-size:11.5px;white-space:nowrap;opacity:0.82;">
+                          ${r.resStatus === 'published'
+                            ? `<span class="er-badge er-b-green">🕒 ${esc(fmtDateTime(r.pubAt))}</span>`
+                            : `<span style="opacity:0.65;">Not published</span>`
+                          }
+                        </td>
+                        ${st.teams.map(t => {
+                          const pts = r.teamPts[String(t.id)] || 0;
+                          return `<td class="num" style="font-weight:${pts > 0 ? '900' : '600'};color:${pts > 0 ? '#059669' : '#94a3b8'};">${fmtNum(pts)}</td>`;
+                        }).join('')}
+                      </tr>
+                    `;
+                  }).join('')
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    // Bind Controls
+    const sInp = sec.querySelector('#erSearchInp');
+    if (sInp) {
+      sInp.oninput = e => {
+        ui.search = e.target.value;
+        renderEnteredResultsView();
+        const fresh = sec.querySelector('#erSearchInp');
+        if (fresh) { fresh.focus(); fresh.setSelectionRange(fresh.value.length, fresh.value.length); }
+      };
+    }
+
+    sec.querySelector('#erCatSel')?.addEventListener('change', e => { ui.cat = e.target.value; renderEnteredResultsView(); });
+    sec.querySelector('#erTypeSel')?.addEventListener('change', e => { ui.type = e.target.value; renderEnteredResultsView(); });
+    sec.querySelector('#erStageTypeSel')?.addEventListener('change', e => { ui.stageType = e.target.value; renderEnteredResultsView(); });
+    sec.querySelector('#erResFilterSel')?.addEventListener('change', e => { ui.resultFilter = e.target.value; renderEnteredResultsView(); });
+    sec.querySelector('#erSchedFilterSel')?.addEventListener('change', e => { ui.scheduleFilter = e.target.value; renderEnteredResultsView(); });
+
+    sec.querySelectorAll('[data-er-rf]').forEach(b => {
+      b.onclick = () => { ui.resultFilter = b.dataset.erRf; renderEnteredResultsView(); };
+    });
+    sec.querySelectorAll('[data-er-sf]').forEach(b => {
+      b.onclick = () => { ui.scheduleFilter = b.dataset.erSf; renderEnteredResultsView(); };
+    });
+
+    sec.querySelector('#erSyncBtn')?.addEventListener('click', () => loadAllData(false));
+    sec.querySelector('#erExpPdfBtn')?.addEventListener('click', () => exportMatrixPDF(filtered));
+    sec.querySelector('#erExpXlsBtn')?.addEventListener('click', () => exportMatrixExcel(filtered));
+
+    // Inline Row Actions
+    sec.querySelectorAll('[data-er-inspect]').forEach(b => {
+      b.onclick = () => openProgramInspectorModal(b.dataset.erInspect);
+    });
+    sec.querySelectorAll('[data-er-sc-sel]').forEach(sel => {
+      sel.onchange = () => handleScheduleStatusChange(sel.dataset.erScSel, sel.value);
+    });
+    sec.querySelectorAll('[data-er-sc-edit]').forEach(b => {
+      b.onclick = () => openQuickScheduleModal(b.dataset.erScEdit);
+    });
+    sec.querySelectorAll('[data-er-rs-sel]').forEach(sel => {
+      sel.onchange = () => handleResultStatusChange(sel.dataset.erRsSel, sel.value);
+    });
+    sec.querySelectorAll('[data-er-dbl]').forEach(b => {
+      b.onclick = () => handleToggle2ndCheck(b.dataset.erDbl);
+    });
+    sec.querySelectorAll('[data-er-lock]').forEach(b => {
+      b.onclick = () => handleToggleLock(b.dataset.erLock);
+    });
+  }
+
+  // =========================================================
+  // 11. BOOTSTRAP & SIDEBAR INTEROPERABILITY
+  // =========================================================
+  function boot() {
+    injectStyles();
+    ensureEnteredResultsSection();
+    ensureEnteredResultsSidebarButton();
+    hideLegacyMatrixInItemsTab();
+    loadAllData(true);
+
+    setTimeout(() => {
+      ensureEnteredResultsSidebarButton();
+      hideLegacyMatrixInItemsTab();
+    }, 550);
+    setTimeout(() => {
+      ensureEnteredResultsSidebarButton();
+      hideLegacyMatrixInItemsTab();
+    }, 1400);
+
+    // Close Entered Results tab cleanly whenever ANY OTHER admin menu button is clicked
+    document.addEventListener('click', e => {
+      const btn = e.target && e.target.closest('button');
+      if (!btn || btn.id === 'erAdminNavBtn') return;
+      if (btn.closest('#section-entered-results') || btn.closest('#erModalWrap')) return;
+
+      const inSidebar = Boolean(btn.closest('aside, nav, [id*="sidebar" i], [class*="sidebar" i]'));
+      const isNavLike = inSidebar ||
+        /^(1\.|2\.|3\.|4\.|5\.|6\.|7\.|8\.|⚖️|📊)/i.test((btn.textContent || '').trim()) ||
+        (btn.getAttribute('onclick') || '').includes('showSection');
+
+      if (isNavLike && st.isActiveTab) {
+        closeEnteredResultsTab();
+      }
+    }, true);
+
+    // Keep legacy matrix hidden in 4. Items and keep sidebar button mounted if sidebar re-renders
+    let obsTimer = null;
+    const obs = new MutationObserver(() => {
+      clearTimeout(obsTimer);
+      obsTimer = setTimeout(() => {
+        hideLegacyMatrixInItemsTab();
+        if (!document.getElementById('erAdminNavBtn')) {
+          ensureEnteredResultsSidebarButton();
+        }
+      }, 150);
+    });
+    if (document.body) obs.observe(document.body, { childList: true, subtree: true });
+
+    if (typeof db !== 'undefined' && db.auth) {
+      db.auth.onAuthStateChange((_e, session) => {
+        if (session) {
+          setTimeout(() => {
+            ensureEnteredResultsSidebarButton();
+            hideLegacyMatrixInItemsTab();
+            loadAllData(true);
+          }, 450);
+        }
+      });
+    }
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
