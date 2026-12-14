@@ -1,0 +1,2091 @@
+// team-program-reg.js - Upgraded Team Portal Program Registration Studio
+// Features:
+// 1) Auto-syncs new programs uploaded in Admin Panel (Realtime + Live Poll)
+// 2) Exact Admission No. input slots per program (based on max_per_team) + Instant Student Name & Photo preview
+// 3) Live Auto-Updating Student Program Count Tracker (Stg / NS / Tot cards with Photos & Red/Green status)
+// 4) Strict Alert Popups for Wrong Team, Wrong Category, Category Program Limit Reached & Duplicate Entry
+// 5) Full Program-Wise & Student-Wise Team Registration Exports: PDF/Print, Excel (.xlsx), Email & WhatsApp
+(function () {
+  const path = window.location.pathname.toLowerCase();
+  if (!path.includes('team') || path.includes('admin')) return;
+  if (window.__tprModuleLoaded) return;
+  window.__tprModuleLoaded = true;
+
+  const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
+  const isSports = activeWing === 'Sports';
+  const wingIcon = isSports ? '⚽' : '🎨';
+
+  const st = {
+    fest: null,
+    teams: [],
+    activeTeam: null,
+    categories: [],
+    items: [],
+    allParticipants: [],
+    teamParticipants: [],
+    registrations: [],
+    teamsById: {},
+    catsById: {},
+    itemsById: {},
+    allPartsById: {},
+    regsByItemId: {},
+    regsByPartId: {},
+    approvedItemIds: new Set(),
+    loading: false,
+    loaded: false,
+    realtimeBound: false
+  };
+
+  const ui = {
+    progSearch: '',
+    progCat: '',
+    progStage: '',
+    progFill: 'all', // all | open | filled | empty
+    stuSearch: '',
+    stuCat: '',
+    stuStatus: 'all', // all | incomplete | complete | maxed
+    mobilePane: 'programs' // programs | students
+  };
+
+  let slotDraftText = {}; // key: `${itemId}__${slotIdx}` -> typed Adm No.
+
+  function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, m => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[m]));
+  }
+
+  function notify(msg, isError = false) {
+    if (typeof showToast === 'function') showToast(msg, isError);
+    else if (isError) console.warn(msg);
+  }
+
+  function normCompact(v) {
+    return String(v ?? '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9\u0D00-\u0D7F]+/g, '');
+  }
+
+  function getAdmNo(p) {
+    return String((p && (p.admission_no || p.chest_no)) || '').trim();
+  }
+
+  function compareAdm(a, b) {
+    const ra = getAdmNo(a);
+    const rb = getAdmNo(b);
+    const na = parseInt((ra.match(/\d+/) || ['999999999'])[0], 10);
+    const nb = parseInt((rb.match(/\d+/) || ['999999999'])[0], 10);
+    return na - nb || ra.localeCompare(rb) || String(a.name || '').localeCompare(String(b.name || ''));
+  }
+
+  function getStudentClass(p) {
+    if (!p) return '';
+    return String(p.class_name || p.student_class || p.class || p.std || p.division || '').trim();
+  }
+
+  function getStudentPhoto(p) {
+    if (!p) return '';
+    return String(p.photo_url || p.photo || p.avatar_url || '').trim();
+  }
+
+  function getItemType(item) {
+    if (!item) return 'Individual';
+    return String(
+      item.type || item.item_type || item.program_type || item.event_type || item.kind || 'Individual'
+    ).trim() || 'Individual';
+  }
+
+  function isOpenCategoryItem(item) {
+    const t = getItemType(item).toLowerCase();
+    return t === 'general' || t === 'kulliyya';
+  }
+
+  function getItemSlots(item) {
+    if (!item) return 1;
+    const raw = item.max_per_team ?? item.max_entries ?? item.max_participants ?? item.max_limit ?? 1;
+    const n = parseInt(raw, 10);
+    return Number.isFinite(n) && n >= 1 ? Math.min(25, n) : 1;
+  }
+
+  function getCatLimits(cat) {
+    return {
+      minStage: Math.max(0, Number(cat?.min_stage) || 0),
+      maxStage: Math.max(1, Number(cat?.max_stage ?? 5)),
+      minNonStage: Math.max(0, Number(cat?.min_non_stage) || 0),
+      maxNonStage: Math.max(1, Number(cat?.max_non_stage ?? 5)),
+      minSports: Math.max(0, Number(cat?.min_sports) || 0),
+      maxSports: Math.max(1, Number(cat?.max_sports ?? 3)),
+      maxTotal: Math.max(0, Number(cat?.max_total) || 0)
+    };
+  }
+
+  function getFestBrandInfo() {
+    if (typeof window.getFestBranding === 'function') {
+      try {
+        const b = window.getFestBranding(activeWing);
+        if (b && b.name) return b;
+      } catch (_) {}
+    }
+    const f = st.fest || {};
+    return {
+      name: isSports ? (f.sports_name || f.name || 'Sports Meet') : (f.name || 'Arts Fest'),
+      venue: isSports ? (f.sports_venue || f.venue || '') : (f.venue || ''),
+      year: isSports ? (f.sports_year || f.year || '') : (f.year || ''),
+      logo: isSports ? (f.sports_logo || '') : (f.arts_logo || '')
+    };
+  }
+
+  async function ensureSheetJS() {
+    if (window.XLSX) return window.XLSX;
+    await new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+      s.onload = resolve;
+      s.onerror = () => reject(new Error('Could not load Excel library.'));
+      document.head.appendChild(s);
+    });
+    return window.XLSX;
+  }
+
+  function isLoginScreenVisible() {
+    const pwd = document.querySelector('input[type="password"]');
+    return Boolean(pwd && pwd.offsetParent !== null);
+  }
+
+  // =========================================================
+  // 1. NETWORK HELPER & ACCESS LOCK CHECKER
+  // =========================================================
+  const prevFetch = window.fetch.bind(window);
+
+  async function restGet(endpoint) {
+    const baseUrl = typeof SUPABASE_URL !== 'undefined' ? SUPABASE_URL : (window.db && window.db.supabaseUrl);
+    const apiKey = typeof SUPABASE_KEY !== 'undefined' ? SUPABASE_KEY : (window.db && window.db.supabaseKey);
+    if (!baseUrl || !apiKey) return [];
+    try {
+      const res = await prevFetch(`${baseUrl}/rest/v1/${endpoint}`, {
+        headers: { apikey: apiKey, Authorization: 'Bearer ' + apiKey }
+      });
+      return res.ok ? res.json() : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function isProgramRegistrationLocked(item) {
+    if (!item || !st.activeTeam) return false;
+    const itemIdStr = String(item.id);
+
+    // Explicitly approved specific item overrides team lock
+    if (st.approvedItemIds.has(itemIdStr)) return false;
+
+    const t = st.activeTeam;
+    if (t.is_locked === true || t.reg_locked === true) return true;
+
+    const approvedArr = t.approved_items || t.approved_item_ids || t.allowed_items;
+    if (Array.isArray(approvedArr) && approvedArr.map(String).includes(itemIdStr)) {
+      return false;
+    }
+
+    if (isSports) {
+      if (t.sports_reg_open === false || t.sports_open === false || t.allow_sports === false) return true;
+      return false;
+    }
+
+    const isNonStage = item.stage_type === 'Non-Stage';
+    if (isNonStage) {
+      if (t.non_stage_reg_open === false || t.non_stage_open === false || t.allow_non_stage === false || t.nonstage_open === false) {
+        return true;
+      }
+    } else {
+      if (t.stage_reg_open === false || t.stage_open === false || t.allow_stage === false) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // =========================================================
+  // 2. STYLES — CLEAN, SOOTHING 2-COLUMN REGISTRATION STUDIO
+  // =========================================================
+  function injectStyles() {
+    let style = document.getElementById('tprStudioStyles');
+    if (!style) {
+      style = document.createElement('style');
+      style.id = 'tprStudioStyles';
+      style.textContent = `
+        [data-tpr-legacy-hidden="1"] {
+          display: none !important;
+        }
+
+        #tprStudioRoot {
+          font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+          margin: 14px 0 24px;
+        }
+
+        .tpr-shell {
+          background: rgba(255, 255, 255, 0.98);
+          border: 1.5px solid #e2e8f0;
+          border-radius: 24px;
+          padding: 20px 22px;
+          box-shadow: 0 16px 40px -20px rgba(15, 23, 42, 0.14);
+        }
+        body.fest-dark .tpr-shell {
+          background: rgba(15, 23, 42, 0.96);
+          border-color: #334155;
+          color: #f8fafc;
+        }
+
+        .tpr-head {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: flex-start;
+          justify-content: space-between;
+          gap: 12px;
+          padding-bottom: 14px;
+          margin-bottom: 14px;
+          border-bottom: 1px solid #e2e8f0;
+        }
+        body.fest-dark .tpr-head { border-color: #1e293b; }
+        .tpr-title {
+          margin: 0;
+          font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+          font-size: 20px;
+          font-weight: 900;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .tpr-sub {
+          margin: 3px 0 0;
+          font-size: 12.5px;
+          opacity: 0.75;
+          font-weight: 500;
+        }
+
+        /* Export & Action Buttons */
+        .tpr-actions {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 7px;
+          align-items: center;
+        }
+        html body button.tpr-btn[type="button"],
+        html body button.tpr-btn[type="submit"] {
+          border: 1px solid #cbd5e1 !important;
+          background-color: #ffffff !important;
+          color: #0f172a !important;
+          -webkit-text-fill-color: #0f172a !important;
+          padding: 7.5px 12px;
+          border-radius: 11px;
+          font-size: 12px;
+          font-weight: 800;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 5px;
+          white-space: nowrap;
+          transition: all 0.14s ease;
+        }
+        body.fest-dark button.tpr-btn[type="button"] {
+          background-color: #1e293b !important;
+          border-color: #475569 !important;
+          color: #f8fafc !important;
+          -webkit-text-fill-color: #f8fafc !important;
+        }
+        html body button.tpr-btn.primary[type="button"] {
+          border: none !important;
+          background-color: #4f46e5 !important;
+          background-image: linear-gradient(135deg, #4f46e5, #6d28d9) !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+        }
+        html body[data-fest-wing="Sports"] button.tpr-btn.primary[type="button"] {
+          background-color: #059669 !important;
+          background-image: linear-gradient(135deg, #059669, #0d9488) !important;
+        }
+        html body button.tpr-btn.pdf[type="button"] {
+          border: none !important;
+          background-color: #e11d48 !important;
+          background-image: linear-gradient(135deg, #e11d48, #be123c) !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+        }
+        html body button.tpr-btn.excel[type="button"] {
+          border: none !important;
+          background-color: #059669 !important;
+          background-image: linear-gradient(135deg, #059669, #047857) !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+        }
+        html body button.tpr-btn.email[type="button"] {
+          border: none !important;
+          background-color: #0284c7 !important;
+          background-image: linear-gradient(135deg, #0284c7, #0369a1) !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+        }
+        html body button.tpr-btn.wa[type="button"] {
+          border: none !important;
+          background-color: #16a34a !important;
+          background-image: linear-gradient(135deg, #16a34a, #15803d) !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+        }
+        html body button.tpr-btn.danger[type="button"] {
+          border: 1px solid #fecdd3 !important;
+          background-color: #fff1f2 !important;
+          color: #be123c !important;
+          -webkit-text-fill-color: #be123c !important;
+        }
+        html body button.tpr-btn.mini[type="button"] {
+          padding: 4px 9px;
+          font-size: 11px;
+          border-radius: 8px;
+        }
+        html body button.tpr-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+        /* Mobile Switcher */
+        .tpr-mob-switch {
+          display: none;
+          gap: 8px;
+          margin-bottom: 12px;
+        }
+        @media (max-width: 980px) {
+          .tpr-mob-switch { display: flex; }
+        }
+
+        /* 2-Column Workspace: Left = Programs & Admission No. Slots | Right = Live Student Status Cards */
+        .tpr-workspace {
+          display: grid;
+          grid-template-columns: minmax(0, 1.85fr) minmax(300px, 360px);
+          gap: 18px;
+          align-items: start;
+        }
+        @media (max-width: 980px) {
+          .tpr-workspace { grid-template-columns: 1fr; }
+          .tpr-pane-hidden-mob { display: none !important; }
+        }
+
+        /* Filters */
+        .tpr-filter-bar {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+          margin-bottom: 14px;
+          padding: 11px 12px;
+          border-radius: 15px;
+          background: #f8fafc;
+          border: 1px solid #e2e8f0;
+        }
+        body.fest-dark .tpr-filter-bar { background: rgba(30, 41, 59, 0.55); border-color: #334155; }
+        .tpr-inp, .tpr-sel {
+          border: 1.5px solid #cbd5e1 !important;
+          border-radius: 10px !important;
+          padding: 7.5px 10px !important;
+          font-size: 12.5px !important;
+          font-weight: 700 !important;
+          background: #ffffff !important;
+          color: #0f172a !important;
+          outline: none;
+          box-sizing: border-box;
+          font-family: inherit;
+        }
+        .tpr-filter-bar .tpr-inp { flex: 1.8 1 180px; min-width: 150px; }
+        .tpr-filter-bar .tpr-sel { flex: 1 1 120px; min-width: 115px; }
+        body.fest-dark .tpr-inp, body.fest-dark .tpr-sel {
+          background: #0f172a !important;
+          border-color: #475569 !important;
+          color: #f8fafc !important;
+        }
+
+        /* Program Cards Grid */
+        .tpr-prog-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+          gap: 13px;
+        }
+        @media (max-width: 520px) {
+          .tpr-prog-grid { grid-template-columns: 1fr; }
+        }
+        .tpr-prog-card {
+          border: 1.5px solid #e2e8f0;
+          border-radius: 18px;
+          background: #ffffff;
+          overflow: hidden;
+          transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .tpr-prog-card.full { border-color: #86efac; }
+        .tpr-prog-card.locked { border-color: #fecdd3; background: #fffafa; }
+        body.fest-dark .tpr-prog-card { background: #0f172a; border-color: #334155; }
+
+        .tpr-prog-head {
+          padding: 12px 14px;
+          background: #f8fafc;
+          border-bottom: 1px solid #e2e8f0;
+          display: flex;
+          justify-content: space-between;
+          align-items: flex-start;
+          gap: 8px;
+        }
+        .tpr-prog-card.full .tpr-prog-head { background: #f0fdf4; border-color: #bbf7d0; }
+        body.fest-dark .tpr-prog-head { background: rgba(30, 41, 59, 0.72) !important; border-color: #334155 !important; }
+
+        .tpr-prog-name {
+          font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+          font-size: 14.5px;
+          font-weight: 900;
+          line-height: 1.25;
+          margin-top: 4px;
+        }
+
+        .tpr-slots-body {
+          padding: 11px 13px 13px;
+          display: flex;
+          flex-direction: column;
+          gap: 9px;
+        }
+
+        /* Slot Box (Filled vs Empty Input) */
+        .tpr-slot {
+          padding: 9px 10px;
+          border-radius: 13px;
+          border: 1.5px solid #e2e8f0;
+          background: #f8fafc;
+        }
+        .tpr-slot.filled {
+          border-color: #86efac;
+          background: #f0fdf4;
+        }
+        body.fest-dark .tpr-slot { background: #1e293b; border-color: #334155; }
+        body.fest-dark .tpr-slot.filled { background: rgba(22, 163, 74, 0.16); border-color: #22c55e; }
+
+        .tpr-slot-row {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .tpr-slot-tag {
+          font-size: 10px;
+          font-weight: 900;
+          text-transform: uppercase;
+          color: #64748b;
+          min-width: 42px;
+          flex-shrink: 0;
+        }
+        .tpr-slot-inp {
+          flex: 1;
+          min-width: 0;
+          border: 1.5px solid #cbd5e1 !important;
+          border-radius: 9px !important;
+          padding: 6.5px 9px !important;
+          font-size: 12.5px !important;
+          font-weight: 800 !important;
+          background: #ffffff !important;
+          color: #0f172a !important;
+          outline: none;
+        }
+        .tpr-slot-inp:focus {
+          border-color: #4f46e5 !important;
+          box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.15) !important;
+        }
+        body.fest-dark .tpr-slot-inp {
+          background: #0f172a !important;
+          border-color: #475569 !important;
+          color: #f8fafc !important;
+        }
+
+        .tpr-slot-preview {
+          margin-top: 6px;
+          font-size: 11.5px;
+          font-weight: 800;
+          display: flex;
+          align-items: center;
+          gap: 7px;
+          min-height: 18px;
+        }
+
+        .tpr-avatar {
+          width: 38px;
+          height: 38px;
+          border-radius: 11px;
+          object-fit: cover;
+          border: 1.5px solid #86efac;
+          flex-shrink: 0;
+          background: #ffffff;
+        }
+        .tpr-avatar-sm {
+          width: 30px;
+          height: 30px;
+          border-radius: 9px;
+          object-fit: cover;
+          border: 1.5px solid #cbd5e1;
+          flex-shrink: 0;
+          background: #ffffff;
+        }
+        .tpr-avatar-init {
+          width: 38px;
+          height: 38px;
+          border-radius: 11px;
+          background: #e0e7ff;
+          color: #3730a3;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 12px;
+          font-weight: 900;
+          flex-shrink: 0;
+        }
+        .tpr-avatar-init.sm { width: 30px; height: 30px; border-radius: 9px; font-size: 10.5px; }
+        body.fest-dark .tpr-avatar-init { background: #312e81; color: #e0e7ff; }
+
+        /* Right Panel: Live Student Status Cards (Exact Styled Upgrade of Screenshot!) */
+        .tpr-stu-panel {
+          position: sticky;
+          top: 76px;
+          max-height: calc(100vh - 96px);
+          display: flex;
+          flex-direction: column;
+          border: 1.5px solid #e2e8f0;
+          border-radius: 20px;
+          background: #f8fafc;
+          overflow: hidden;
+        }
+        body.fest-dark .tpr-stu-panel { background: #0f172a; border-color: #334155; }
+        .tpr-stu-panel-head {
+          padding: 13px 14px 10px;
+          background: #ffffff;
+          border-bottom: 1px solid #e2e8f0;
+        }
+        body.fest-dark .tpr-stu-panel-head { background: #1e293b; border-color: #334155; }
+
+        .tpr-stu-list {
+          padding: 11px 12px 14px;
+          overflow-y: auto;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          flex: 1;
+          overscroll-behavior: contain;
+        }
+
+        .tpr-stu-card {
+          padding: 11px 12px;
+          border-radius: 16px;
+          border: 1.5px solid #fca5a5;
+          border-left: 5px solid #dc2626;
+          background: #fff7f7;
+          cursor: pointer;
+          transition: transform 0.12s ease, box-shadow 0.12s ease;
+        }
+        .tpr-stu-card:hover {
+          transform: translateY(-1px);
+          box-shadow: 0 6px 16px -8px rgba(15, 23, 42, 0.22);
+        }
+        .tpr-stu-card.ok {
+          border-color: #86efac;
+          border-left-color: #16a34a;
+          background: #f0fdf4;
+        }
+        .tpr-stu-card.maxed {
+          border-color: #fcd34d;
+          border-left-color: #d97706;
+          background: #fffbeb;
+        }
+        body.fest-dark .tpr-stu-card {
+          background: rgba(153, 27, 27, 0.22);
+          border-color: rgba(248, 113, 113, 0.45);
+          border-left-color: #ef4444;
+        }
+        body.fest-dark .tpr-stu-card.ok {
+          background: rgba(22, 163, 74, 0.18);
+          border-color: rgba(74, 222, 128, 0.45);
+          border-left-color: #22c55e;
+        }
+        body.fest-dark .tpr-stu-card.maxed {
+          background: rgba(217, 119, 6, 0.22);
+          border-color: rgba(251, 191, 36, 0.45);
+          border-left-color: #f59e0b;
+        }
+
+        .tpr-stu-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          margin-bottom: 8px;
+        }
+        .tpr-stu-pills {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+        .tpr-cnt-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 3px 9px;
+          border-radius: 999px;
+          font-size: 11px;
+          font-weight: 800;
+          border: 1px solid #fecaca;
+          background: #fee2e2;
+          color: #b91c1c;
+          white-space: nowrap;
+        }
+        .tpr-cnt-pill.ok { background: #dcfce7; border-color: #86efac; color: #166534; }
+        .tpr-cnt-pill.max { background: #fef3c7; border-color: #f59e0b; color: #92400e; }
+
+        .tpr-badge {
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          padding: 2px 8px;
+          border-radius: 999px;
+          font-size: 10.5px;
+          font-weight: 800;
+          white-space: nowrap;
+        }
+        .tpr-b-blue { background: #dbeafe; color: #1d4ed8; }
+        .tpr-b-green { background: #dcfce7; color: #166534; }
+        .tpr-b-amber { background: #fef3c7; color: #92400e; }
+        .tpr-b-red { background: #fee2e2; color: #b91c1c; }
+        .tpr-b-purple { background: #f3e8ff; color: #6b21a8; }
+        .tpr-b-slate { background: #e2e8f0; color: #334155; }
+        body.fest-dark .tpr-b-slate { background: #1e293b; color: #cbd5e1; }
+
+        /* Alert & Share Modals */
+        .tpr-modal-bg {
+          position: fixed;
+          inset: 0;
+          z-index: 10200;
+          background: rgba(2, 6, 23, 0.78);
+          backdrop-filter: blur(6px);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 16px;
+          font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+        }
+        .tpr-modal-box {
+          background: #ffffff;
+          color: #0f172a;
+          width: 100%;
+          max-width: 580px;
+          max-height: 90vh;
+          display: flex;
+          flex-direction: column;
+          border-radius: 22px;
+          overflow: hidden;
+          box-shadow: 0 28px 68px rgba(0, 0, 0, 0.55);
+          animation: tprPop 0.16s ease-out;
+        }
+        @keyframes tprPop {
+          from { opacity: 0; transform: scale(0.95); }
+          to { opacity: 1; transform: scale(1); }
+        }
+        body.fest-dark .tpr-modal-box { background: #0f172a; color: #f8fafc; border: 1px solid #334155; }
+        .tpr-alert-head {
+          padding: 16px 20px;
+          background: linear-gradient(135deg, #fee2e2, #fff1f2);
+          border-bottom: 1px solid #fecaca;
+          display: flex;
+          align-items: center;
+          gap: 11px;
+        }
+        body.fest-dark .tpr-alert-head { background: rgba(153, 27, 27, 0.35); border-color: #7f1d1d; }
+        .tpr-modal-head {
+          padding: 15px 20px;
+          border-bottom: 1px solid #e2e8f0;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 10px;
+        }
+        body.fest-dark .tpr-modal-head { border-color: #1e293b; }
+        .tpr-modal-body { padding: 16px 20px; overflow-y: auto; flex: 1; }
+        .tpr-modal-foot {
+          padding: 13px 20px;
+          border-top: 1px solid #e2e8f0;
+          background: #f8fafc;
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: flex-end;
+          gap: 8px;
+        }
+        body.fest-dark .tpr-modal-foot { background: #0f172a; border-color: #1e293b; }
+      `;
+    }
+    document.head.appendChild(style);
+  }
+
+  // =========================================================
+  // 3. VALIDATION ALERT MODAL (WRONG TEAM / WRONG CATEGORY / LIMIT REACHED)
+  // =========================================================
+  function showValidationAlert(title, message, detailLines = []) {
+    document.getElementById('tprAlertModal')?.remove();
+    const wrap = document.createElement('div');
+    wrap.id = 'tprAlertModal';
+    wrap.className = 'tpr-modal-bg';
+    wrap.innerHTML = `
+      <div class="tpr-modal-box" style="max-width:460px;">
+        <div class="tpr-alert-head">
+          <div style="font-size:28px;line-height:1;">🚨</div>
+          <div>
+            <h3 style="margin:0;font-size:17px;font-weight:900;color:#b91c1c;">${esc(title)}</h3>
+            <div style="font-size:11.5px;color:#991b1b;font-weight:700;">Registration Blocked</div>
+          </div>
+        </div>
+        <div class="tpr-modal-body">
+          <div style="font-size:13.5px;font-weight:800;line-height:1.5;margin-bottom:${detailLines.length ? '12px' : '0'};">
+            ${esc(message)}
+          </div>
+          ${detailLines.length ? `
+            <div style="padding:11px 13px;border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px;display:flex;flex-direction:column;gap:5px;">
+              ${detailLines.map(l => `<div>${l}</div>`).join('')}
+            </div>
+          ` : ''}
+        </div>
+        <div class="tpr-modal-foot">
+          <button type="button" id="tprAlertOkBtn" class="tpr-btn primary">OK, Got It</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(wrap);
+    const close = () => wrap.remove();
+    wrap.addEventListener('click', e => { if (e.target === wrap) close(); });
+    const okBtn = document.getElementById('tprAlertOkBtn');
+    okBtn.onclick = close;
+    okBtn.focus();
+  }
+
+  // =========================================================
+  // 4. DATA LOADER, TEAM DETECTION & LIVE REALTIME SYNC
+  // =========================================================
+  function detectActiveTeamFromList(teamsList) {
+    if (isLoginScreenVisible()) return null;
+    if (typeof window.fpDetectActiveTeam === 'function') {
+      const hit = window.fpDetectActiveTeam(teamsList);
+      if (hit) return hit;
+    }
+    const id = window.__FP_ACTIVE_TEAM_ID || sessionStorage.getItem('rac_active_team_id');
+    if (id) {
+      const found = teamsList.find(t => String(t.id) === String(id));
+      if (found) return found;
+    }
+    return null;
+  }
+
+  async function loadAllData(silent = false) {
+    if (st.loading || isLoginScreenVisible()) return;
+    st.loading = true;
+    try {
+      const teams = await restGet('teams?select=*&order=name.asc');
+      st.teams = Array.isArray(teams) ? teams : [];
+      st.teamsById = {};
+      st.teams.forEach(t => { st.teamsById[String(t.id)] = t; });
+
+      const activeTeam = detectActiveTeamFromList(st.teams);
+      if (!activeTeam) {
+        st.activeTeam = null;
+        return;
+      }
+      st.activeTeam = activeTeam;
+
+      const [festArr, cats, items, allParts, regs, approvals] = await Promise.all([
+        restGet('fest_settings?select=*&limit=1'),
+        restGet('categories?select=*&order=name.asc'),
+        restGet(`items?select=*&wing=eq.${activeWing}&order=name.asc`),
+        restGet('participants?select=*'),
+        restGet(`registrations?select=*&wing=eq.${activeWing}&team_id=eq.${encodeURIComponent(activeTeam.id)}`),
+        restGet(`team_item_approvals?select=item_id&team_id=eq.${encodeURIComponent(activeTeam.id)}`)
+      ]);
+
+      st.fest = (Array.isArray(festArr) && festArr[0]) || null;
+      st.categories = Array.isArray(cats) ? cats : [];
+      st.items = Array.isArray(items) ? items : [];
+      st.allParticipants = Array.isArray(allParts) ? allParts : [];
+
+      // Fallback if registrations table doesn't store team_id on every row
+      let teamRegs = Array.isArray(regs) ? regs : [];
+      if (teamRegs.length === 0) {
+        const allWingRegs = await restGet(`registrations?select=*&wing=eq.${activeWing}`);
+        const teamPartIdSet = new Set(
+          st.allParticipants.filter(p => String(p.team_id) === String(activeTeam.id)).map(p => String(p.id))
+        );
+        teamRegs = (Array.isArray(allWingRegs) ? allWingRegs : []).filter(r =>
+          String(r.team_id) === String(activeTeam.id) ||
+          (r.participant_id && teamPartIdSet.has(String(r.participant_id)))
+        );
+      }
+      st.registrations = teamRegs;
+
+      st.approvedItemIds = new Set(
+        (Array.isArray(approvals) ? approvals : []).map(a => String(a.item_id))
+      );
+
+      st.catsById = {};
+      st.categories.forEach(c => { st.catsById[String(c.id)] = c; });
+      st.itemsById = {};
+      st.items.forEach(it => { st.itemsById[String(it.id)] = it; });
+
+      st.allPartsById = {};
+      st.allParticipants.forEach(p => { st.allPartsById[String(p.id)] = p; });
+      st.teamParticipants = st.allParticipants
+        .filter(p => String(p.team_id) === String(activeTeam.id))
+        .sort(compareAdm);
+
+      st.regsByItemId = {};
+      st.regsByPartId = {};
+      st.registrations.forEach(r => {
+        if (r.item_id) {
+          const ik = String(r.item_id);
+          if (!st.regsByItemId[ik]) st.regsByItemId[ik] = [];
+          st.regsByItemId[ik].push(r);
+        }
+        if (r.participant_id) {
+          const pk = String(r.participant_id);
+          if (!st.regsByPartId[pk]) st.regsByPartId[pk] = [];
+          st.regsByPartId[pk].push(r);
+        }
+      });
+
+      st.loaded = true;
+      setupRealtimeSync();
+      mountAndRenderStudio();
+    } catch (_) {
+    } finally {
+      st.loading = false;
+    }
+  }
+
+  function setupRealtimeSync() {
+    if (st.realtimeBound || typeof db === 'undefined' || typeof db.channel !== 'function') return;
+    st.realtimeBound = true;
+    try {
+      db.channel('tpr-live-sync')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, () => {
+          clearTimeout(window.__tprRtTimer);
+          window.__tprRtTimer = setTimeout(() => loadAllData(true), 400);
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'registrations' }, () => {
+          clearTimeout(window.__tprRtTimer);
+          window.__tprRtTimer = setTimeout(() => loadAllData(true), 400);
+        })
+        .subscribe();
+    } catch (_) {}
+  }
+
+  // =========================================================
+  // 5. STUDENT LOOKUP, LIMIT CHECKER & REGISTRATION CRUD
+  // =========================================================
+  function computeStudentStatusMap() {
+    const map = {};
+    st.teamParticipants.forEach(p => {
+      const cat = st.catsById[String(p.category_id)] || null;
+      const lim = getCatLimits(cat);
+      const regs = (st.regsByPartId[String(p.id)] || []).filter(r => st.itemsById[String(r.item_id)]);
+
+      let stageCnt = 0;
+      let nonStageCnt = 0;
+      let sportsCnt = 0;
+
+      regs.forEach(r => {
+        const it = st.itemsById[String(r.item_id)];
+        if (!it) return;
+        if (isSports) sportsCnt++;
+        else if (it.stage_type === 'Non-Stage') nonStageCnt++;
+        else stageCnt++;
+      });
+
+      const total = regs.length;
+      const stageMaxed = !isSports && stageCnt >= lim.maxStage;
+      const nonStageMaxed = !isSports && nonStageCnt >= lim.maxNonStage;
+      const sportsMaxed = isSports && sportsCnt >= lim.maxSports;
+      const totalMaxed = lim.maxTotal > 0 && total >= lim.maxTotal;
+      const anyMaxed = isSports
+        ? (sportsMaxed || totalMaxed)
+        : ((stageMaxed && nonStageMaxed) || totalMaxed);
+
+      let incomplete = false;
+      if (isSports) {
+        incomplete = lim.minSports > 0 ? sportsCnt < lim.minSports : sportsCnt === 0;
+      } else {
+        const hasMin = lim.minStage > 0 || lim.minNonStage > 0;
+        incomplete = hasMin
+          ? (stageCnt < lim.minStage || nonStageCnt < lim.minNonStage)
+          : (total === 0);
+      }
+
+      map[String(p.id)] = {
+        p,
+        cat,
+        lim,
+        regs,
+        stageCnt,
+        nonStageCnt,
+        sportsCnt,
+        total,
+        stageMaxed,
+        nonStageMaxed,
+        sportsMaxed,
+        totalMaxed,
+        anyMaxed,
+        incomplete
+      };
+    });
+    return map;
+  }
+
+  function lookupAnyStudentByAdmNo(raw) {
+    const clean = String(raw || '').trim().replace(/^#/, '');
+    if (!clean) return null;
+    const lower = clean.toLowerCase();
+    const compact = normCompact(clean);
+    const numOnly = clean.replace(/^0+/, '') || '0';
+    const isNum = /^\d+$/.test(clean);
+
+    return (
+      st.allParticipants.find(p => {
+        const a = String(p.admission_no || '').trim().toLowerCase();
+        const c = String(p.chest_no || '').trim().toLowerCase();
+        return (a && a === lower) || (c && c === lower);
+      }) ||
+      (isNum && st.allParticipants.find(p => {
+        const a = String(p.admission_no || '').trim();
+        const c = String(p.chest_no || '').trim();
+        return (/^\d+$/.test(a) && (a.replace(/^0+/, '') || '0') === numOnly) ||
+               (/^\d+$/.test(c) && (c.replace(/^0+/, '') || '0') === numOnly);
+      })) ||
+      (compact.length >= 2 && st.allParticipants.find(p =>
+        normCompact(p.admission_no) === compact || normCompact(p.chest_no) === compact
+      )) ||
+      null
+    );
+  }
+
+  function validateCandidateForProgram(rawAdm, item, stuStatusMap) {
+    const clean = String(rawAdm || '').trim();
+    if (!clean) return { ok: false, code: 'empty' };
+
+    const stu = lookupAnyStudentByAdmNo(clean);
+    if (!stu) {
+      return {
+        ok: false,
+        code: 'not_found',
+        title: 'Admission No. Not Found!',
+        message: `Admission No. "${clean}" എന്ന നമ്പറിൽ ഒരു കുട്ടിയെയും സിസ്റ്റത്തിൽ കണ്ടെത്തിയില്ല.`,
+        details: ['ശരിയായ Admission No. / Chest No. ആണെന്ന് പരിശോധിച്ചു വീണ്ടും നൽകുക.']
+      };
+    }
+
+    const stuTeam = st.teamsById[String(stu.team_id)] || null;
+    const stuCat = st.catsById[String(stu.category_id)] || null;
+    const itemCat = st.catsById[String(item.category_id)] || null;
+
+    // 1. WRONG TEAM CHECK
+    if (String(stu.team_id) !== String(st.activeTeam.id)) {
+      return {
+        ok: false,
+        code: 'wrong_team',
+        stu,
+        title: 'Wrong Team Student! (മറ്റൊരു ടീമിലെ കുട്ടി)',
+        message: `"${stu.name}" (#${getAdmNo(stu)}) നിങ്ങളുടെ ടീമായ "${st.activeTeam.name}"-ൽപ്പെട്ട കുട്ടിയല്ല!`,
+        details: [
+          `<strong>Student:</strong> ${esc(stu.name)} (#${esc(getAdmNo(stu))})`,
+          `<strong>Student's Team:</strong> <span style="color:#dc2626;font-weight:800;">${esc(stuTeam ? stuTeam.name : 'Other Team')}</span>`,
+          `<strong>Your Team:</strong> <span style="color:#16a34a;font-weight:800;">${esc(st.activeTeam.name)}</span>`
+        ]
+      };
+    }
+
+    // 2. WRONG CATEGORY CHECK (unless General / Kulliyya open program)
+    if (!isOpenCategoryItem(item) && item.category_id && String(stu.category_id) !== String(item.category_id)) {
+      return {
+        ok: false,
+        code: 'wrong_category',
+        stu,
+        title: 'Wrong Category Student! (കാറ്റഗറി പൊരുത്തപ്പെടുന്നില്ല)',
+        message: `"${stu.name}" (#${getAdmNo(stu)}) "${item.name}" എന്ന പരിപാടിയുടെ കാറ്റഗറിയിൽപ്പെട്ട കുട്ടിയല്ല!`,
+        details: [
+          `<strong>Student Category:</strong> <span style="color:#dc2626;font-weight:800;">${esc(stuCat ? stuCat.name : 'None')}</span>`,
+          `<strong>Program Category:</strong> <span style="color:#16a34a;font-weight:800;">${esc(itemCat ? itemCat.name : 'None')}</span>`
+        ]
+      };
+    }
+
+    // 3. ALREADY REGISTERED IN THIS SAME PROGRAM
+    const progRegs = st.regsByItemId[String(item.id)] || [];
+    if (progRegs.some(r => String(r.participant_id) === String(stu.id))) {
+      return {
+        ok: false,
+        code: 'duplicate',
+        stu,
+        title: 'Already Registered! (ഈ പരിപാടിയിൽ ചേർത്തിട്ടുണ്ട്)',
+        message: `"${stu.name}" (#${getAdmNo(stu)}) ഇതിനകം "${item.name}" എന്ന പരിപാടിയിൽ രജിസ്റ്റർ ചെയ്തിട്ടുണ്ട്.`,
+        details: ['ഒരേ കുട്ടിയെ ഒരു പരിപാടിയിൽ രണ്ട് തവണ ചേർക്കാൻ കഴിയില്ല.']
+      };
+    }
+
+    // 4. PROGRAM LIMIT CHECK (Stage / Non-Stage / Sports / Total)
+    const sInfo = stuStatusMap[String(stu.id)];
+    if (sInfo) {
+      const lim = sInfo.lim;
+      if (isSports && sInfo.sportsCnt >= lim.maxSports) {
+        return {
+          ok: false,
+          code: 'limit_reached',
+          stu,
+          title: 'Sports Program Limit Reached! (പരിധി കഴിഞ്ഞു)',
+          message: `"${stu.name}" (#${getAdmNo(stu)})-ന്റെ അനുവദനീയമായ Sports പരിപാടികളുടെ എണ്ണം (${sInfo.sportsCnt}/${lim.maxSports}) പൂർത്തിയായി!`,
+          details: [
+            `<strong>Current Sports Programs:</strong> ${sInfo.sportsCnt} / ${lim.maxSports}`,
+            'കൂടുതൽ പരിപാടികൾ ചേർക്കാൻ നിലവിലുള്ള ഏതെങ്കിലും ഒന്ന് നീക്കം ചെയ്യുക.'
+          ]
+        };
+      }
+      if (!isSports) {
+        const isNonStage = item.stage_type === 'Non-Stage';
+        if (isNonStage && sInfo.nonStageCnt >= lim.maxNonStage) {
+          return {
+            ok: false,
+            code: 'limit_reached',
+            stu,
+            title: 'Non-Stage Limit Reached! (നോൺ-സ്റ്റേജ് പരിധി കഴിഞ്ഞു)',
+            message: `"${stu.name}" (#${getAdmNo(stu)})-ന്റെ അനുവദനീയമായ Non-Stage പരിപാടികളുടെ എണ്ണം (${sInfo.nonStageCnt}/${lim.maxNonStage}) പൂർത്തിയായി!`,
+            details: [
+              `<strong>Non-Stage Used:</strong> <span style="color:#dc2626;font-weight:800;">${sInfo.nonStageCnt} / ${lim.maxNonStage}</span>`,
+              `<strong>Stage Used:</strong> ${sInfo.stageCnt} / ${lim.maxStage}`,
+              'മറ്റൊരു കുട്ടിയുടെ Admission No. നൽകുക.'
+            ]
+          };
+        }
+        if (!isNonStage && sInfo.stageCnt >= lim.maxStage) {
+          return {
+            ok: false,
+            code: 'limit_reached',
+            stu,
+            title: 'Stage Limit Reached! (സ്റ്റേജ് പരിധി കഴിഞ്ഞു)',
+            message: `"${stu.name}" (#${getAdmNo(stu)})-ന്റെ അനുവദനീയമായ Stage പരിപാടികളുടെ എണ്ണം (${sInfo.stageCnt}/${lim.maxStage}) പൂർത്തിയായി!`,
+            details: [
+              `<strong>Stage Used:</strong> <span style="color:#dc2626;font-weight:800;">${sInfo.stageCnt} / ${lim.maxStage}</span>`,
+              `<strong>Non-Stage Used:</strong> ${sInfo.nonStageCnt} / ${lim.maxNonStage}`,
+              'മറ്റൊരു കുട്ടിയുടെ Admission No. നൽകുക.'
+            ]
+          };
+        }
+      }
+      if (lim.maxTotal > 0 && sInfo.total >= lim.maxTotal) {
+        return {
+          ok: false,
+          code: 'limit_reached',
+          stu,
+          title: 'Total Program Limit Reached! (ആകെ പരിധി കഴിഞ്ഞു)',
+          message: `"${stu.name}" (#${getAdmNo(stu)})-ന് അനുവദിച്ച ആകെ പരിപാടികളുടെ എണ്ണം (${sInfo.total}/${lim.maxTotal}) പൂർത്തിയായി!`,
+          details: [`<strong>Total Used:</strong> ${sInfo.total} / ${lim.maxTotal}`]
+        };
+      }
+    }
+
+    return { ok: true, stu, stuTeam, stuCat };
+  }
+
+  async function registerSlotParticipant(itemId, slotKey, rawAdm, songTopic) {
+    const item = st.itemsById[String(itemId)];
+    if (!item || !st.activeTeam) return;
+
+    if (isProgramRegistrationLocked(item)) {
+      showValidationAlert(
+        'Registration Locked!',
+        `"${item.name}" എന്ന പരിപാടിയുടെ രജിസ്ട്രേഷൻ അഡ്മിൻ ലോക്ക് ചെയ്തിരിക്കുകയാണ്.`
+      );
+      return;
+    }
+
+    const stuStatusMap = computeStudentStatusMap();
+    const check = validateCandidateForProgram(rawAdm, item, stuStatusMap);
+    if (!check.ok) {
+      if (check.code !== 'empty') {
+        showValidationAlert(check.title, check.message, check.details || []);
+      }
+      return;
+    }
+
+    const stu = check.stu;
+    const payload = {
+      item_id: item.id,
+      participant_id: stu.id,
+      team_id: st.activeTeam.id,
+      wing: activeWing
+    };
+    if (songTopic && String(songTopic).trim()) {
+      payload.item_title = String(songTopic).trim();
+    }
+
+    try {
+      let attempts = 0;
+      while (attempts < 4) {
+        attempts++;
+        const { error } = await db.from('registrations').insert(payload);
+        if (!error) break;
+        const msg = String(error.message || '');
+        const colMatch = msg.match(/Could not find the '([^']+)' column/i) ||
+                         msg.match(/column "([^"]+)" of relation "registrations" does not exist/i);
+        if (colMatch && colMatch[1] && colMatch[1] !== 'item_id' && colMatch[1] !== 'participant_id') {
+          delete payload[colMatch[1]];
+        } else {
+          throw error;
+        }
+      }
+
+      delete slotDraftText[slotKey];
+      notify(`✅ ${stu.name} (#${getAdmNo(stu)}) registered for ${item.name}!`);
+      await loadAllData(true);
+    } catch (err) {
+      showValidationAlert('Registration Failed', err.message || 'Could not save registration.');
+    }
+  }
+
+  async function removeRegistrationRecord(regId, itemName, stuName) {
+    if (!confirm(`Remove "${stuName}" from "${itemName}"?`)) return;
+    try {
+      const { error } = await db.from('registrations').delete().eq('id', regId);
+      if (error) throw error;
+      notify(`✅ Removed ${stuName} from ${itemName}.`);
+      await loadAllData(true);
+    } catch (err) {
+      notify('Error removing registration: ' + err.message, true);
+    }
+  }
+
+  async function updateRegistrationTopic(regId, topicVal) {
+    try {
+      const { error } = await db
+        .from('registrations')
+        .update({ item_title: String(topicVal || '').trim() })
+        .eq('id', regId);
+      if (error) throw error;
+      const r = st.registrations.find(x => String(x.id) === String(regId));
+      if (r) r.item_title = String(topicVal || '').trim();
+      notify('✅ Song/Topic updated!');
+    } catch (err) {
+      notify('Could not update Song/Topic: ' + err.message, true);
+    }
+  }
+
+  // =========================================================
+  // 6. EXPORTS & SHARING (PDF, EXCEL, EMAIL, WHATSAPP)
+  // =========================================================
+  function getExportProgramList() {
+    return st.items
+      .map(it => {
+        const regs = (st.regsByItemId[String(it.id)] || []).map(r => {
+          const p = st.allPartsById[String(r.participant_id)] || null;
+          return { reg: r, p };
+        });
+        return {
+          item: it,
+          cat: st.catsById[String(it.category_id)] || null,
+          regs
+        };
+      })
+      .filter(x => x.regs.length > 0);
+  }
+
+  function exportTeamRegistrationsPDF() {
+    const list = getExportProgramList();
+    if (!list.length) {
+      notify('No registrations found to export PDF.', true);
+      return;
+    }
+
+    const brand = getFestBrandInfo();
+    const stuMap = computeStudentStatusMap();
+    const accent = isSports ? '#065f46' : '#312e81';
+    const w = window.open('', '_blank');
+    if (!w) { notify('Please allow pop-ups to print / save PDF.', true); return; }
+
+    w.document.write(`
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="UTF-8" />
+        <title>${esc(st.activeTeam.name)} — ${activeWing} Program Registrations</title>
+        <style>
+          @page { size: A4 portrait; margin: 11mm; }
+          body { font-family: system-ui, -apple-system, sans-serif; color: #0f172a; margin: 0; }
+          .hdr { text-align: center; border-bottom: 2px solid ${accent}; padding-bottom: 10px; margin-bottom: 14px; }
+          .hdr img { height: 52px; max-width: 140px; object-fit: contain; margin: 0 auto 5px; display: block; }
+          .hdr h1 { margin: 0; font-size: 18px; color: ${accent}; text-transform: uppercase; }
+          .hdr .tm { font-size: 14px; font-weight: 900; margin-top: 4px; color: #0f172a; }
+          .hdr .sub { font-size: 10.5px; color: #475569; margin-top: 3px; }
+          h2 { font-size: 13.5px; color: ${accent}; margin: 16px 0 6px; text-transform: uppercase; }
+          table { width: 100%; border-collapse: collapse; font-size: 10.8px; margin-bottom: 12px; }
+          th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; vertical-align: middle; }
+          th { background: #f1f5f9; font-size: 9.5px; text-transform: uppercase; }
+          td.num, th.num { text-align: center; }
+          .ph { width: 26px; height: 26px; border-radius: 5px; object-fit: cover; vertical-align: middle; margin-right: 6px; }
+        </style>
+      </head>
+      <body>
+        <div class="hdr">
+          ${brand.logo ? `<img src="${esc(brand.logo)}" alt="Logo" />` : ''}
+          <h1>${esc(brand.name)} — ${activeWing} Program Registrations</h1>
+          <div class="tm">TEAM: ${esc(st.activeTeam.name)}${st.activeTeam.code ? ' (' + esc(st.activeTeam.code) + ')' : ''}</div>
+          <div class="sub">Programs Filled: ${list.length} • Total Entries: ${st.registrations.length} • Printed: ${new Date().toLocaleString('en-IN')}</div>
+        </div>
+
+        <h2>1. Program-Wise Participants List</h2>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:6%;">#</th>
+              <th style="width:10%;">Code</th>
+              <th style="width:26%;">Program &amp; Category</th>
+              <th style="width:12%;">Stage</th>
+              <th style="width:46%;">Registered Students (Adm No &amp; Name)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${list.map((pg, idx) => `
+              <tr>
+                <td class="num">${idx + 1}</td>
+                <td><strong>${esc(pg.item.item_code || '—')}</strong></td>
+                <td>
+                  <strong>${esc(pg.item.name)}</strong><br/>
+                  <span style="font-size:9.5px;color:#475569;">${esc(pg.cat ? pg.cat.name : '')} • ${esc(getItemType(pg.item))}</span>
+                </td>
+                <td>${esc(pg.item.stage_type || 'Stage')}</td>
+                <td>
+                  ${pg.regs.map((x, sIdx) => {
+                    const ph = x.p ? getStudentPhoto(x.p) : '';
+                    const nm = x.p ? `#${getAdmNo(x.p)} ${x.p.name}${getStudentClass(x.p) ? ' (' + getStudentClass(x.p) + ')' : ''}` : '—';
+                    const tp = x.reg.item_title ? ` — <em>${esc(x.reg.item_title)}</em>` : '';
+                    return `<div style="margin:2px 0;">${ph ? `<img class="ph" src="${esc(ph)}" />` : ''}<strong>${sIdx + 1}.</strong> ${esc(nm)}${tp}</div>`;
+                  }).join('')}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+
+        <h2>2. Student-Wise Summary</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Adm No</th>
+              <th>Student Name</th>
+              <th>Category</th>
+              ${isSports ? '<th class="num">Sports</th>' : '<th class="num">Stage</th><th class="num">Non-Stage</th>'}
+              <th class="num">Total</th>
+              <th>Registered Programs</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${st.teamParticipants.map(p => {
+              const s = stuMap[String(p.id)];
+              const progs = s.regs.map(r => {
+                const it = st.itemsById[String(r.item_id)];
+                return it ? `${it.item_code ? '[' + it.item_code + '] ' : ''}${it.name}` : '';
+              }).filter(Boolean).join(', ');
+              return `
+                <tr>
+                  <td><strong>#${esc(getAdmNo(p))}</strong></td>
+                  <td><strong>${esc(p.name)}</strong></td>
+                  <td>${esc(s.cat ? s.cat.name : '—')}</td>
+                  ${isSports
+                    ? `<td class="num">${s.sportsCnt}/${s.lim.maxSports}</td>`
+                    : `<td class="num">${s.stageCnt}/${s.lim.maxStage}</td><td class="num">${s.nonStageCnt}/${s.lim.maxNonStage}</td>`
+                  }
+                  <td class="num"><strong>${s.total}</strong></td>
+                  <td style="font-size:10px;">${esc(progs || '—')}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+        <script>window.onload=function(){setTimeout(function(){window.print();},350);}<\/script>
+      </body>
+      </html>
+    `);
+    w.document.close();
+  }
+
+  async function exportTeamRegistrationsExcel() {
+    const list = getExportProgramList();
+    if (!list.length) {
+      notify('No registrations found to export Excel.', true);
+      return;
+    }
+    try {
+      const XLSX = await ensureSheetJS();
+      const stuMap = computeStudentStatusMap();
+
+      const progRows = [];
+      let sl = 0;
+      list.forEach(pg => {
+        pg.regs.forEach((x, slotIdx) => {
+          sl++;
+          progRows.push({
+            'Sl.No': sl,
+            'Team': st.activeTeam.name,
+            'Program Code': pg.item.item_code || '',
+            'Program Name': pg.item.name,
+            'Category': pg.cat ? pg.cat.name : '',
+            'Type': getItemType(pg.item),
+            'Stage / Non-Stage': pg.item.stage_type || 'Stage',
+            'Slot': slotIdx + 1,
+            'Admission No': x.p ? getAdmNo(x.p) : '',
+            'Student Name': x.p ? x.p.name : '',
+            'Class': x.p ? getStudentClass(x.p) : '',
+            'Song / Topic': x.reg.item_title || ''
+          });
+        });
+      });
+
+      const stuRows = st.teamParticipants.map((p, i) => {
+        const s = stuMap[String(p.id)];
+        const obj = {
+          'Sl.No': i + 1,
+          'Admission No': getAdmNo(p),
+          'Student Name': p.name || '',
+          'Category': s.cat ? s.cat.name : '',
+          'Class': getStudentClass(p)
+        };
+        if (isSports) {
+          obj['Sports'] = `${s.sportsCnt}/${s.lim.maxSports}`;
+        } else {
+          obj['Stage'] = `${s.stageCnt}/${s.lim.maxStage}`;
+          obj['Non-Stage'] = `${s.nonStageCnt}/${s.lim.maxNonStage}`;
+        }
+        obj['Total'] = s.total;
+        obj['Registered Programs'] = s.regs.map(r => {
+          const it = st.itemsById[String(r.item_id)];
+          return it ? `${it.item_code ? '[' + it.item_code + '] ' : ''}${it.name}` : '';
+        }).filter(Boolean).join(', ');
+        return obj;
+      });
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(progRows), 'Program_Wise_List');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(stuRows), 'Student_Wise_Summary');
+      const safeTeam = String(st.activeTeam.code || st.activeTeam.name).replace(/[^a-zA-Z0-9_-]/g, '_');
+      XLSX.writeFile(wb, `${safeTeam}_${activeWing}_Registrations_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      notify('✅ Excel downloaded!');
+    } catch (err) {
+      notify('Excel error: ' + err.message, true);
+    }
+  }
+
+  function buildTeamShareText(forWhatsApp = true) {
+    const list = getExportProgramList();
+    const brand = getFestBrandInfo();
+    const b = s => (forWhatsApp ? `*${s}*` : s);
+
+    const lines = [
+      `📋 ${b(`${brand.name.toUpperCase()} — ${activeWing.toUpperCase()} REGISTRATIONS`)}`,
+      `🚩 Team: ${b(st.activeTeam.name)}${st.activeTeam.code ? ` (${st.activeTeam.code})` : ''}`,
+      `Programs: ${list.length} | Total Entries: ${st.registrations.length}`,
+      '────────────────────'
+    ];
+
+    list.forEach((pg, idx) => {
+      const code = pg.item.item_code ? `[${pg.item.item_code}] ` : '';
+      const cat = pg.cat ? ` (${pg.cat.name})` : '';
+      lines.push('');
+      lines.push(`${idx + 1}. ${b(`${code}${pg.item.name}`)}${cat}`);
+      pg.regs.forEach((x, sIdx) => {
+        const nm = x.p ? `#${getAdmNo(x.p)} ${x.p.name}` : '—';
+        const tp = x.reg.item_title ? ` — ${x.reg.item_title}` : '';
+        lines.push(`   ${sIdx + 1}) ${nm}${tp}`);
+      });
+    });
+
+    return lines.join('\n');
+  }
+
+  function openTeamShareModal(mode) {
+    const list = getExportProgramList();
+    if (!list.length) {
+      notify('No registrations found to share.', true);
+      return;
+    }
+    document.getElementById('tprShareModal')?.remove();
+    const isWa = mode === 'whatsapp';
+    const brand = getFestBrandInfo();
+    const subject = `${brand.name} — ${st.activeTeam.name} (${activeWing} Registrations)`;
+    const content = buildTeamShareText(isWa);
+
+    const wrap = document.createElement('div');
+    wrap.id = 'tprShareModal';
+    wrap.className = 'tpr-modal-bg';
+    wrap.innerHTML = `
+      <div class="tpr-modal-box">
+        <div class="tpr-modal-head">
+          <div>
+            <h3 style="margin:0;font-size:17.5px;font-weight:900;">
+              ${isWa ? '💬 Share Team Registrations on WhatsApp' : '📧 Send Team Registrations via Email'}
+            </h3>
+            <div style="font-size:12px;opacity:0.74;">${list.length} programs • ${st.registrations.length} entries</div>
+          </div>
+          <button type="button" id="tprShClose" style="border:none;background:#e2e8f0;color:#0f172a;width:30px;height:30px;border-radius:999px;font-weight:800;cursor:pointer;">✕</button>
+        </div>
+        <div class="tpr-modal-body" style="display:flex;flex-direction:column;gap:10px;">
+          ${!isWa ? `
+            <input id="tprShTo" class="tpr-inp" type="email" placeholder="Recipient Email (optional)" style="width:100%;" />
+            <input id="tprShSub" class="tpr-inp" type="text" value="${esc(subject)}" style="width:100%;" />
+          ` : `
+            <input id="tprShPhone" class="tpr-inp" type="tel" placeholder="Optional WhatsApp Number (e.g. 919876543210)" style="width:100%;" />
+          `}
+          <textarea id="tprShBody" class="tpr-inp" rows="12" style="width:100%;font-family:ui-monospace,monospace;font-size:12px;">${esc(content)}</textarea>
+        </div>
+        <div class="tpr-modal-foot" style="justify-content:space-between;">
+          <button type="button" id="tprShCopy" class="tpr-btn">📋 Copy List</button>
+          <div style="display:flex;gap:8px;">
+            <button type="button" id="tprShCancel" class="tpr-btn">Close</button>
+            <button type="button" id="tprShSend" class="tpr-btn ${isWa ? 'wa' : 'email'}">
+              ${isWa ? '💬 Open WhatsApp' : '✉️ Open Email App'}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(wrap);
+    wrap.addEventListener('click', e => { if (e.target === wrap) wrap.remove(); });
+    document.getElementById('tprShClose').onclick = () => wrap.remove();
+    document.getElementById('tprShCancel').onclick = () => wrap.remove();
+    document.getElementById('tprShCopy').onclick = () => {
+      navigator.clipboard?.writeText(document.getElementById('tprShBody').value);
+      notify('✅ Registration list copied!');
+    };
+    document.getElementById('tprShSend').onclick = () => {
+      const txt = document.getElementById('tprShBody').value;
+      if (isWa) {
+        const ph = (document.getElementById('tprShPhone')?.value || '').replace(/\D+/g, '');
+        window.open(`${ph ? 'https://wa.me/' + ph : 'https://wa.me/'}?text=${encodeURIComponent(txt)}`, '_blank');
+      } else {
+        const to = document.getElementById('tprShTo')?.value.trim() || '';
+        const sub = document.getElementById('tprShSub')?.value.trim() || subject;
+        window.location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(sub)}&body=${encodeURIComponent(txt)}`;
+      }
+    };
+  }
+
+  function openStudentDetailPopup(sInfo) {
+    document.getElementById('tprStuModal')?.remove();
+    const p = sInfo.p;
+    const photo = getStudentPhoto(p);
+    const initials = String(p.name || '?').trim().slice(0, 2).toUpperCase();
+
+    const wrap = document.createElement('div');
+    wrap.id = 'tprStuModal';
+    wrap.className = 'tpr-modal-bg';
+    wrap.innerHTML = `
+      <div class="tpr-modal-box" style="max-width:520px;">
+        <div class="tpr-modal-head">
+          <div style="display:flex;align-items:center;gap:12px;">
+            ${photo
+              ? `<img src="${esc(photo)}" class="tpr-avatar" style="width:52px;height:52px;" />`
+              : `<span class="tpr-avatar-init" style="width:52px;height:52px;font-size:18px;">${esc(initials)}</span>`
+            }
+            <div>
+              <div style="font-size:11.5px;font-weight:800;color:#4f46e5;">#${esc(getAdmNo(p))} • ${esc(sInfo.cat ? sInfo.cat.name : '')}${getStudentClass(p) ? ' • ' + esc(getStudentClass(p)) : ''}</div>
+              <h3 style="margin:2px 0 0;font-size:18px;font-weight:900;">${esc(p.name)}</h3>
+            </div>
+          </div>
+          <button type="button" id="tprStuClose" style="border:none;background:#e2e8f0;color:#0f172a;width:30px;height:30px;border-radius:999px;font-weight:800;cursor:pointer;">✕</button>
+        </div>
+        <div class="tpr-modal-body">
+          <div class="tpr-stu-pills" style="margin-bottom:14px;">
+            ${isSports
+              ? `<span class="tpr-cnt-pill ${sInfo.sportsMaxed ? 'max' : (sInfo.incomplete ? '' : 'ok')}">⚽ Sports: ${sInfo.sportsCnt}/${sInfo.lim.maxSports}</span>`
+              : `<span class="tpr-cnt-pill ${sInfo.stageMaxed ? 'max' : (sInfo.stageCnt >= sInfo.lim.minStage && sInfo.stageCnt > 0 ? 'ok' : '')}">🎭 Stg: ${sInfo.stageCnt}/${sInfo.lim.maxStage}</span>
+                 <span class="tpr-cnt-pill ${sInfo.nonStageMaxed ? 'max' : (sInfo.nonStageCnt >= sInfo.lim.minNonStage && sInfo.nonStageCnt > 0 ? 'ok' : '')}">✍️ NS: ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}</span>`
+            }
+            <span class="tpr-cnt-pill ${sInfo.incomplete ? '' : 'ok'}">Tot: ${sInfo.total}</span>
+          </div>
+
+          <div style="font-size:12.5px;font-weight:900;margin-bottom:8px;">Registered ${activeWing} Programs (${sInfo.regs.length}):</div>
+          ${sInfo.regs.length === 0
+            ? `<div style="padding:14px;border-radius:12px;background:#fef2f2;color:#b91c1c;font-size:12.5px;font-weight:700;">Not registered in any ${activeWing} programs yet.</div>`
+            : `<div style="display:flex;flex-direction:column;gap:7px;">
+                 ${sInfo.regs.map(r => {
+                   const it = st.itemsById[String(r.item_id)];
+                   if (!it) return '';
+                   return `
+                     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border-radius:11px;background:#f8fafc;border:1px solid #e2e8f0;">
+                       <div>
+                         <div style="font-weight:800;font-size:13px;">${it.item_code ? `[${esc(it.item_code)}] ` : ''}${esc(it.name)}</div>
+                         <div style="font-size:11px;opacity:0.72;">${esc(it.stage_type || 'Stage')} • ${esc(getItemType(it))}${r.item_title ? ' • 🎵 ' + esc(r.item_title) : ''}</div>
+                       </div>
+                       ${!isProgramRegistrationLocked(it)
+                         ? `<button type="button" class="tpr-btn danger mini" data-tpr-pop-rm="${esc(r.id)}" data-tpr-pop-it="${esc(it.name)}">Remove</button>`
+                         : '<span class="tpr-badge tpr-b-red">🔒 Locked</span>'
+                       }
+                     </div>
+                   `;
+                 }).join('')}
+               </div>`
+          }
+        </div>
+        <div class="tpr-modal-foot">
+          <button type="button" id="tprStuOk" class="tpr-btn primary">Close</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(wrap);
+    wrap.addEventListener('click', e => { if (e.target === wrap) wrap.remove(); });
+    document.getElementById('tprStuClose').onclick = () => wrap.remove();
+    document.getElementById('tprStuOk').onclick = () => wrap.remove();
+    wrap.querySelectorAll('[data-tpr-pop-rm]').forEach(btn => {
+      btn.onclick = async () => {
+        wrap.remove();
+        await removeRegistrationRecord(btn.dataset.tprPopRm, btn.dataset.tprPopIt, p.name);
+      };
+    });
+  }
+
+  // =========================================================
+  // 7. FIND REGISTRATION CONTAINER & MOUNT STUDIO CLEANLY
+  // =========================================================
+  function findRegistrationMountTarget() {
+    if (isLoginScreenVisible()) return null;
+
+    // 1. Direct registration section ID if present
+    const directSec = document.querySelector(
+      '#section-register, #section-registrations, #tab-register, #regSection, #programRegistrationSection'
+    );
+    if (directSec) return directSec;
+
+    // 2. Locate container currently holding legacy Smart Registration / Program Registration cards
+    const marker = Array.from(document.querySelectorAll('h1, h2, h3, div')).find(el => {
+      if (el.closest('#tprStudioRoot')) return false;
+      const t = (el.textContent || '').trim();
+      return t.length < 120 && (
+        /Smart\s+Program\s+Registration|Register\s+Programs|Program\s+Registration/i.test(t) ||
+        (/Stg:\s*\d+\/\d+/i.test(t) && /NS:\s*\d+\/\d+/i.test(t))
+      );
+    });
+
+    if (marker) {
+      let cur = marker;
+      while (cur && cur.parentElement && cur.parentElement !== document.body) {
+        if (/section|tab|panel|reg|smart/i.test((cur.id || '') + ' ' + (cur.className || ''))) {
+          return cur.parentElement.tagName === 'MAIN' ? cur : cur.parentElement;
+        }
+        if (cur.parentElement.tagName === 'MAIN') return cur;
+        cur = cur.parentElement;
+      }
+    }
+
+    // 3. Fallback: main container inside team dashboard
+    return document.querySelector('#teamDashboard main, main, #teamDashboard, .max-w-7xl, .container') || document.body;
+  }
+
+  function hideLegacyRegistrationBlocks(container) {
+    if (!container) return;
+
+    Array.from(container.children).forEach(ch => {
+      if (ch.id === 'tprStudioRoot') return;
+      if (ch.tagName === 'HEADER' || ch.tagName === 'NAV' || ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') return;
+      if (ch.id === 'festWingSwitcherBar') return;
+
+      const txt = ch.textContent || '';
+      const isLegacyReg =
+        /Stg:\s*\d+\/\d+|NS:\s*\d+\/\d+|Smart\s+Program\s+Registration|Register\s+Candidate|Select\s+Program\s+to\s+Register/i.test(txt) ||
+        /sr-|smartReg/i.test((ch.id || '') + ' ' + (ch.className || ''));
+
+      const isOtherTab = /Add\s+New\s+Student|Bulk\s+Upload\s+Students|Published\s+Results|Team\s+Standings|Leaderboard/i.test(txt) && !isLegacyReg;
+
+      if (isLegacyReg && !isOtherTab && !ch.contains(document.getElementById('tprStudioRoot'))) {
+        ch.setAttribute('data-tpr-legacy-hidden', '1');
+      }
+    });
+  }
+
+  function mountAndRenderStudio() {
+    if (!st.activeTeam || isLoginScreenVisible()) return;
+    const container = findRegistrationMountTarget();
+    if (!container) return;
+
+    let root = document.getElementById('tprStudioRoot');
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'tprStudioRoot';
+      container.insertBefore(root, container.firstChild);
+    }
+
+    hideLegacyRegistrationBlocks(container);
+    renderStudio(root);
+  }
+
+  // =========================================================
+  // 8. MAIN UI RENDERER
+  // =========================================================
+  function renderStudio(root) {
+    const stuStatusMap = computeStudentStatusMap();
+    const stuStatusList = Object.values(stuStatusMap);
+    const totalIncompleteStu = stuStatusList.filter(s => s.incomplete).length;
+
+    // Filter Programs
+    const pq = ui.progSearch.trim().toLowerCase();
+    const filteredItems = st.items.filter(it => {
+      if (ui.progCat && String(it.category_id) !== ui.progCat) return false;
+      if (!isSports && ui.progStage && (it.stage_type === 'Non-Stage' ? 'Non-Stage' : 'Stage') !== ui.progStage) return false;
+      const regs = st.regsByItemId[String(it.id)] || [];
+      const slots = getItemSlots(it);
+      if (ui.progFill === 'open' && regs.length >= slots) return false;
+      if (ui.progFill === 'filled' && regs.length < slots) return false;
+      if (ui.progFill === 'empty' && regs.length > 0) return false;
+      if (pq) {
+        const c = st.catsById[String(it.category_id)];
+        const hay = `${it.item_code || ''} ${it.name} ${c ? c.name + ' ' + (c.code || '') : ''} ${getItemType(it)}`.toLowerCase();
+        if (!hay.includes(pq)) return false;
+      }
+      return true;
+    });
+
+    // Filter Students in Right Live Status Panel
+    const sq = ui.stuSearch.trim().toLowerCase();
+    const filteredStus = stuStatusList.filter(s => {
+      if (ui.stuCat && String(s.p.category_id) !== ui.stuCat) return false;
+      if (ui.stuStatus === 'incomplete' && !s.incomplete) return false;
+      if (ui.stuStatus === 'complete' && s.incomplete) return false;
+      if (ui.stuStatus === 'maxed' && !s.anyMaxed) return false;
+      if (sq) {
+        const hay = `${getAdmNo(s.p)} ${s.p.name || ''} ${s.cat ? s.cat.name + ' ' + (s.cat.code || '') : ''} ${getStudentClass(s.p)}`.toLowerCase();
+        if (!hay.includes(sq)) return false;
+      }
+      return true;
+    });
+
+    const filledProgramsCount = st.items.filter(it => (st.regsByItemId[String(it.id)] || []).length > 0).length;
+
+    root.innerHTML = `
+      <div class="tpr-shell">
+        <div class="tpr-head">
+          <div>
+            <h2 class="tpr-title">⚡ ${wingIcon} ${esc(st.activeTeam.name)} — ${activeWing} Program Registration</h2>
+            <p class="tpr-sub">
+              Type each student's <strong>Admission No.</strong> in the program slots &amp; press <strong>Enter</strong> (or click <strong>✓</strong>) — Student Photo, Name &amp; Program Counts update live!
+              • Programs Filled: <strong>${filledProgramsCount}/${st.items.length}</strong> • Entries: <strong>${st.registrations.length}</strong>
+            </p>
+          </div>
+          <div class="tpr-actions">
+            <button type="button" id="tprPdfBtn" class="tpr-btn pdf">📄 PDF</button>
+            <button type="button" id="tprXlsBtn" class="tpr-btn excel">📊 Excel</button>
+            <button type="button" id="tprEmailBtn" class="tpr-btn email">📧 Email</button>
+            <button type="button" id="tprWaBtn" class="tpr-btn wa">💬 WhatsApp</button>
+            <button type="button" id="tprSyncBtn" class="tpr-btn">🔄 Sync</button>
+          </div>
+        </div>
+
+        <!-- Mobile Pane Toggle -->
+        <div class="tpr-mob-switch">
+          <button type="button" class="tpr-btn ${ui.mobilePane === 'programs' ? 'primary' : ''}" data-tpr-mob="programs" style="flex:1;">
+            📋 Programs (${filteredItems.length})
+          </button>
+          <button type="button" class="tpr-btn ${ui.mobilePane === 'students' ? 'primary' : ''}" data-tpr-mob="students" style="flex:1;">
+            👥 Student Counts (${stuStatusList.length})
+          </button>
+        </div>
+
+        <div class="tpr-workspace">
+          <!-- LEFT PANE: PROGRAMS & ADMISSION NO. SLOTS -->
+          <div class="${ui.mobilePane === 'students' ? 'tpr-pane-hidden-mob' : ''}">
+            <div class="tpr-filter-bar">
+              <input id="tprProgSearch" class="tpr-inp" type="text" value="${esc(ui.progSearch)}"
+                placeholder="🔍 Search program code or name..." />
+              <select id="tprProgCat" class="tpr-sel">
+                <option value="">🏷️ All Categories</option>
+                ${st.categories.map(c => `<option value="${esc(c.id)}" ${ui.progCat === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+              </select>
+              ${!isSports ? `
+                <select id="tprProgStage" class="tpr-sel">
+                  <option value="">🎭 Stage &amp; Non-Stage</option>
+                  <option value="Stage" ${ui.progStage === 'Stage' ? 'selected' : ''}>🎭 Stage</option>
+                  <option value="Non-Stage" ${ui.progStage === 'Non-Stage' ? 'selected' : ''}>✍️ Non-Stage</option>
+                </select>
+              ` : ''}
+              <select id="tprProgFill" class="tpr-sel">
+                <option value="all" ${ui.progFill === 'all' ? 'selected' : ''}>All (${st.items.length})</option>
+                <option value="open" ${ui.progFill === 'open' ? 'selected' : ''}>Slots Remaining</option>
+                <option value="filled" ${ui.progFill === 'filled' ? 'selected' : ''}>Fully Filled</option>
+                <option value="empty" ${ui.progFill === 'empty' ? 'selected' : ''}>Not Registered</option>
+              </select>
+            </div>
+
+            ${filteredItems.length === 0 ? `
+              <div style="text-align:center;padding:38px 16px;border:1.5px dashed #cbd5e1;border-radius:18px;opacity:0.78;">
+                <div style="font-size:32px;margin-bottom:6px;">📋</div>
+                <div style="font-weight:800;">No ${activeWing} programs match your filter.</div>
+              </div>
+            ` : `
+              <div class="tpr-prog-grid">
+                ${filteredItems.map(it => renderProgramCardHtml(it, stuStatusMap)).join('')}
+              </div>
+            `}
+          </div>
+
+          <!-- RIGHT PANE: LIVE AUTO-UPDATING STUDENT COUNTS (MATCHING SCREENSHOT) -->
+          <div class="tpr-stu-panel ${ui.mobilePane === 'programs' ? 'tpr-pane-hidden-mob' : ''}">
+            <div class="tpr-stu-panel-head">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;">
+                <div style="font-weight:900;font-size:14px;">👥 Live Student Counts (${filteredStus.length}/${stuStatusList.length})</div>
+                <span class="tpr-badge ${totalIncompleteStu > 0 ? 'tpr-b-red' : 'tpr-b-green'}">
+                  ${totalIncompleteStu > 0 ? `${totalIncompleteStu} Incomplete` : 'All Ready'}
+                </span>
+              </div>
+              <input id="tprStuSearch" class="tpr-inp" type="text" value="${esc(ui.stuSearch)}"
+                placeholder="🔍 Search Adm No. or Student Name..." style="width:100%;margin-bottom:7px;" />
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                <select id="tprStuCat" class="tpr-sel" style="width:100%;padding:6px 8px !important;font-size:11.5px !important;">
+                  <option value="">All Sections</option>
+                  ${st.categories.map(c => `<option value="${esc(c.id)}" ${ui.stuCat === String(c.id) ? 'selected' : ''}>${esc(c.code || c.name)}</option>`).join('')}
+                </select>
+                <select id="tprStuStatus" class="tpr-sel" style="width:100%;padding:6px 8px !important;font-size:11.5px !important;">
+                  <option value="all" ${ui.stuStatus === 'all' ? 'selected' : ''}>All Students</option>
+                  <option value="incomplete" ${ui.stuStatus === 'incomplete' ? 'selected' : ''}>🔴 Incomplete</option>
+                  <option value="complete" ${ui.stuStatus === 'complete' ? 'selected' : ''}>✅ Complete</option>
+                  <option value="maxed" ${ui.stuStatus === 'maxed' ? 'selected' : ''}>⚠️ Limit Full</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="tpr-stu-list">
+              ${filteredStus.length === 0
+                ? `<div style="text-align:center;padding:26px 10px;opacity:0.7;font-size:12px;font-weight:700;">No students found.</div>`
+                : filteredStus.map(s => {
+                    const p = s.p;
+                    const photo = getStudentPhoto(p);
+                    const initials = String(p.name || '?').trim().slice(0, 2).toUpperCase();
+                    const cardCls = s.anyMaxed ? 'maxed' : (s.incomplete ? '' : 'ok');
+                    const catTag = s.cat ? (s.cat.code || s.cat.name.slice(0, 4).toUpperCase()) : '—';
+
+                    return `
+                      <div class="tpr-stu-card ${cardCls}" data-tpr-stu-card="${esc(p.id)}" title="Click to view registered programs">
+                        <div class="tpr-stu-top">
+                          <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+                            ${photo
+                              ? `<img src="${esc(photo)}" class="tpr-avatar-sm" alt="" />`
+                              : `<span class="tpr-avatar-init sm">${esc(initials)}</span>`
+                            }
+                            <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                              <span style="color:#4f46e5;font-weight:900;font-size:12.5px;">#${esc(getAdmNo(p))}</span>
+                              <span style="font-weight:900;font-size:13px;margin-left:5px;">${esc(p.name)}</span>
+                            </div>
+                          </div>
+                          <span class="tpr-badge tpr-b-slate">${esc(catTag)}</span>
+                        </div>
+
+                        <div class="tpr-stu-pills">
+                          ${isSports
+                            ? `<span class="tpr-cnt-pill ${s.sportsMaxed ? 'max' : (s.incomplete ? '' : 'ok')}">⚽ Sprt: ${s.sportsCnt}/${s.lim.maxSports}</span>`
+                            : `<span class="tpr-cnt-pill ${s.stageMaxed ? 'max' : (s.stageCnt > 0 && s.stageCnt >= s.lim.minStage ? 'ok' : '')}">🎭 Stg: ${s.stageCnt}/${s.lim.maxStage}</span>
+                               <span class="tpr-cnt-pill ${s.nonStageMaxed ? 'max' : (s.nonStageCnt > 0 && s.nonStageCnt >= s.lim.minNonStage ? 'ok' : '')}">✍️ NS: ${s.nonStageCnt}/${s.lim.maxNonStage}</span>`
+                          }
+                          <span class="tpr-cnt-pill ${s.totalMaxed ? 'max' : (s.incomplete ? '' : 'ok')}">Tot: ${s.total}</span>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')
+              }
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    bindStudioEvents(root, stuStatusMap);
+  }
+
+  function renderProgramCardHtml(it, stuStatusMap) {
+    const cat = st.catsById[String(it.category_id)] || null;
+    const regs = st.regsByItemId[String(it.id)] || [];
+    const maxSlots = getItemSlots(it);
+    const totalSlots = Math.max(maxSlots, regs.length);
+    const isFull = regs.length >= maxSlots;
+    const locked = isProgramRegistrationLocked(it);
+    const needsTopic = Boolean(it.requires_item_details);
+
+    const slotsHtml = [];
+    for (let i = 0; i < totalSlots; i++) {
+      const reg = regs[i] || null;
+      const slotKey = `${it.id}__${i}`;
+
+      if (reg) {
+        const stu = st.allPartsById[String(reg.participant_id)] || null;
+        const photo = stu ? getStudentPhoto(stu) : '';
+        const initials = stu ? String(stu.name || '?').trim().slice(0, 2).toUpperCase() : '?';
+        const stuInfo = stu ? stuStatusMap[String(stu.id)] : null;
+        const cntTag = stuInfo
+          ? (isSports ? `Sprt ${stuInfo.sportsCnt}/${stuInfo.lim.maxSports}` : `Stg ${stuInfo.stageCnt}/${stuInfo.lim.maxStage} • NS ${stuInfo.nonStageCnt}/${stuInfo.lim.maxNonStage}`)
+          : '';
+
+        slotsHtml.push(`
+          <div class="tpr-slot filled">
+            <div class="tpr-slot-row">
+              ${photo
+                ? `<img src="${esc(photo)}" class="tpr-avatar" alt="" />`
+                : `<span class="tpr-avatar-init">${esc(initials)}</span>`
+              }
+              <div style="flex:1;min-width:0;">
+                <div style="font-weight:900;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                  <span style="color:#4f46e5;">#${esc(stu ? getAdmNo(stu) : '—')}</span>
+                  ${esc(stu ? stu.name : 'Registered Student')}
+                </div>
+                <div style="font-size:10.5px;opacity:0.78;font-weight:700;margin-top:2px;">
+                  Slot ${i + 1}${cntTag ? ' • ' + esc(cntTag) : ''}${stu && getStudentClass(stu) ? ' • ' + esc(getStudentClass(stu)) : ''}
+                </div>
+              </div>
+              ${!locked ? `
+                <button type="button" class="tpr-btn danger mini"
+                  data-tpr-rm-reg="${esc(reg.id)}"
+                  data-tpr-rm-item="${esc(it.name)}"
+                  data-tpr-rm-stu="${esc(stu ? stu.name : 'Student')}"
+                  title="Remove from Slot ${i + 1}">✕</button>
+              ` : ''}
+            </div>
+            ${needsTopic ? `
+              <div style="display:flex;gap:5px;margin-top:7px;">
+                <input type="text" class="tpr-slot-inp" value="${esc(reg.item_title || '')}"
+                  data-tpr-topic-inp="${esc(reg.id)}"
+                  placeholder="🎵 Enter Song / Speech Topic..." ${locked ? 'disabled' : ''} style="font-size:11.5px !important;padding:5px 8px !important;" />
+                ${!locked ? `<button type="button" class="tpr-btn mini" data-tpr-topic-save="${esc(reg.id)}">💾</button>` : ''}
+              </div>
+            ` : ''}
+          </div>
+        `);
+      } else {
+        const typed = slotDraftText[slotKey] || '';
+        slotsHtml.push(`
+          <div class="tpr-slot">
+            <div class="tpr-slot-row">
+              <span class="tpr-slot-tag">Slot ${i + 1}</span>
+              <input type="text" class="tpr-slot-inp"
+                value="${esc(typed)}"
+                data-tpr-adm-inp="${esc(it.id)}"
+                data-tpr-slot-key="${esc(slotKey)}"
+                placeholder="${locked ? '🔒 Locked by Admin' : 'Enter Adm No. & press Enter'}"
+                ${locked ? 'disabled' : ''} />
+              <button type="button" class="tpr-btn primary mini"
+                data-tpr-adm-add="${esc(it.id)}"
+                data-tpr-slot-key="${esc(slotKey)}"
+                ${locked ? 'disabled' : ''}>✓ Add</button>
+            </div>
+            ${needsTopic && !locked ? `
+              <input type="text" class="tpr-slot-inp"
+                data-tpr-new-topic="${esc(slotKey)}"
+                placeholder="🎵 Song / Topic (optional)"
+                style="margin-top:6px;width:100%;font-size:11.5px !important;padding:5px 8px !important;" />
+            ` : ''}
+            <div class="tpr-slot-preview" id="tprPrev_${esc(slotKey)}"></div>
+          </div>
+        `);
+      }
+    }
+
+    return `
+      <div class="tpr-prog-card ${locked ? 'locked' : (isFull ? 'full' : '')}">
+        <div class="tpr-prog-head">
+          <div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px;">
+              ${it.item_code ? `<span class="tpr-badge tpr-b-blue">${esc(it.item_code)}</span>` : ''}
+              ${cat ? `<span class="tpr-badge tpr-b-slate">${esc(cat.name)}</span>` : ''}
+              <span class="tpr-badge tpr-b-purple">${esc(getItemType(it))}</span>
+              ${!isSports ? `<span class="tpr-badge ${it.stage_type === 'Non-Stage' ? 'tpr-b-amber' : 'tpr-b-blue'}">${it.stage_type === 'Non-Stage' ? '✍️ NS' : '🎭 Stg'}</span>` : ''}
+            </div>
+            <div class="tpr-prog-name">${esc(it.name)}</div>
+          </div>
+          <div style="text-align:right;flex-shrink:0;">
+            <span class="tpr-badge ${locked ? 'tpr-b-red' : (isFull ? 'tpr-b-green' : 'tpr-b-slate')}">
+              ${locked ? '🔒 Locked' : `${regs.length}/${maxSlots} Slots`}
+            </span>
+          </div>
+        </div>
+        <div class="tpr-slots-body">
+          ${slotsHtml.join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderInlineSlotPreview(slotKey, itemId, rawVal, stuStatusMap) {
+    const prevEl = document.getElementById(`tprPrev_${slotKey}`);
+    if (!prevEl) return;
+    const val = String(rawVal || '').trim();
+    if (!val) {
+      prevEl.innerHTML = '';
+      return;
+    }
+
+    const item = st.itemsById[String(itemId)];
+    const check = validateCandidateForProgram(val, item, stuStatusMap);
+
+    if (check.ok && check.stu) {
+      const stu = check.stu;
+      const photo = getStudentPhoto(stu);
+      const initials = String(stu.name || '?').trim().slice(0, 2).toUpperCase();
+      prevEl.innerHTML = `
+        ${photo
+          ? `<img src="${esc(photo)}" class="tpr-avatar-sm" style="width:24px;height:24px;border-radius:7px;" />`
+          : `<span class="tpr-avatar-init sm" style="width:24px;height:24px;font-size:9.5px;">${esc(initials)}</span>`
+        }
+        <span style="color:#15803d;">✅ ${esc(stu.name)} — Press Enter or click ✓ Add</span>
+      `;
+    } else if (check.code === 'wrong_team') {
+      prevEl.innerHTML = `<span style="color:#dc2626;">🚨 Wrong Team! (${esc(check.stu?.name || '')})</span>`;
+    } else if (check.code === 'wrong_category') {
+      prevEl.innerHTML = `<span style="color:#dc2626;">🚨 Wrong Category! (${esc(check.stu?.name || '')})</span>`;
+    } else if (check.code === 'limit_reached') {
+      prevEl.innerHTML = `<span style="color:#d97706;">🚨 Limit Reached! (${esc(check.stu?.name || '')})</span>`;
+    } else if (check.code === 'duplicate') {
+      prevEl.innerHTML = `<span style="color:#d97706;">⚠️ Already registered in this program</span>`;
+    } else {
+      prevEl.innerHTML = `<span style="color:#94a3b8;">Searching Adm No. "${esc(val)}"...</span>`;
+    }
+  }
+
+  function bindStudioEvents(root, stuStatusMap) {
+    // Export & Sync Buttons
+    root.querySelector('#tprPdfBtn')?.addEventListener('click', exportTeamRegistrationsPDF);
+    root.querySelector('#tprXlsBtn')?.addEventListener('click', exportTeamRegistrationsExcel);
+    root.querySelector('#tprEmailBtn')?.addEventListener('click', () => openTeamShareModal('email'));
+    root.querySelector('#tprWaBtn')?.addEventListener('click', () => openTeamShareModal('whatsapp'));
+    root.querySelector('#tprSyncBtn')?.addEventListener('click', () => loadAllData(false));
+
+    // Mobile Switcher
+    root.querySelectorAll('[data-tpr-mob]').forEach(btn => {
+      btn.onclick = () => { ui.mobilePane = btn.dataset.tprMob; renderStudio(root); };
+    });
+
+    // Program Filters
+    const ps = root.querySelector('#tprProgSearch');
+    if (ps) {
+      ps.oninput = e => {
+        ui.progSearch = e.target.value;
+        renderStudio(root);
+        const f = root.querySelector('#tprProgSearch');
+        if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+      };
+    }
+    root.querySelector('#tprProgCat')?.addEventListener('change', e => { ui.progCat = e.target.value; renderStudio(root); });
+    root.querySelector('#tprProgStage')?.addEventListener('change', e => { ui.progStage = e.target.value; renderStudio(root); });
+    root.querySelector('#tprProgFill')?.addEventListener('change', e => { ui.progFill = e.target.value; renderStudio(root); });
+
+    // Student Panel Filters
+    const ss = root.querySelector('#tprStuSearch');
+    if (ss) {
+      ss.oninput = e => {
+        ui.stuSearch = e.target.value;
+        renderStudio(root);
+        const f = root.querySelector('#tprStuSearch');
+        if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+      };
+    }
+    root.querySelector('#tprStuCat')?.addEventListener('change', e => { ui.stuCat = e.target.value; renderStudio(root); });
+    root.querySelector('#tprStuStatus')?.addEventListener('change', e => { ui.stuStatus = e.target.value; renderStudio(root); });
+
+    // Student Cards Click -> View Programs Popup
+    root.querySelectorAll('[data-tpr-stu-card]').forEach(card => {
+      card.onclick = () => {
+        const sInfo = stuStatusMap[card.dataset.tprStuCard];
+        if (sInfo) openStudentDetailPopup(sInfo);
+      };
+    });
+
+    // Admission No. Slot Inputs (Live Preview + Enter Submit)
+    root.querySelectorAll('[data-tpr-adm-inp]').forEach(inp => {
+      const itemId = inp.dataset.tprAdmInp;
+      const slotKey = inp.dataset.tprSlotKey;
+
+      if (inp.value) renderInlineSlotPreview(slotKey, itemId, inp.value, stuStatusMap);
+
+      inp.oninput = e => {
+        slotDraftText[slotKey] = e.target.value;
+        renderInlineSlotPreview(slotKey, itemId, e.target.value, stuStatusMap);
+      };
+      inp.onkeydown = e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const topicInp = root.querySelector(`[data-tpr-new-topic="${slotKey}"]`);
+          registerSlotParticipant(itemId, slotKey, inp.value, topicInp ? topicInp.value : '');
+        }
+      };
+    });
+
+    // ✓ Add Slot Buttons
+    root.querySelectorAll('[data-tpr-adm-add]').forEach(btn => {
+      btn.onclick = () => {
+        const itemId = btn.dataset.tprAdmAdd;
+        const slotKey = btn.dataset.tprSlotKey;
+        const inp = root.querySelector(`[data-tpr-adm-inp="${itemId}"][data-tpr-slot-key="${slotKey}"]`);
+        const topicInp = root.querySelector(`[data-tpr-new-topic="${slotKey}"]`);
+        registerSlotParticipant(itemId, slotKey, inp ? inp.value : '', topicInp ? topicInp.value : '');
+      };
+    });
+
+    // Remove Registered Slot Buttons
+    root.querySelectorAll('[data-tpr-rm-reg]').forEach(btn => {
+      btn.onclick = () => removeRegistrationRecord(btn.dataset.tprRmReg, btn.dataset.tprRmItem, btn.dataset.tprRmStu);
+    });
+
+    // Update Song/Topic on Filled Slot
+    root.querySelectorAll('[data-tpr-topic-save]').forEach(btn => {
+      btn.onclick = () => {
+        const regId = btn.dataset.tprTopicSave;
+        const inp = root.querySelector(`[data-tpr-topic-inp="${regId}"]`);
+        if (inp) updateRegistrationTopic(regId, inp.value);
+      };
+    });
+  }
+
+  // =========================================================
+  // 9. BOOTSTRAP & LIVE POLLING FOR NEW ADMIN PROGRAMS
+  // =========================================================
+  function boot() {
+    injectStyles();
+    loadAllData(true);
+
+    setTimeout(() => loadAllData(true), 600);
+    setTimeout(() => loadAllData(true), 1500);
+
+    // Re-load as soon as Team Login succeeds
+    window.addEventListener('fp:team-detected', () => {
+      setTimeout(() => loadAllData(true), 300);
+    });
+
+    // Lightweight 15-second background sync so Admin's newly uploaded programs appear automatically
+    setInterval(() => {
+      if (document.visibilityState === 'visible' && !isLoginScreenVisible()) {
+        const activeTag = (document.activeElement && document.activeElement.tagName || '').toUpperCase();
+        // Avoid re-rendering mid-typing in an input box
+        if (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA' && activeTag !== 'SELECT') {
+          loadAllData(true);
+        }
+      }
+    }, 15000);
+
+    // Watch for login completion or tab switch inside Team Portal
+    let obsTimer = null;
+    const obs = new MutationObserver(() => {
+      if (isLoginScreenVisible()) return;
+      clearTimeout(obsTimer);
+      obsTimer = setTimeout(() => {
+        if (!st.activeTeam) {
+          loadAllData(true);
+        } else if (!document.getElementById('tprStudioRoot')) {
+          mountAndRenderStudio();
+        } else {
+          const root = document.getElementById('tprStudioRoot');
+          if (root && root.parentElement) hideLegacyRegistrationBlocks(root.parentElement);
+        }
+      }, 220);
+    });
+    if (document.body) obs.observe(document.body, { childList: true, subtree: true });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
