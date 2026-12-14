@@ -419,6 +419,7 @@ const db = window.supabase.createClient(
     'entered-results-tab.js',
     'participants-hub.js',
     'print-results-hub.js',
+    'search-hub.js',
     'theme-contrast-fix.js'
   ];
 
