@@ -1071,7 +1071,7 @@
         code: 'duplicate',
         stu,
         title: 'Duplicate Student! (ഒരേ കുട്ടിയെ 2 തവണ ചേർക്കാനാവില്ല)',
-        shortText: `🚨 Duplicate! ${stu.name} ഈ പരിപാടിയിൽ നേരത്തെ ചേർത്തിട്ടുണ്ട്`,
+        shortText: `🚨 Duplicate! ${stu.name} Already added to this program`,
         message: `"${stu.name}" (#${getAdmNo(stu)}) ഇതിനകം "${item.name}" എന്ന പരിപാടിയിൽ രജിസ്റ്റർ ചെയ്തിട്ടുണ്ട്.`
       };
     }
