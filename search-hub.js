@@ -1079,24 +1079,28 @@
 
   function identifyMenuSlot(btn) {
     if (!btn) return null;
-    if (btn.id === 'phStatusNavBtn') return { key: 'part_status', order: 6, label: '6. Participants Status & Points' };
-    if (btn.id === 'erAdminNavBtn') return { key: 'entered_res', order: 9, label: '9. Entered Results' };
-    if (btn.id === 'prAdminNavBtn') return { key: 'print', order: 10, label: '10. Print' };
-    if (btn.id === 'shAdminNavBtn') return { key: 'search', order: 12, label: '12. Search' };
+    if (btn.id === 'phStatusNavBtn') return { key: 'hidden_status', order: 99, label: '', hide: true };
+    if (btn.id === 'amAllTeamsNavBtn') return { key: 'all_teams_progs', order: 7, label: `7. ${activeWing} Programs & All-Teams Participants` };
+    if (btn.id === 'amJudgingNavBtn') return { key: 'judging', order: 8, label: '8. Judging List' };
+    if (btn.id === 'erAdminNavBtn') return { key: 'entered_res', order: 10, label: '10. Entered Results' };
+    if (btn.id === 'prAdminNavBtn') return { key: 'print', order: 11, label: '11. Print' };
+    if (btn.id === 'shAdminNavBtn') return { key: 'search', order: 13, label: '13. Search' };
 
     const t = (btn.textContent || '').trim();
     if (/Fest\s*Info/i.test(t)) return { key: 'fest', order: 1, label: '1. Fest Info' };
-    if (/Teams/i.test(t)) return { key: 'teams', order: 2, label: '2. Teams & Pin' };
+    if (/Teams/i.test(t) && !/All-Teams/i.test(t)) return { key: 'teams', order: 2, label: '2. Teams & Pin' };
     if (/Categories/i.test(t)) return { key: 'cats', order: 3, label: '3. Categories' };
     if (/\bItems\b/i.test(t)) return { key: 'items', order: 4, label: '4. Items' };
-    if (/Participants\s*Status/i.test(t)) return { key: 'part_status', order: 6, label: '6. Participants Status & Points' };
-    if (/\bParticipants\b/i.test(t)) return { key: 'parts', order: 5, label: '5. Participants' };
-    if (/Registration/i.test(t)) return { key: 'regs', order: 7, label: '7. Registration & Codes' };
-    if (/Entered\s*Results/i.test(t)) return { key: 'entered_res', order: 9, label: '9. Entered Results' };
-    if (/\bResults\b/i.test(t)) return { key: 'results', order: 8, label: '8. Results' };
-    if (/^\d*\.?\s*Print\b/i.test(t)) return { key: 'print', order: 10, label: '10. Print' };
-    if (/Stage\s*Schedule/i.test(t)) return { key: 'schedule', order: 11, label: '11. Stage Schedule' };
-    if (/\bGallery\b/i.test(t)) return { key: 'gallery', order: 13, label: '13. Gallery' };
+    if (/Participants\s*Status/i.test(t)) return { key: 'hidden_status', order: 99, label: '', hide: true };
+    if (/\bParticipants\b/i.test(t) && !/All-Teams/i.test(t)) return { key: 'parts', order: 5, label: '5. Participants' };
+    if (/Registration/i.test(t)) return { key: 'regs', order: 6, label: '6. Registration & Codes' };
+    if (/All-Teams\s+Participants/i.test(t)) return { key: 'all_teams_progs', order: 7, label: `7. ${activeWing} Programs & All-Teams Participants` };
+    if (/Judging\s*List/i.test(t)) return { key: 'judging', order: 8, label: '8. Judging List' };
+    if (/Entered\s*Results/i.test(t)) return { key: 'entered_res', order: 10, label: '10. Entered Results' };
+    if (/\bResults\b/i.test(t)) return { key: 'results', order: 9, label: '9. Results' };
+    if (/^\d*\.?\s*Print\b/i.test(t)) return { key: 'print', order: 11, label: '11. Print' };
+    if (/Stage\s*Schedule/i.test(t)) return { key: 'schedule', order: 12, label: '12. Stage Schedule' };
+    if (/\bGallery\b/i.test(t)) return { key: 'gallery', order: 14, label: '14. Gallery' };
     return null;
   }
 
@@ -1115,6 +1119,11 @@
     directButtons.forEach(btn => {
       const info = identifyMenuSlot(btn);
       if (info) {
+        if (info.hide) {
+          btn.style.setProperty('display', 'none', 'important');
+          extras.push(btn);
+          return;
+        }
         if (info.key === 'gallery') btn.dataset.erGalFixed = '1';
         updateButtonLabelSafe(btn, info.label);
         classified.push({ btn, order: info.order });
@@ -1126,7 +1135,6 @@
     classified.sort((a, b) => a.order - b.order);
     const desired = [...classified.map(x => x.btn), ...extras];
 
-    // Check if DOM order already matches to avoid unnecessary mutations
     let needsReorder = false;
     for (let i = 0; i < desired.length; i++) {
       if (directButtons[i] !== desired[i]) {

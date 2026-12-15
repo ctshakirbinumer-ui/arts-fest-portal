@@ -425,6 +425,7 @@ const db = window.supabase.createClient(
     'search-hub.js',
     'bulk-delete-manager.js',
     'smart-share-hub.js',
+    'admin-menu-organizer.js',
     'theme-contrast-fix.js'
   ];
 
