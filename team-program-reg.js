@@ -1,4 +1,6 @@
 // team-program-reg.js - Upgraded Team Portal Program Registration Studio
+// Fixed: High-specificity visibility lock & exact anchoring below "My Team Registration (Edit Own Slots)"
+//        so legacy smart-registration.js CSS can never hide it + clean switching with all Team Menu tabs
 // Features:
 // 1) Auto-syncs new programs uploaded in Admin Panel (Realtime + Live Poll)
 // 2) Exact Admission No. input slots per program (based on max_per_team) + Instant Student Name & Photo preview
@@ -44,7 +46,8 @@
     stuSearch: '',
     stuCat: '',
     stuStatus: 'all', // all | incomplete | complete | maxed
-    mobilePane: 'programs' // programs | students
+    mobilePane: 'programs', // programs | students
+    subTabMode: 'my' // 'my' (My Team Registration) | 'all' (All Programs & All Teams Entries)
   };
 
   let slotDraftText = {}; // key: `${itemId}__${slotIdx}` -> typed Adm No.
@@ -176,7 +179,6 @@
     if (!item || !st.activeTeam) return false;
     const itemIdStr = String(item.id);
 
-    // Explicitly approved specific item overrides team lock
     if (st.approvedItemIds.has(itemIdStr)) return false;
 
     const t = st.activeTeam;
@@ -206,7 +208,7 @@
   }
 
   // =========================================================
-  // 2. STYLES — CLEAN, SOOTHING 2-COLUMN REGISTRATION STUDIO
+  // 2. STYLES — ULTRA-SAFE VISIBILITY LOCK + SOOTHING 2-COLUMN UI
   // =========================================================
   function injectStyles() {
     let style = document.getElementById('tprStudioStyles');
@@ -214,7 +216,24 @@
       style = document.createElement('style');
       style.id = 'tprStudioStyles';
       style.textContent = `
-        [data-tpr-legacy-hidden="1"] {
+        /* CRITICAL FIX: Guarantee #tprStudioRoot stays visible when active even if smart-registration.js hides siblings */
+        html body div#tprStudioRoot[data-tpr-visible="1"],
+        html body #tprStudioRoot[data-tpr-visible="1"] {
+          display: block !important;
+          visibility: visible !important;
+          opacity: 1 !important;
+          height: auto !important;
+          min-height: 240px !important;
+          overflow: visible !important;
+          position: relative !important;
+          z-index: 5 !important;
+        }
+        html body div#tprStudioRoot[data-tpr-visible="0"],
+        html body #tprStudioRoot[data-tpr-visible="0"] {
+          display: none !important;
+        }
+
+        html body [data-tpr-legacy-hidden="1"] {
           display: none !important;
         }
 
@@ -447,7 +466,6 @@
           gap: 9px;
         }
 
-        /* Slot Box (Filled vs Empty Input) */
         .tpr-slot {
           padding: 9px 10px;
           border-radius: 13px;
@@ -540,7 +558,7 @@
         .tpr-avatar-init.sm { width: 30px; height: 30px; border-radius: 9px; font-size: 10.5px; }
         body.fest-dark .tpr-avatar-init { background: #312e81; color: #e0e7ff; }
 
-        /* Right Panel: Live Student Status Cards (Exact Styled Upgrade of Screenshot!) */
+        /* Right Panel: Live Student Status Cards */
         .tpr-stu-panel {
           position: sticky;
           top: 76px;
@@ -655,7 +673,7 @@
         .tpr-b-slate { background: #e2e8f0; color: #334155; }
         body.fest-dark .tpr-b-slate { background: #1e293b; color: #cbd5e1; }
 
-        /* Alert & Share Modals */
+        /* Modals */
         .tpr-modal-bg {
           position: fixed;
           inset: 0;
@@ -721,7 +739,7 @@
   }
 
   // =========================================================
-  // 3. VALIDATION ALERT MODAL (WRONG TEAM / WRONG CATEGORY / LIMIT REACHED)
+  // 3. VALIDATION ALERT MODAL
   // =========================================================
   function showValidationAlert(title, message, detailLines = []) {
     document.getElementById('tprAlertModal')?.remove();
@@ -774,6 +792,20 @@
       const found = teamsList.find(t => String(t.id) === String(id));
       if (found) return found;
     }
+    // Fallback: match sidebar "Code: KNR" or access bar "KANNUR Portal Access:"
+    const bodyText = String((document.body && document.body.innerText) || '');
+    const codeMatch = bodyText.match(/Code:\s*([A-Za-z0-9_-]{2,20})/i);
+    if (codeMatch && codeMatch[1]) {
+      const c = codeMatch[1].trim().toLowerCase();
+      const found = teamsList.find(t => String(t.code || '').trim().toLowerCase() === c);
+      if (found) return found;
+    }
+    const accessMatch = bodyText.match(/([^\n]{2,40})\s+Portal\s+Access:/i);
+    if (accessMatch && accessMatch[1]) {
+      const nm = accessMatch[1].trim().toLowerCase();
+      const found = teamsList.find(t => String(t.name || '').trim().toLowerCase() === nm);
+      if (found) return found;
+    }
     return null;
   }
 
@@ -807,7 +839,6 @@
       st.items = Array.isArray(items) ? items : [];
       st.allParticipants = Array.isArray(allParts) ? allParts : [];
 
-      // Fallback if registrations table doesn't store team_id on every row
       let teamRegs = Array.isArray(regs) ? regs : [];
       if (teamRegs.length === 0) {
         const allWingRegs = await restGet(`registrations?select=*&wing=eq.${activeWing}`);
@@ -853,6 +884,7 @@
 
       st.loaded = true;
       setupRealtimeSync();
+      injectStyles();
       mountAndRenderStudio();
     } catch (_) {
     } finally {
@@ -919,20 +951,9 @@
       }
 
       map[String(p.id)] = {
-        p,
-        cat,
-        lim,
-        regs,
-        stageCnt,
-        nonStageCnt,
-        sportsCnt,
-        total,
-        stageMaxed,
-        nonStageMaxed,
-        sportsMaxed,
-        totalMaxed,
-        anyMaxed,
-        incomplete
+        p, cat, lim, regs,
+        stageCnt, nonStageCnt, sportsCnt, total,
+        stageMaxed, nonStageMaxed, sportsMaxed, totalMaxed, anyMaxed, incomplete
       };
     });
     return map;
@@ -984,7 +1005,6 @@
     const stuCat = st.catsById[String(stu.category_id)] || null;
     const itemCat = st.catsById[String(item.category_id)] || null;
 
-    // 1. WRONG TEAM CHECK
     if (String(stu.team_id) !== String(st.activeTeam.id)) {
       return {
         ok: false,
@@ -1000,7 +1020,6 @@
       };
     }
 
-    // 2. WRONG CATEGORY CHECK (unless General / Kulliyya open program)
     if (!isOpenCategoryItem(item) && item.category_id && String(stu.category_id) !== String(item.category_id)) {
       return {
         ok: false,
@@ -1015,7 +1034,6 @@
       };
     }
 
-    // 3. ALREADY REGISTERED IN THIS SAME PROGRAM
     const progRegs = st.regsByItemId[String(item.id)] || [];
     if (progRegs.some(r => String(r.participant_id) === String(stu.id))) {
       return {
@@ -1028,7 +1046,6 @@
       };
     }
 
-    // 4. PROGRAM LIMIT CHECK (Stage / Non-Stage / Sports / Total)
     const sInfo = stuStatusMap[String(stu.id)];
     if (sInfo) {
       const lim = sInfo.lim;
@@ -1547,77 +1564,134 @@
   }
 
   // =========================================================
-  // 7. FIND REGISTRATION CONTAINER & MOUNT STUDIO CLEANLY
+  // 7. EXACT ANCHORING BELOW "My Team Registration (Edit Own Slots)" BAR
   // =========================================================
-  function findRegistrationMountTarget() {
-    if (isLoginScreenVisible()) return null;
-
-    // 1. Direct registration section ID if present
-    const directSec = document.querySelector(
-      '#section-register, #section-registrations, #tab-register, #regSection, #programRegistrationSection'
+  function findSubTabBar() {
+    const myRegBtn = Array.from(document.querySelectorAll('button')).find(b =>
+      !b.closest('#tprStudioRoot') && /My\s*Team\s*Registration/i.test((b.textContent || '').trim())
     );
-    if (directSec) return directSec;
+    if (!myRegBtn) return null;
 
-    // 2. Locate container currently holding legacy Smart Registration / Program Registration cards
-    const marker = Array.from(document.querySelectorAll('h1, h2, h3, div')).find(el => {
-      if (el.closest('#tprStudioRoot')) return false;
-      const t = (el.textContent || '').trim();
-      return t.length < 120 && (
-        /Smart\s+Program\s+Registration|Register\s+Programs|Program\s+Registration/i.test(t) ||
-        (/Stg:\s*\d+\/\d+/i.test(t) && /NS:\s*\d+\/\d+/i.test(t))
-      );
-    });
-
-    if (marker) {
-      let cur = marker;
-      while (cur && cur.parentElement && cur.parentElement !== document.body) {
-        if (/section|tab|panel|reg|smart/i.test((cur.id || '') + ' ' + (cur.className || ''))) {
-          return cur.parentElement.tagName === 'MAIN' ? cur : cur.parentElement;
+    // Walk up to the rounded card bar containing both "My Team Registration" and "All Programs & All Teams Entries"
+    let bar = myRegBtn.parentElement;
+    while (bar && bar !== document.body) {
+      const txt = bar.textContent || '';
+      if (/All\s*Programs\s*&?\s*All\s*Teams/i.test(txt)) {
+        if (bar.parentElement && bar.parentElement !== document.body && bar.parentElement.children.length <= 2 &&
+            /Edit\s+only\s+your\s+team/i.test(bar.parentElement.textContent || '')) {
+          return bar.parentElement;
         }
-        if (cur.parentElement.tagName === 'MAIN') return cur;
-        cur = cur.parentElement;
+        return bar;
       }
+      bar = bar.parentElement;
     }
-
-    // 3. Fallback: main container inside team dashboard
-    return document.querySelector('#teamDashboard main, main, #teamDashboard, .max-w-7xl, .container') || document.body;
+    return myRegBtn.parentElement;
   }
 
-  function hideLegacyRegistrationBlocks(container) {
-    if (!container) return;
+  function isProgramRegViewActive() {
+    if (isLoginScreenVisible()) return false;
+    const bar = findSubTabBar();
+    if (bar) {
+      // If the sub-tab bar is hidden, user is on another Team Menu tab (Item Registration, Search, Dashboard, etc.)
+      if (bar.offsetParent === null) return false;
+      return ui.subTabMode === 'my';
+    }
 
-    Array.from(container.children).forEach(ch => {
-      if (ch.id === 'tprStudioRoot') return;
+    // Fallback if team-hub sub-tab bar doesn't exist
+    const sideBtns = Array.from(document.querySelectorAll('aside button, nav button, [class*="sidebar" i] button'));
+    const activeOther = sideBtns.find(b =>
+      (b.classList.contains('active') || /gradient/i.test(getComputedStyle(b).backgroundImage || '')) &&
+      !/Program\s*Registration/i.test(b.textContent || '')
+    );
+    return !activeOther;
+  }
+
+  function syncLegacyVisibility(mountParent, subTabBar, shouldShowOurs) {
+    if (!mountParent) return;
+
+    Array.from(mountParent.children).forEach(ch => {
+      if (ch.id === 'tprStudioRoot' || ch === subTabBar) return;
       if (ch.tagName === 'HEADER' || ch.tagName === 'NAV' || ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') return;
       if (ch.id === 'festWingSwitcherBar') return;
 
       const txt = ch.textContent || '';
-      const isLegacyReg =
-        /Stg:\s*\d+\/\d+|NS:\s*\d+\/\d+|Smart\s+Program\s+Registration|Register\s+Candidate|Select\s+Program\s+to\s+Register/i.test(txt) ||
-        /sr-|smartReg/i.test((ch.id || '') + ' ' + (ch.className || ''));
+      if (/Portal\s+Access:/i.test(txt) && txt.length < 250) return;
 
-      const isOtherTab = /Add\s+New\s+Student|Bulk\s+Upload\s+Students|Published\s+Results|Team\s+Standings|Leaderboard/i.test(txt) && !isLegacyReg;
+      const isAllTeamsView = /All\s+Teams\s+Entries|All\s+Teams\s+Registrations|Team\s+Comparison/i.test(txt) && !/Stg:\s*\d+\/\d+/i.test(txt);
+      const isLegacyMyReg =
+        !isAllTeamsView && (
+          /Stg:\s*\d+\/\d+|NS:\s*\d+\/\d+|Smart\s+Program\s+Registration|Register\s+Candidate|Select\s+Program\s+to\s+Register|Quick\s+Program\s+Registration/i.test(txt) ||
+          /sr-|smartReg|regForm|teamReg/i.test((ch.id || '') + ' ' + (ch.className || '')) ||
+          (subTabBar && ch.previousElementSibling === document.getElementById('tprStudioRoot') && ui.subTabMode === 'my')
+        );
 
-      if (isLegacyReg && !isOtherTab && !ch.contains(document.getElementById('tprStudioRoot'))) {
+      if (shouldShowOurs && isLegacyMyReg && !ch.contains(document.getElementById('tprStudioRoot'))) {
         ch.setAttribute('data-tpr-legacy-hidden', '1');
+      } else if (!shouldShowOurs && ch.getAttribute('data-tpr-legacy-hidden') === '1') {
+        ch.removeAttribute('data-tpr-legacy-hidden');
       }
     });
   }
 
+  function updateSidebarRegCountBadge() {
+    if (!st.loaded) return;
+    const progNavBtn = Array.from(document.querySelectorAll('aside button, nav button, [class*="sidebar" i] button')).find(b =>
+      /Program\s*Registration/i.test((b.textContent || '').trim())
+    );
+    if (!progNavBtn) return;
+    const badge = Array.from(progNavBtn.querySelectorAll('span, div')).find(el =>
+      el.children.length === 0 && /^\d+$/.test((el.textContent || '').trim())
+    );
+    if (badge && badge.textContent.trim() !== String(st.registrations.length)) {
+      badge.textContent = String(st.registrations.length);
+    }
+  }
+
   function mountAndRenderStudio() {
     if (!st.activeTeam || isLoginScreenVisible()) return;
-    const container = findRegistrationMountTarget();
-    if (!container) return;
+    injectStyles();
+
+    const subTabBar = findSubTabBar();
+    let mountParent = subTabBar ? subTabBar.parentElement : null;
+
+    if (!mountParent) {
+      mountParent =
+        document.querySelector('#teamDashboard main, main, #teamDashboard, .max-w-7xl') ||
+        document.body;
+    }
 
     let root = document.getElementById('tprStudioRoot');
     if (!root) {
       root = document.createElement('div');
       root.id = 'tprStudioRoot';
-      container.insertBefore(root, container.firstChild);
     }
 
-    hideLegacyRegistrationBlocks(container);
-    renderStudio(root);
+    // Place #tprStudioRoot directly below the "My Team Registration (Edit Own Slots)" sub-tab bar!
+    if (subTabBar && subTabBar.parentElement) {
+      if (root.previousElementSibling !== subTabBar) {
+        subTabBar.insertAdjacentElement('afterend', root);
+      }
+    } else if (root.parentElement !== mountParent) {
+      mountParent.appendChild(root);
+    }
+
+    const shouldShow = isProgramRegViewActive();
+    root.setAttribute('data-tpr-visible', shouldShow ? '1' : '0');
+    if (shouldShow) {
+      root.classList.remove('hidden');
+      root.style.setProperty('display', 'block', 'important');
+      root.style.setProperty('visibility', 'visible', 'important');
+      root.style.setProperty('opacity', '1', 'important');
+    } else {
+      root.style.setProperty('display', 'none', 'important');
+    }
+
+    syncLegacyVisibility(mountParent, subTabBar, shouldShow);
+    updateSidebarRegCountBadge();
+
+    if (shouldShow) {
+      renderStudio(root);
+    }
   }
 
   // =========================================================
@@ -1628,7 +1702,6 @@
     const stuStatusList = Object.values(stuStatusMap);
     const totalIncompleteStu = stuStatusList.filter(s => s.incomplete).length;
 
-    // Filter Programs
     const pq = ui.progSearch.trim().toLowerCase();
     const filteredItems = st.items.filter(it => {
       if (ui.progCat && String(it.category_id) !== ui.progCat) return false;
@@ -1646,7 +1719,6 @@
       return true;
     });
 
-    // Filter Students in Right Live Status Panel
     const sq = ui.stuSearch.trim().toLowerCase();
     const filteredStus = stuStatusList.filter(s => {
       if (ui.stuCat && String(s.p.category_id) !== ui.stuCat) return false;
@@ -1668,7 +1740,7 @@
           <div>
             <h2 class="tpr-title">⚡ ${wingIcon} ${esc(st.activeTeam.name)} — ${activeWing} Program Registration</h2>
             <p class="tpr-sub">
-              Type each student's <strong>Admission No.</strong> in the program slots &amp; press <strong>Enter</strong> (or click <strong>✓</strong>) — Student Photo, Name &amp; Program Counts update live!
+              Type each student's <strong>Admission No.</strong> in the program slots &amp; press <strong>Enter</strong> (or click <strong>✓ Add</strong>) — Student Photo, Name &amp; Program Counts update live!
               • Programs Filled: <strong>${filledProgramsCount}/${st.items.length}</strong> • Entries: <strong>${st.registrations.length}</strong>
             </p>
           </div>
@@ -1681,7 +1753,6 @@
           </div>
         </div>
 
-        <!-- Mobile Pane Toggle -->
         <div class="tpr-mob-switch">
           <button type="button" class="tpr-btn ${ui.mobilePane === 'programs' ? 'primary' : ''}" data-tpr-mob="programs" style="flex:1;">
             📋 Programs (${filteredItems.length})
@@ -1728,7 +1799,7 @@
             `}
           </div>
 
-          <!-- RIGHT PANE: LIVE AUTO-UPDATING STUDENT COUNTS (MATCHING SCREENSHOT) -->
+          <!-- RIGHT PANE: LIVE AUTO-UPDATING STUDENT COUNTS -->
           <div class="tpr-stu-panel ${ui.mobilePane === 'programs' ? 'tpr-pane-hidden-mob' : ''}">
             <div class="tpr-stu-panel-head">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;">
@@ -1948,19 +2019,16 @@
   }
 
   function bindStudioEvents(root, stuStatusMap) {
-    // Export & Sync Buttons
     root.querySelector('#tprPdfBtn')?.addEventListener('click', exportTeamRegistrationsPDF);
     root.querySelector('#tprXlsBtn')?.addEventListener('click', exportTeamRegistrationsExcel);
     root.querySelector('#tprEmailBtn')?.addEventListener('click', () => openTeamShareModal('email'));
     root.querySelector('#tprWaBtn')?.addEventListener('click', () => openTeamShareModal('whatsapp'));
     root.querySelector('#tprSyncBtn')?.addEventListener('click', () => loadAllData(false));
 
-    // Mobile Switcher
     root.querySelectorAll('[data-tpr-mob]').forEach(btn => {
       btn.onclick = () => { ui.mobilePane = btn.dataset.tprMob; renderStudio(root); };
     });
 
-    // Program Filters
     const ps = root.querySelector('#tprProgSearch');
     if (ps) {
       ps.oninput = e => {
@@ -1974,7 +2042,6 @@
     root.querySelector('#tprProgStage')?.addEventListener('change', e => { ui.progStage = e.target.value; renderStudio(root); });
     root.querySelector('#tprProgFill')?.addEventListener('change', e => { ui.progFill = e.target.value; renderStudio(root); });
 
-    // Student Panel Filters
     const ss = root.querySelector('#tprStuSearch');
     if (ss) {
       ss.oninput = e => {
@@ -1987,7 +2054,6 @@
     root.querySelector('#tprStuCat')?.addEventListener('change', e => { ui.stuCat = e.target.value; renderStudio(root); });
     root.querySelector('#tprStuStatus')?.addEventListener('change', e => { ui.stuStatus = e.target.value; renderStudio(root); });
 
-    // Student Cards Click -> View Programs Popup
     root.querySelectorAll('[data-tpr-stu-card]').forEach(card => {
       card.onclick = () => {
         const sInfo = stuStatusMap[card.dataset.tprStuCard];
@@ -1995,7 +2061,6 @@
       };
     });
 
-    // Admission No. Slot Inputs (Live Preview + Enter Submit)
     root.querySelectorAll('[data-tpr-adm-inp]').forEach(inp => {
       const itemId = inp.dataset.tprAdmInp;
       const slotKey = inp.dataset.tprSlotKey;
@@ -2015,7 +2080,6 @@
       };
     });
 
-    // ✓ Add Slot Buttons
     root.querySelectorAll('[data-tpr-adm-add]').forEach(btn => {
       btn.onclick = () => {
         const itemId = btn.dataset.tprAdmAdd;
@@ -2026,12 +2090,10 @@
       };
     });
 
-    // Remove Registered Slot Buttons
     root.querySelectorAll('[data-tpr-rm-reg]').forEach(btn => {
       btn.onclick = () => removeRegistrationRecord(btn.dataset.tprRmReg, btn.dataset.tprRmItem, btn.dataset.tprRmStu);
     });
 
-    // Update Song/Topic on Filled Slot
     root.querySelectorAll('[data-tpr-topic-save]').forEach(btn => {
       btn.onclick = () => {
         const regId = btn.dataset.tprTopicSave;
@@ -2042,32 +2104,61 @@
   }
 
   // =========================================================
-  // 9. BOOTSTRAP & LIVE POLLING FOR NEW ADMIN PROGRAMS
+  // 9. BOOTSTRAP, TAB-SWITCH LISTENER & LIVE POLLING
   // =========================================================
   function boot() {
     injectStyles();
     loadAllData(true);
 
-    setTimeout(() => loadAllData(true), 600);
-    setTimeout(() => loadAllData(true), 1500);
+    setTimeout(() => { injectStyles(); loadAllData(true); }, 600);
+    setTimeout(() => { injectStyles(); mountAndRenderStudio(); }, 1500);
 
-    // Re-load as soon as Team Login succeeds
     window.addEventListener('fp:team-detected', () => {
-      setTimeout(() => loadAllData(true), 300);
+      setTimeout(() => loadAllData(true), 280);
     });
+
+    // Listen to Team Menu & Sub-Tab clicks so our studio shows ONLY on "My Team Registration"
+    document.addEventListener('click', e => {
+      const btn = e.target && e.target.closest('button');
+      if (!btn || btn.closest('#tprStudioRoot') || btn.closest('.tpr-modal-bg')) return;
+      const txt = (btn.textContent || '').trim();
+
+      if (/All\s*Programs\s*&?\s*All\s*Teams/i.test(txt)) {
+        ui.subTabMode = 'all';
+        setTimeout(mountAndRenderStudio, 40);
+        setTimeout(mountAndRenderStudio, 180);
+        return;
+      }
+      if (/My\s*Team\s*Registration/i.test(txt)) {
+        ui.subTabMode = 'my';
+        setTimeout(mountAndRenderStudio, 40);
+        setTimeout(mountAndRenderStudio, 180);
+        return;
+      }
+      if (/Program\s*Registration/i.test(txt)) {
+        ui.subTabMode = 'my';
+        setTimeout(() => {
+          if (!st.loaded) loadAllData(true);
+          else mountAndRenderStudio();
+        }, 60);
+        setTimeout(mountAndRenderStudio, 240);
+        return;
+      }
+      if (btn.closest('aside, nav, [class*="sidebar" i]')) {
+        setTimeout(mountAndRenderStudio, 60);
+      }
+    }, true);
 
     // Lightweight 15-second background sync so Admin's newly uploaded programs appear automatically
     setInterval(() => {
       if (document.visibilityState === 'visible' && !isLoginScreenVisible()) {
         const activeTag = (document.activeElement && document.activeElement.tagName || '').toUpperCase();
-        // Avoid re-rendering mid-typing in an input box
         if (activeTag !== 'INPUT' && activeTag !== 'TEXTAREA' && activeTag !== 'SELECT') {
           loadAllData(true);
         }
       }
     }, 15000);
 
-    // Watch for login completion or tab switch inside Team Portal
     let obsTimer = null;
     const obs = new MutationObserver(() => {
       if (isLoginScreenVisible()) return;
@@ -2075,13 +2166,26 @@
       obsTimer = setTimeout(() => {
         if (!st.activeTeam) {
           loadAllData(true);
-        } else if (!document.getElementById('tprStudioRoot')) {
-          mountAndRenderStudio();
         } else {
           const root = document.getElementById('tprStudioRoot');
-          if (root && root.parentElement) hideLegacyRegistrationBlocks(root.parentElement);
+          const shouldShow = isProgramRegViewActive();
+          if (!root || (shouldShow && !root.innerHTML.trim())) {
+            mountAndRenderStudio();
+          } else {
+            root.setAttribute('data-tpr-visible', shouldShow ? '1' : '0');
+            if (shouldShow) {
+              root.style.setProperty('display', 'block', 'important');
+              const bar = findSubTabBar();
+              if (bar && bar.parentElement) {
+                if (root.previousElementSibling !== bar) bar.insertAdjacentElement('afterend', root);
+                syncLegacyVisibility(bar.parentElement, bar, true);
+              }
+            } else {
+              root.style.setProperty('display', 'none', 'important');
+            }
+          }
         }
-      }, 220);
+      }, 180);
     });
     if (document.body) obs.observe(document.body, { childList: true, subtree: true });
   }
