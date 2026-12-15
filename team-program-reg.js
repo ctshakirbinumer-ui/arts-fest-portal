@@ -1,6 +1,9 @@
+
 // team-program-reg.js - Upgraded Team Portal Program Registration Studio (Powered by Secure Supabase RPC)
+// Fixed: Smooth uninterrupted cursor/focus flow when clicking or tabbing into the next slot after saving!
+//        Eliminates post-save background re-render focus theft + preserves caret position & student list scroll.
 // Features:
-// 1) Group / Team / General / Kulliya programs are NEVER counted in Individual Stage / Non-Stage / Sports / Total counts or limits!
+// 1) Group / Team / General / Kulliya programs are NEVER counted in Individual Stage / Non-Stage / Sports / Total counts or limits
 // 2) Open General / Kulliya / Kulliyya programs accept ANY student in the team ("🌐 All Categories")
 // 3) Custom Category-Restricted programs (e.g. Qawwali -> "🎯 Only: ALIYA, THANAWIYYA") accept ONLY those categories & alert otherwise
 // 4) Server-Verified Supabase RPC for Load / Add / Remove / Update (Code + PIN + Team + Category + Lock)
@@ -55,6 +58,9 @@
   const savingSlots = new Set();
   const pendingByItem = {};
   let toastBannerTimer = null;
+  let lastSelfMutationAt = 0;   // suppresses our own realtime echo so focus is never stolen
+  let isRenderingStudio = false; // prevents stray blur events while DOM refreshes
+  let pendingSilentSync = false; // defers background sync until user finishes typing
 
   document.addEventListener('input', e => {
     const el = e.target;
@@ -154,7 +160,6 @@
     return isCategoryOpenObj(cat);
   }
 
-  // TRUE for Group, Team, General, Kulliya/Kulliyya items -> NEVER counted in Individual Stage/Non-Stage/Total limits!
   function isExcludedFromIndividualCount(item) {
     if (!item) return false;
     if (item.is_group === true) return true;
@@ -267,6 +272,14 @@
   function isLoginScreenVisible() {
     const pwd = document.querySelector('input[type="password"]');
     return Boolean(pwd && pwd.offsetParent !== null);
+  }
+
+  function isUserEditingInStudio() {
+    const root = document.getElementById('tprStudioRoot');
+    const el = document.activeElement;
+    if (!root || !el || !root.contains(el)) return false;
+    const tag = (el.tagName || '').toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
   }
 
   // =========================================================
@@ -872,7 +885,15 @@
 
   async function loadAllData(silent = false) {
     if (st.loading || isLoginScreenVisible()) return;
+
+    // Never disrupt the user mid-typing or mid-save during a silent background refresh
+    if (silent && st.loaded && (savingSlots.size > 0 || isUserEditingInStudio() || Object.keys(slotClearTimers).length > 0)) {
+      pendingSilentSync = true;
+      return;
+    }
+
     st.loading = true;
+    pendingSilentSync = false;
     try {
       const teams = await restGet('teams?select=*&order=name.asc');
       st.teams = Array.isArray(teams) ? teams : [];
@@ -956,11 +977,13 @@
       db.channel('tpr-live-sync')
         .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, () => {
           clearTimeout(window.__tprRtTimer);
-          window.__tprRtTimer = setTimeout(() => loadAllData(true), 400);
+          window.__tprRtTimer = setTimeout(() => loadAllData(true), 600);
         })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'registrations' }, () => {
+          // Ignore echoes of our own recent save/delete so cursor focus in the next slot is NEVER interrupted!
+          if (Date.now() - lastSelfMutationAt < 2800 || savingSlots.size > 0) return;
           clearTimeout(window.__tprRtTimer);
-          window.__tprRtTimer = setTimeout(() => loadAllData(true), 400);
+          window.__tprRtTimer = setTimeout(() => loadAllData(true), 600);
         })
         .subscribe();
     } catch (_) {}
@@ -993,7 +1016,6 @@
       let groupCnt = 0;
 
       effectiveItems.forEach(it => {
-        // Group, Team, General & Kulliya items NEVER count toward Individual Stage / Non-Stage / Sports / Total!
         if (isExcludedFromIndividualCount(it)) {
           groupCnt++;
           return;
@@ -1099,7 +1121,6 @@
     const stuTeam = st.teamsById[String(stu.team_id)] || null;
     const stuCat = st.catsById[String(stu.category_id)] || null;
 
-    // 1. WRONG TEAM CHECK
     if (String(stu.team_id) !== String(st.activeTeam.id)) {
       return {
         ok: false,
@@ -1111,7 +1132,6 @@
       };
     }
 
-    // 2. CATEGORY ELIGIBILITY CHECK (Open General/Kulliya vs Restricted List vs Single Category)
     const catRule = getItemCategoryRule(item);
     const stuCatId = String(stu.category_id || '');
     const stuCatName = stuCat ? stuCat.name : 'Unknown';
@@ -1142,7 +1162,6 @@
       }
     }
 
-    // 3. DUPLICATE IN SAME PROGRAM
     const progRegs = st.regsByItemId[String(item.id)] || [];
     const inSaved = progRegs.some(r => String(r.participant_id ?? r.student_id) === String(stu.id));
     const inPending = Boolean(pendingByItem[String(item.id)] && pendingByItem[String(item.id)].has(String(stu.id)));
@@ -1159,8 +1178,6 @@
       };
     }
 
-    // 4. INDIVIDUAL PROGRAM LIMIT CHECK
-    //    NEVER applies to Group, Team, General, or Kulliya programs!
     if (!isExcludedFromIndividualCount(item)) {
       const sInfo = stuStatusMap[String(stu.id)];
       if (sInfo) {
@@ -1301,6 +1318,7 @@
     savingSlots.add(slotKey);
     if (!pendingByItem[ik]) pendingByItem[ik] = new Set();
     pendingByItem[ik].add(String(stu.id));
+    lastSelfMutationAt = Date.now();
 
     const prevEl = document.getElementById(`tprPrev_${slotKey}`);
     if (prevEl) prevEl.innerHTML = `<span style="color:#4f46e5;">⏳ Saving ${esc(stu.name)}...</span>`;
@@ -1315,6 +1333,7 @@
         p_item_title: String(songTopic || '').trim()
       });
 
+      lastSelfMutationAt = Date.now();
       delete slotDraftText[slotKey];
 
       const row = (insertedRow && typeof insertedRow === 'object')
@@ -1337,7 +1356,22 @@
       const updatedMap = computeStudentStatusMap();
       const updatedStu = updatedMap[String(stu.id)];
 
-      mountAndRenderStudio();
+      // Determine exact target input to keep focused seamlessly:
+      // If user is ALREADY focused in another input (e.g. already clicked Slot 2 or next program),
+      // keep THEIR current input & caret intact; otherwise move smoothly to nextFocusSlotKey!
+      const curActive = document.activeElement;
+      const userMovedElsewhere = Boolean(
+        curActive &&
+        curActive.closest &&
+        curActive.closest('#tprStudioRoot') &&
+        curActive.dataset &&
+        curActive.dataset.tprSlotKey &&
+        curActive.dataset.tprSlotKey !== slotKey
+      );
+
+      mountAndRenderStudio({
+        preferredSlotKey: userMovedElsewhere ? curActive.dataset.tprSlotKey : (opts.nextFocusSlotKey || '')
+      });
 
       if (updatedStu && !isExcludedFromIndividualCount(item)) {
         const hitStage = !isSports && !isNonStageItem(item) && updatedStu.stageCnt >= updatedStu.lim.maxStage;
@@ -1365,15 +1399,6 @@
       } else {
         notify(`✅ ${stu.name} (#${getAdmNo(stu)}) saved to ${item.name}!`);
       }
-
-      if (opts.nextFocusSlotKey) {
-        setTimeout(() => {
-          const nextInp = document.querySelector(`[data-tpr-slot-key="${opts.nextFocusSlotKey}"][data-tpr-adm-inp]`);
-          if (nextInp) nextInp.focus();
-        }, 40);
-      }
-
-      setTimeout(() => loadAllData(true), 600);
     } catch (err) {
       const errMsg = (err && err.message) || 'Unknown save error';
       displayTimedSlotError(slotKey, itemId, {
@@ -1389,12 +1414,14 @@
 
   async function removeRegistrationRecord(regId, itemName, stuName) {
     if (!confirm(`Remove "${stuName}" from "${itemName}"?`)) return;
+    lastSelfMutationAt = Date.now();
     try {
       await callSecureRpc('team_remove_registration', {
         p_team_id: String(st.activeTeam.id),
         p_pin: getActiveTeamPin(),
         p_reg_id: String(regId)
       });
+      lastSelfMutationAt = Date.now();
       st.registrations = st.registrations.filter(r => String(r.id) !== String(regId));
       rebuildRegistrationIndexes();
       mountAndRenderStudio();
@@ -1405,6 +1432,7 @@
   }
 
   async function updateRegistrationTopic(regId, topicVal) {
+    lastSelfMutationAt = Date.now();
     try {
       await callSecureRpc('team_update_registration_topic', {
         p_team_id: String(st.activeTeam.id),
@@ -1412,6 +1440,7 @@
         p_reg_id: String(regId),
         p_item_title: String(topicVal || '').trim()
       });
+      lastSelfMutationAt = Date.now();
       const r = st.registrations.find(x => String(x.id) === String(regId));
       if (r) r.item_title = String(topicVal || '').trim();
       notify('✅ Song/Topic updated!');
@@ -1877,7 +1906,7 @@
     }
   }
 
-  function mountAndRenderStudio() {
+  function mountAndRenderStudio(renderOpts = {}) {
     if (!st.activeTeam || isLoginScreenVisible()) return;
     injectStyles();
 
@@ -1918,14 +1947,94 @@
     updateSidebarRegCountBadge();
 
     if (shouldShow) {
-      renderStudio(root);
+      renderStudio(root, renderOpts);
     }
   }
 
   // =========================================================
-  // 9. MAIN UI RENDERER
+  // 9. MAIN UI RENDERER (WITH FOCUS, CARET & SCROLL PRESERVATION)
   // =========================================================
-  function renderStudio(root) {
+  function captureStudioFocusSnapshot(root) {
+    const stuListEl = root.querySelector('.tpr-stu-list');
+    const snap = {
+      stuScrollTop: stuListEl ? stuListEl.scrollTop : 0,
+      focus: null
+    };
+
+    const active = document.activeElement;
+    if (active && root.contains(active)) {
+      const selStart = typeof active.selectionStart === 'number' ? active.selectionStart : null;
+      const selEnd = typeof active.selectionEnd === 'number' ? active.selectionEnd : null;
+
+      if (active.dataset && active.dataset.tprSlotKey && active.dataset.tprAdmInp) {
+        snap.focus = { kind: 'slot', slotKey: active.dataset.tprSlotKey, itemId: active.dataset.tprAdmInp, selStart, selEnd };
+      } else if (active.dataset && active.dataset.tprNewTopic) {
+        snap.focus = { kind: 'newTopic', slotKey: active.dataset.tprNewTopic, selStart, selEnd };
+      } else if (active.dataset && active.dataset.tprTopicInp) {
+        snap.focus = { kind: 'topic', regId: active.dataset.tprTopicInp, selStart, selEnd };
+      } else if (active.id) {
+        snap.focus = { kind: 'id', id: active.id, selStart, selEnd };
+      }
+    }
+    return snap;
+  }
+
+  function restoreStudioFocusSnapshot(root, snap, preferredSlotKey) {
+    // 1. Restore right-side Student Counts scroll position
+    const stuListEl = root.querySelector('.tpr-stu-list');
+    if (stuListEl && snap && snap.stuScrollTop > 0) {
+      stuListEl.scrollTop = snap.stuScrollTop;
+    }
+
+    let targetEl = null;
+    let caretStart = null;
+    let caretEnd = null;
+
+    // 2. Restore preferredSlotKey (e.g. Slot 2 clicked right after Slot 1 saved)
+    if (preferredSlotKey) {
+      targetEl = root.querySelector(`[data-tpr-adm-inp][data-tpr-slot-key="${preferredSlotKey}"]`);
+      // If slots shifted up (e.g. filled Slot 2 first), focus the first remaining empty slot of the same program
+      if (!targetEl) {
+        const prefItemId = String(preferredSlotKey).split('__')[0];
+        if (prefItemId) {
+          targetEl = root.querySelector(`[data-tpr-adm-inp="${prefItemId}"]`);
+        }
+      }
+      if (targetEl && snap && snap.focus && snap.focus.kind === 'slot' && snap.focus.slotKey === preferredSlotKey) {
+        caretStart = snap.focus.selStart;
+        caretEnd = snap.focus.selEnd;
+      }
+    } else if (snap && snap.focus) {
+      const f = snap.focus;
+      if (f.kind === 'slot') {
+        targetEl = root.querySelector(`[data-tpr-adm-inp][data-tpr-slot-key="${f.slotKey}"]`) ||
+                   root.querySelector(`[data-tpr-adm-inp="${f.itemId}"]`);
+      } else if (f.kind === 'newTopic') {
+        targetEl = root.querySelector(`[data-tpr-new-topic="${f.slotKey}"]`);
+      } else if (f.kind === 'topic') {
+        targetEl = root.querySelector(`[data-tpr-topic-inp="${f.regId}"]`);
+      } else if (f.kind === 'id') {
+        targetEl = root.querySelector(`#${f.id}`);
+      }
+      caretStart = f.selStart;
+      caretEnd = f.selEnd;
+    }
+
+    if (targetEl && !targetEl.disabled) {
+      try {
+        targetEl.focus({ preventScroll: true });
+        if (typeof targetEl.setSelectionRange === 'function') {
+          const len = String(targetEl.value || '').length;
+          const s = caretStart !== null ? Math.min(caretStart, len) : len;
+          const e = caretEnd !== null ? Math.min(caretEnd, len) : len;
+          targetEl.setSelectionRange(s, e);
+        }
+      } catch (_) {}
+    }
+  }
+
+  function renderStudio(root, renderOpts = {}) {
+    const snap = captureStudioFocusSnapshot(root);
     const existingBanner = document.getElementById('tprFloatingAlert');
 
     const stuStatusMap = computeStudentStatusMap();
@@ -1964,142 +2073,148 @@
 
     const filledProgramsCount = st.items.filter(it => (st.regsByItemId[String(it.id)] || []).length > 0).length;
 
-    root.innerHTML = `
-      <div class="tpr-shell">
-        <div class="tpr-head">
-          <div>
-            <h2 class="tpr-title">⚡ ${wingIcon} ${esc(st.activeTeam.name)} — ${activeWing} Program Registration</h2>
-            <p class="tpr-sub">
-              Type each student's <strong>Admission No.</strong> — auto-saves on <strong>Enter / Tab / ✓ Add</strong> • <strong>Individual limits</strong> exclude Group / Team / General / Kulliya items
-              • Programs Filled: <strong>${filledProgramsCount}/${st.items.length}</strong> • Entries: <strong>${st.registrations.length}</strong>
-            </p>
+    isRenderingStudio = true;
+    try {
+      root.innerHTML = `
+        <div class="tpr-shell">
+          <div class="tpr-head">
+            <div>
+              <h2 class="tpr-title">⚡ ${wingIcon} ${esc(st.activeTeam.name)} — ${activeWing} Program Registration</h2>
+              <p class="tpr-sub">
+                Type each student's <strong>Admission No.</strong> — auto-saves on <strong>Enter / Tab / ✓ Add</strong> • <strong>Individual limits</strong> exclude Group / Team / General / Kulliya items
+                • Programs Filled: <strong>${filledProgramsCount}/${st.items.length}</strong> • Entries: <strong>${st.registrations.length}</strong>
+              </p>
+            </div>
+            <div class="tpr-actions">
+              <button type="button" id="tprPdfBtn" class="tpr-btn pdf">📄 PDF</button>
+              <button type="button" id="tprXlsBtn" class="tpr-btn excel">📊 Excel</button>
+              <button type="button" id="tprEmailBtn" class="tpr-btn email">📧 Email</button>
+              <button type="button" id="tprWaBtn" class="tpr-btn wa">💬 WhatsApp</button>
+              <button type="button" id="tprSyncBtn" class="tpr-btn">🔄 Sync</button>
+            </div>
           </div>
-          <div class="tpr-actions">
-            <button type="button" id="tprPdfBtn" class="tpr-btn pdf">📄 PDF</button>
-            <button type="button" id="tprXlsBtn" class="tpr-btn excel">📊 Excel</button>
-            <button type="button" id="tprEmailBtn" class="tpr-btn email">📧 Email</button>
-            <button type="button" id="tprWaBtn" class="tpr-btn wa">💬 WhatsApp</button>
-            <button type="button" id="tprSyncBtn" class="tpr-btn">🔄 Sync</button>
+
+          <div class="tpr-mob-switch">
+            <button type="button" class="tpr-btn ${ui.mobilePane === 'programs' ? 'primary' : ''}" data-tpr-mob="programs" style="flex:1;">
+              📋 Programs (${filteredItems.length})
+            </button>
+            <button type="button" class="tpr-btn ${ui.mobilePane === 'students' ? 'primary' : ''}" data-tpr-mob="students" style="flex:1;">
+              👥 Student Counts (${stuStatusList.length})
+            </button>
           </div>
-        </div>
 
-        <div class="tpr-mob-switch">
-          <button type="button" class="tpr-btn ${ui.mobilePane === 'programs' ? 'primary' : ''}" data-tpr-mob="programs" style="flex:1;">
-            📋 Programs (${filteredItems.length})
-          </button>
-          <button type="button" class="tpr-btn ${ui.mobilePane === 'students' ? 'primary' : ''}" data-tpr-mob="students" style="flex:1;">
-            👥 Student Counts (${stuStatusList.length})
-          </button>
-        </div>
-
-        <div class="tpr-workspace">
-          <div class="${ui.mobilePane === 'students' ? 'tpr-pane-hidden-mob' : ''}">
-            <div class="tpr-filter-bar">
-              <input id="tprProgSearch" class="tpr-inp" type="text" value="${esc(ui.progSearch)}"
-                placeholder="🔍 Search program code or name..." />
-              <select id="tprProgCat" class="tpr-sel">
-                <option value="">🏷️ All Categories</option>
-                ${st.categories.map(c => `<option value="${esc(c.id)}" ${ui.progCat === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
-              </select>
-              ${!isSports ? `
-                <select id="tprProgStage" class="tpr-sel">
-                  <option value="">🎭 Stage &amp; Non-Stage</option>
-                  <option value="Stage" ${ui.progStage === 'Stage' ? 'selected' : ''}>🎭 Stage</option>
-                  <option value="Non-Stage" ${ui.progStage === 'Non-Stage' ? 'selected' : ''}>✍️ Non-Stage</option>
+          <div class="tpr-workspace">
+            <div class="${ui.mobilePane === 'students' ? 'tpr-pane-hidden-mob' : ''}">
+              <div class="tpr-filter-bar">
+                <input id="tprProgSearch" class="tpr-inp" type="text" value="${esc(ui.progSearch)}"
+                  placeholder="🔍 Search program code or name..." />
+                <select id="tprProgCat" class="tpr-sel">
+                  <option value="">🏷️ All Categories</option>
+                  ${st.categories.map(c => `<option value="${esc(c.id)}" ${ui.progCat === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
                 </select>
-              ` : ''}
-              <select id="tprProgFill" class="tpr-sel">
-                <option value="all" ${ui.progFill === 'all' ? 'selected' : ''}>All (${st.items.length})</option>
-                <option value="open" ${ui.progFill === 'open' ? 'selected' : ''}>Slots Remaining</option>
-                <option value="filled" ${ui.progFill === 'filled' ? 'selected' : ''}>Fully Filled</option>
-                <option value="empty" ${ui.progFill === 'empty' ? 'selected' : ''}>Not Registered</option>
-              </select>
+                ${!isSports ? `
+                  <select id="tprProgStage" class="tpr-sel">
+                    <option value="">🎭 Stage &amp; Non-Stage</option>
+                    <option value="Stage" ${ui.progStage === 'Stage' ? 'selected' : ''}>🎭 Stage</option>
+                    <option value="Non-Stage" ${ui.progStage === 'Non-Stage' ? 'selected' : ''}>✍️ Non-Stage</option>
+                  </select>
+                ` : ''}
+                <select id="tprProgFill" class="tpr-sel">
+                  <option value="all" ${ui.progFill === 'all' ? 'selected' : ''}>All (${st.items.length})</option>
+                  <option value="open" ${ui.progFill === 'open' ? 'selected' : ''}>Slots Remaining</option>
+                  <option value="filled" ${ui.progFill === 'filled' ? 'selected' : ''}>Fully Filled</option>
+                  <option value="empty" ${ui.progFill === 'empty' ? 'selected' : ''}>Not Registered</option>
+                </select>
+              </div>
+
+              ${filteredItems.length === 0 ? `
+                <div style="text-align:center;padding:38px 16px;border:1.5px dashed #cbd5e1;border-radius:18px;opacity:0.78;">
+                  <div style="font-size:32px;margin-bottom:6px;">📋</div>
+                  <div style="font-weight:800;">No ${activeWing} programs match your filter.</div>
+                </div>
+              ` : `
+                <div class="tpr-prog-grid">
+                  ${filteredItems.map(it => renderProgramCardHtml(it, stuStatusMap)).join('')}
+                </div>
+              `}
             </div>
 
-            ${filteredItems.length === 0 ? `
-              <div style="text-align:center;padding:38px 16px;border:1.5px dashed #cbd5e1;border-radius:18px;opacity:0.78;">
-                <div style="font-size:32px;margin-bottom:6px;">📋</div>
-                <div style="font-weight:800;">No ${activeWing} programs match your filter.</div>
+            <div class="tpr-stu-panel ${ui.mobilePane === 'programs' ? 'tpr-pane-hidden-mob' : ''}">
+              <div class="tpr-stu-panel-head">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;">
+                  <div style="font-weight:900;font-size:14px;">👥 Individual Counts (${filteredStus.length}/${stuStatusList.length})</div>
+                  <span class="tpr-badge ${totalIncompleteStu > 0 ? 'tpr-b-red' : 'tpr-b-green'}">
+                    ${totalIncompleteStu > 0 ? `${totalIncompleteStu} Incomplete` : 'All Ready'}
+                  </span>
+                </div>
+                <input id="tprStuSearch" class="tpr-inp" type="text" value="${esc(ui.stuSearch)}"
+                  placeholder="🔍 Search Adm No. or Student Name..." style="width:100%;margin-bottom:7px;" />
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                  <select id="tprStuCat" class="tpr-sel" style="width:100%;padding:6px 8px !important;font-size:11.5px !important;">
+                    <option value="">All Sections</option>
+                    ${st.categories.map(c => `<option value="${esc(c.id)}" ${ui.stuCat === String(c.id) ? 'selected' : ''}>${esc(c.code || c.name)}</option>`).join('')}
+                  </select>
+                  <select id="tprStuStatus" class="tpr-sel" style="width:100%;padding:6px 8px !important;font-size:11.5px !important;">
+                    <option value="all" ${ui.stuStatus === 'all' ? 'selected' : ''}>All Students</option>
+                    <option value="incomplete" ${ui.stuStatus === 'incomplete' ? 'selected' : ''}>🔴 Incomplete</option>
+                    <option value="complete" ${ui.stuStatus === 'complete' ? 'selected' : ''}>✅ Complete</option>
+                    <option value="maxed" ${ui.stuStatus === 'maxed' ? 'selected' : ''}>⚠️ Limit Full</option>
+                  </select>
+                </div>
               </div>
-            ` : `
-              <div class="tpr-prog-grid">
-                ${filteredItems.map(it => renderProgramCardHtml(it, stuStatusMap)).join('')}
-              </div>
-            `}
-          </div>
 
-          <div class="tpr-stu-panel ${ui.mobilePane === 'programs' ? 'tpr-pane-hidden-mob' : ''}">
-            <div class="tpr-stu-panel-head">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;">
-                <div style="font-weight:900;font-size:14px;">👥 Individual Counts (${filteredStus.length}/${stuStatusList.length})</div>
-                <span class="tpr-badge ${totalIncompleteStu > 0 ? 'tpr-b-red' : 'tpr-b-green'}">
-                  ${totalIncompleteStu > 0 ? `${totalIncompleteStu} Incomplete` : 'All Ready'}
-                </span>
-              </div>
-              <input id="tprStuSearch" class="tpr-inp" type="text" value="${esc(ui.stuSearch)}"
-                placeholder="🔍 Search Adm No. or Student Name..." style="width:100%;margin-bottom:7px;" />
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-                <select id="tprStuCat" class="tpr-sel" style="width:100%;padding:6px 8px !important;font-size:11.5px !important;">
-                  <option value="">All Sections</option>
-                  ${st.categories.map(c => `<option value="${esc(c.id)}" ${ui.stuCat === String(c.id) ? 'selected' : ''}>${esc(c.code || c.name)}</option>`).join('')}
-                </select>
-                <select id="tprStuStatus" class="tpr-sel" style="width:100%;padding:6px 8px !important;font-size:11.5px !important;">
-                  <option value="all" ${ui.stuStatus === 'all' ? 'selected' : ''}>All Students</option>
-                  <option value="incomplete" ${ui.stuStatus === 'incomplete' ? 'selected' : ''}>🔴 Incomplete</option>
-                  <option value="complete" ${ui.stuStatus === 'complete' ? 'selected' : ''}>✅ Complete</option>
-                  <option value="maxed" ${ui.stuStatus === 'maxed' ? 'selected' : ''}>⚠️ Limit Full</option>
-                </select>
-              </div>
-            </div>
+              <div class="tpr-stu-list">
+                ${filteredStus.length === 0
+                  ? `<div style="text-align:center;padding:26px 10px;opacity:0.7;font-size:12px;font-weight:700;">No students found.</div>`
+                  : filteredStus.map(s => {
+                      const p = s.p;
+                      const photo = getStudentPhoto(p);
+                      const initials = String(p.name || '?').trim().slice(0, 2).toUpperCase();
+                      const cardCls = s.anyMaxed ? 'maxed' : (s.incomplete ? '' : 'ok');
+                      const catTag = s.cat ? (s.cat.code || s.cat.name.slice(0, 4).toUpperCase()) : '—';
 
-            <div class="tpr-stu-list">
-              ${filteredStus.length === 0
-                ? `<div style="text-align:center;padding:26px 10px;opacity:0.7;font-size:12px;font-weight:700;">No students found.</div>`
-                : filteredStus.map(s => {
-                    const p = s.p;
-                    const photo = getStudentPhoto(p);
-                    const initials = String(p.name || '?').trim().slice(0, 2).toUpperCase();
-                    const cardCls = s.anyMaxed ? 'maxed' : (s.incomplete ? '' : 'ok');
-                    const catTag = s.cat ? (s.cat.code || s.cat.name.slice(0, 4).toUpperCase()) : '—';
-
-                    return `
-                      <div class="tpr-stu-card ${cardCls}" data-tpr-stu-card="${esc(p.id)}" title="Click to view registered programs">
-                        <div class="tpr-stu-top">
-                          <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
-                            ${photo
-                              ? `<img src="${esc(photo)}" class="tpr-avatar-sm" alt="" />`
-                              : `<span class="tpr-avatar-init sm">${esc(initials)}</span>`
-                            }
-                            <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                              <span style="color:#4f46e5;font-weight:900;font-size:12.5px;">#${esc(getAdmNo(p))}</span>
-                              <span style="font-weight:900;font-size:13px;margin-left:5px;">${esc(p.name)}</span>
+                      return `
+                        <div class="tpr-stu-card ${cardCls}" data-tpr-stu-card="${esc(p.id)}" title="Click to view registered programs">
+                          <div class="tpr-stu-top">
+                            <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+                              ${photo
+                                ? `<img src="${esc(photo)}" class="tpr-avatar-sm" alt="" />`
+                                : `<span class="tpr-avatar-init sm">${esc(initials)}</span>`
+                              }
+                              <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                                <span style="color:#4f46e5;font-weight:900;font-size:12.5px;">#${esc(getAdmNo(p))}</span>
+                                <span style="font-weight:900;font-size:13px;margin-left:5px;">${esc(p.name)}</span>
+                              </div>
                             </div>
+                            <span class="tpr-badge tpr-b-slate">${esc(catTag)}</span>
                           </div>
-                          <span class="tpr-badge tpr-b-slate">${esc(catTag)}</span>
-                        </div>
 
-                        <div class="tpr-stu-pills">
-                          ${isSports
-                            ? `<span class="tpr-cnt-pill ${s.sportsMaxed ? 'max' : (s.incomplete ? '' : 'ok')}">⚽ Sprt: ${s.sportsCnt}/${s.lim.maxSports}</span>`
-                            : `<span class="tpr-cnt-pill ${s.stageMaxed ? 'max' : (s.stageCnt > 0 && s.stageCnt >= s.lim.minStage ? 'ok' : '')}">🎭 Stg: ${s.stageCnt}/${s.lim.maxStage}</span>
-                               <span class="tpr-cnt-pill ${s.nonStageMaxed ? 'max' : (s.nonStageCnt > 0 && s.nonStageCnt >= s.lim.minNonStage ? 'ok' : '')}">✍️ NS: ${s.nonStageCnt}/${s.lim.maxNonStage}</span>`
-                          }
-                          <span class="tpr-cnt-pill ${s.totalMaxed ? 'max' : (s.incomplete ? '' : 'ok')}">Tot: ${s.total}</span>
-                          ${s.groupCnt > 0 ? `<span class="tpr-cnt-pill grp" title="Group / Team / General / Kulliya (not counted in Individual limit)">👥 Grp: ${s.groupCnt}</span>` : ''}
+                          <div class="tpr-stu-pills">
+                            ${isSports
+                              ? `<span class="tpr-cnt-pill ${s.sportsMaxed ? 'max' : (s.incomplete ? '' : 'ok')}">⚽ Sprt: ${s.sportsCnt}/${s.lim.maxSports}</span>`
+                              : `<span class="tpr-cnt-pill ${s.stageMaxed ? 'max' : (s.stageCnt > 0 && s.stageCnt >= s.lim.minStage ? 'ok' : '')}">🎭 Stg: ${s.stageCnt}/${s.lim.maxStage}</span>
+                                 <span class="tpr-cnt-pill ${s.nonStageMaxed ? 'max' : (s.nonStageCnt > 0 && s.nonStageCnt >= s.lim.minNonStage ? 'ok' : '')}">✍️ NS: ${s.nonStageCnt}/${s.lim.maxNonStage}</span>`
+                            }
+                            <span class="tpr-cnt-pill ${s.totalMaxed ? 'max' : (s.incomplete ? '' : 'ok')}">Tot: ${s.total}</span>
+                            ${s.groupCnt > 0 ? `<span class="tpr-cnt-pill grp" title="Group / Team / General / Kulliya (not counted in Individual limit)">👥 Grp: ${s.groupCnt}</span>` : ''}
+                          </div>
                         </div>
-                      </div>
-                    `;
-                  }).join('')
-              }
+                      `;
+                    }).join('')
+                }
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    `;
+      `;
 
-    if (existingBanner) root.appendChild(existingBanner);
+      if (existingBanner) root.appendChild(existingBanner);
 
-    bindStudioEvents(root, stuStatusMap);
+      bindStudioEvents(root, stuStatusMap);
+      restoreStudioFocusSnapshot(root, snap, renderOpts.preferredSlotKey || '');
+    } finally {
+      isRenderingStudio = false;
+    }
   }
 
   function renderProgramCardHtml(it, stuStatusMap) {
@@ -2292,12 +2407,7 @@
 
     const ps = root.querySelector('#tprProgSearch');
     if (ps) {
-      ps.oninput = e => {
-        ui.progSearch = e.target.value;
-        renderStudio(root);
-        const f = root.querySelector('#tprProgSearch');
-        if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
-      };
+      ps.oninput = e => { ui.progSearch = e.target.value; renderStudio(root); };
     }
     root.querySelector('#tprProgCat')?.addEventListener('change', e => { ui.progCat = e.target.value; renderStudio(root); });
     root.querySelector('#tprProgStage')?.addEventListener('change', e => { ui.progStage = e.target.value; renderStudio(root); });
@@ -2305,12 +2415,7 @@
 
     const ss = root.querySelector('#tprStuSearch');
     if (ss) {
-      ss.oninput = e => {
-        ui.stuSearch = e.target.value;
-        renderStudio(root);
-        const f = root.querySelector('#tprStuSearch');
-        if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
-      };
+      ss.oninput = e => { ui.stuSearch = e.target.value; renderStudio(root); };
     }
     root.querySelector('#tprStuCat')?.addEventListener('change', e => { ui.stuCat = e.target.value; renderStudio(root); });
     root.querySelector('#tprStuStatus')?.addEventListener('change', e => { ui.stuStatus = e.target.value; renderStudio(root); });
@@ -2350,6 +2455,7 @@
       };
 
       inp.onblur = e => {
+        if (isRenderingStudio) return;
         const val = String(inp.value || '').trim();
         if (!val) return;
         if (slotClearTimers[slotKey]) return;
@@ -2438,17 +2544,18 @@
 
     setInterval(() => {
       if (document.visibilityState === 'visible' && !isLoginScreenVisible()) {
-        const activeTag = (document.activeElement && document.activeElement.tagName || '').toUpperCase();
         const hasPendingErrors = Object.keys(slotClearTimers).length > 0;
-        if (!hasPendingErrors && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA' && activeTag !== 'SELECT') {
-          loadAllData(true);
+        if (!hasPendingErrors && savingSlots.size === 0 && !isUserEditingInStudio()) {
+          if (pendingSilentSync || Date.now() - lastSelfMutationAt > 5000) {
+            loadAllData(true);
+          }
         }
       }
     }, 15000);
 
     let obsTimer = null;
     const obs = new MutationObserver(() => {
-      if (isLoginScreenVisible()) return;
+      if (isLoginScreenVisible() || isRenderingStudio) return;
       clearTimeout(obsTimer);
       obsTimer = setTimeout(() => {
         if (!st.activeTeam) {
