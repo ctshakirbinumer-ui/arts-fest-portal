@@ -1,11 +1,9 @@
 // admin-menu-organizer.js - Admin Panel Menu & Module Reorganizer
-// 1) Renames "Participants Directory & Photo Manager" -> "Participants Details, Status, Points & Photo Manager"
-// 2) Moves ALL of "Participants Status & Points" (#section-participants-status) into 5. Participants & hides old #phStatusNavBtn
-// 3) Moves "Student Registration Count & Compliance Monitor" (All Students, Incomplete / Not Registered, Compliant, Set Limits)
-//    OUT of Registration & Codes -> INTO 5. Participants ("Participants Details, Status, Points & Photo Manager")
-// 4) Moves "Judging List & Concept Note Center" OUT of Registration & Codes -> INTO new sidebar menu "8. Judging List"
-// 5) Moves "All-Teams Program Registrations / Song-Topic + Arts/Sports Programs & All-Teams Participants"
-//    OUT of Registration & Codes -> INTO new sidebar menu "7. Arts/Sports Programs & All-Teams Participants"
+// Fixed: Moves the FULL outer widget container (never splits off just the header!) for:
+//  1) 8. Judging List -> Full "Judging List & Concept Note Center" (tabs, search, program list, PDF/Excel, judging sheet)
+//  2) 7. Arts/Sports Programs & All-Teams Participants -> Full All-Teams Tabs + Programs Master View + Song/Topic panel
+//  3) 5. Participants ("Participants Details, Status, Points & Photo Manager") ->
+//     Details & Photo Manager + Full "Participants Status & Points" + Full "Student Registration Count & Compliance Monitor"
 (function () {
   if (!window.location.pathname.toLowerCase().includes('admin')) return;
   if (window.__amOrgModuleLoaded) return;
@@ -13,7 +11,6 @@
 
   const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
   const isSports = activeWing === 'Sports';
-  const wingIcon = isSports ? '⚽' : '🎨';
 
   const SIDEBAR_ACTIVE_CLASSES = [
     'active', 'asb-active', 'tab-active', 'active-tab', 'is-active', 'selected',
@@ -25,7 +22,8 @@
     partSubView: 'all',       // 'all' | 'directory' | 'status' | 'compliance'
     isHydratingStatus: false,
     allTeamsAutoSynced: false,
-    complianceAutoSynced: false
+    complianceAutoSynced: false,
+    judgingAutoSynced: false
   };
 
   function esc(v) {
@@ -35,7 +33,7 @@
   }
 
   // =========================================================
-  // 1. STYLES (CLEAN HIDE FOR OLD STATUS NAV + NEW MENUS + SUB-SWITCHER)
+  // 1. STYLES
   // =========================================================
   function injectStyles() {
     let style = document.getElementById('amOrgStyles');
@@ -68,6 +66,13 @@
           display: block !important;
           visibility: visible !important;
           opacity: 1 !important;
+        }
+
+        /* Ensure moved full widget cards inside 7 & 8 stay clearly visible when active */
+        #section-judging-list > *,
+        #section-all-teams-programs > * {
+          visibility: visible;
+          opacity: 1;
         }
 
         /* Sidebar Buttons Alignment & Single Pseudo-Icon Override */
@@ -139,7 +144,7 @@
           -webkit-text-fill-color: #cbd5e1 !important;
         }
 
-        /* Sub-Navigation Strip inside 5. Participants ("Participants Details, Status, Points & Photo Manager") */
+        /* Sub-Navigation Strip inside 5. Participants */
         #amPartSubBar {
           font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
           margin: 10px 0 14px;
@@ -258,7 +263,6 @@
       }
     }
 
-    // Fallback: locate the section containing Judging List or Compliance Monitor
     const secs = Array.from(document.querySelectorAll('main > section, section[id^="section-"]'));
     return secs.find(s =>
       s.id !== 'section-participants' &&
@@ -399,51 +403,56 @@
       () => openCustomTab('judging')
     );
 
-    // Ensure old Status & Points button is hidden
     const oldStatusBtn = document.getElementById('phStatusNavBtn');
     if (oldStatusBtn) oldStatusBtn.style.setProperty('display', 'none', 'important');
   }
 
   // =========================================================
-  // 4. SMART WIDGET FINDERS & LIVE DOM ADOPTION (ZERO LOST LISTENERS!)
+  // 4. HIGHEST-ROOT WIDGET FINDER (MOVES THE ENTIRE WIDGET INTACT!)
   // =========================================================
-  function findMinimalContainer(rootEl, hasTarget, hasOther) {
+  // CRITICAL FIX: Stops at the FIRST (outermost) descendant containing ONLY the target widget
+  // so it moves the entire outer root container (card, tabs, lists, tables, event handlers)
+  // and NEVER drills down into just the title header div!
+  function findHighestWidgetRoot(rootEl, hasTarget, hasOther) {
     if (!rootEl || !hasTarget(rootEl)) return null;
     let cur = rootEl;
     let safety = 0;
-    while (safety++ < 15) {
-      const matchingChild = Array.from(cur.children).find(ch =>
+
+    while (safety++ < 18) {
+      if (cur !== rootEl && hasTarget(cur) && !hasOther(cur)) {
+        return cur;
+      }
+      const next = Array.from(cur.children).find(ch =>
         ch.tagName !== 'SCRIPT' &&
         ch.tagName !== 'STYLE' &&
-        hasTarget(ch) &&
-        !hasOther(ch)
+        hasTarget(ch)
       );
-      if (matchingChild) {
-        cur = matchingChild;
-      } else {
-        break;
-      }
+      if (!next) break;
+      cur = next;
     }
-    if (cur === rootEl || hasOther(cur)) return null;
-    return cur;
+
+    if (cur !== rootEl && hasTarget(cur) && !hasOther(cur)) return cur;
+    return null;
   }
 
+  // Body-verified matchers (require actual body controls, never match a bare title header!)
   function hasComplianceText(el) {
     const t = el.textContent || '';
     return /Student\s+Registration\s+Count\s*&\s*Compliance\s+Monitor/i.test(t) &&
-           (/Incomplete\s*\/\s*Not\s*Registered/i.test(t) || /COMPLIANCE\s+STATUS/i.test(t) || /Sync\s+Counts/i.test(t));
+           (/Incomplete\s*\/\s*Not\s*Registered/i.test(t) || /COMPLIANCE\s+STATUS/i.test(t));
   }
 
   function hasJudgingText(el) {
     const t = el.textContent || '';
     return /Judging\s+List\s*&\s*Concept\s+Note\s+Center/i.test(t) &&
-           (/Download\s+Judging\s+List/i.test(t) || /Concept\s+Notes/i.test(t));
+           (/Download\s+Judging\s+List/i.test(t) || /Song\s*\/\s*Topic\s+Items/i.test(t) || /Download\s*\/\s*Print\s+PDF/i.test(t));
   }
 
   function hasAllTeamsMainText(el) {
     const t = el.textContent || '';
     return /Programs\s*&\s*All-Teams\s+Participants/i.test(t) &&
-           (/Complete\s+Admin\s+master\s+view/i.test(t) || /All\s+Teams/i.test(t));
+           Boolean(el.querySelector('select, input')) &&
+           (/All\s+Teams/i.test(t) || /Search\s+program\s+code/i.test(t));
   }
 
   function hasAllTeamsTabBarText(el) {
@@ -452,21 +461,33 @@
            /All-Teams\s+Song\s*\/\s*Topic\s+Submissions/i.test(t);
   }
 
+  function hasAllTeamsAnyText(el) {
+    return hasAllTeamsMainText(el) || hasAllTeamsTabBarText(el);
+  }
+
   function hasNativeRegCodesText(el) {
     const t = el.textContent || '';
-    return /Assign\s+Code\s+Letter|Generate\s+Code\s+Letters|Code\s+Letters\s+Management|Randomize\s+Codes/i.test(t);
+    if (/Assign\s+Code\s+Letter|Generate\s+Code\s+Letters|Code\s+Letters\s+Management|Randomize\s+Codes|Registration\s*&\s*Codes|Auto-Generate\s+Codes/i.test(t)) {
+      return true;
+    }
+    // Any native registration form inside Registration & Codes that is NOT one of the 3 widgets
+    const forms = Array.from(el.querySelectorAll('form'));
+    if (forms.some(f => !hasJudgingText(f) && !hasComplianceText(f) && !hasAllTeamsAnyText(f))) {
+      return true;
+    }
+    return false;
   }
 
   function adoptAllWidgets() {
     const secParts = document.getElementById('section-participants');
     const regSec = findRegistrationsSection();
 
-    // --- A. Ensure Hosts inside 5. Participants ---
+    // --- A. 5. Participants ("Participants Details, Status, Points & Photo Manager") ---
     if (secParts) {
       ensureParticipantsHostsAndSubBar(secParts);
       renameParticipantsManagerHeadings(secParts);
 
-      // 1) Move #section-participants-status (Screenshot 1) into #amStatusHost
+      // 1) Move #section-participants-status into #amStatusHost
       const statusHost = document.getElementById('amStatusHost');
       const statusSec = document.getElementById('section-participants-status');
       if (statusHost && statusSec && statusSec.parentElement !== statusHost) {
@@ -475,13 +496,13 @@
         statusSec.style.setProperty('display', 'block', 'important');
       }
 
-      // 2) Move Compliance Monitor (Screenshot 2) out of Registration & Codes -> #amComplianceHost
+      // 2) Move FULL Compliance Monitor out of Registration & Codes -> #amComplianceHost
       const compHost = document.getElementById('amComplianceHost');
       if (regSec && compHost) {
-        const compNode = findMinimalContainer(
+        const compNode = findHighestWidgetRoot(
           regSec,
           hasComplianceText,
-          el => hasJudgingText(el) || hasAllTeamsMainText(el) || hasAllTeamsTabBarText(el) || hasNativeRegCodesText(el)
+          el => hasJudgingText(el) || hasAllTeamsAnyText(el) || hasNativeRegCodesText(el)
         );
         if (compNode && compNode.parentElement !== compHost) {
           compHost.innerHTML = '';
@@ -490,13 +511,13 @@
       }
     }
 
-    // --- B. Move Judging List & Concept Note Center (Screenshot 3) -> #section-judging-list ---
+    // --- B. 8. Judging List -> Move FULL "Judging List & Concept Note Center" ---
     const judgingSec = ensureCustomSection('section-judging-list');
     if (regSec && judgingSec) {
-      const judgNode = findMinimalContainer(
+      const judgNode = findHighestWidgetRoot(
         regSec,
         hasJudgingText,
-        el => hasComplianceText(el) || hasAllTeamsMainText(el) || hasAllTeamsTabBarText(el) || hasNativeRegCodesText(el)
+        el => hasComplianceText(el) || hasAllTeamsAnyText(el) || hasNativeRegCodesText(el)
       );
       if (judgNode && judgNode.parentElement !== judgingSec) {
         judgingSec.querySelector('.am-empty-box')?.remove();
@@ -504,49 +525,36 @@
       }
     }
 
-    // --- C. Move Arts/Sports Programs & All-Teams Participants (Screenshot 4) -> #section-all-teams-programs ---
+    // --- C. 7. Arts/Sports Programs & All-Teams Participants -> Move FULL All-Teams Widgets ---
     const allTeamsSec = ensureCustomSection('section-all-teams-programs');
     if (regSec && allTeamsSec) {
-      // Case 1: Both top tab bar + main card live in one combined wrapper
-      const combinedNode = findMinimalContainer(
-        regSec,
-        el => hasAllTeamsTabBarText(el) && hasAllTeamsMainText(el),
-        el => hasJudgingText(el) || hasComplianceText(el) || hasNativeRegCodesText(el)
-      );
-
-      if (combinedNode && combinedNode.parentElement !== allTeamsSec) {
-        allTeamsSec.querySelector('.am-empty-box')?.remove();
-        allTeamsSec.appendChild(combinedNode);
-      } else {
-        // Case 2: Top tab bar, main card & song/topic panel are separate sibling elements
-        const tabBarNode = findMinimalContainer(
+      // Loop up to 4 times in case the top tab bar, main view & song/topic panel are separate sibling roots
+      let movedAny = true;
+      let guard = 0;
+      while (movedAny && guard++ < 4) {
+        movedAny = false;
+        const atNode = findHighestWidgetRoot(
           regSec,
-          hasAllTeamsTabBarText,
+          hasAllTeamsAnyText,
           el => hasJudgingText(el) || hasComplianceText(el) || hasNativeRegCodesText(el)
         );
-        const mainNode = findMinimalContainer(
-          regSec,
-          hasAllTeamsMainText,
-          el => hasJudgingText(el) || hasComplianceText(el) || hasNativeRegCodesText(el)
-        );
-        if (tabBarNode && tabBarNode.parentElement !== allTeamsSec) {
+        if (atNode && atNode.parentElement !== allTeamsSec) {
           allTeamsSec.querySelector('.am-empty-box')?.remove();
-          allTeamsSec.appendChild(tabBarNode);
-        }
-        if (mainNode && mainNode.parentElement !== allTeamsSec) {
-          allTeamsSec.querySelector('.am-empty-box')?.remove();
-          allTeamsSec.appendChild(mainNode);
-        }
-        // Also adopt hidden Song/Topic submissions sibling panel if separate
-        const songPanel = Array.from(regSec.querySelectorAll('div')).find(el =>
-          el.parentElement === regSec &&
-          /All-Teams\s+Song\s*\/\s*Topic\s+Submissions/i.test(el.textContent || '') &&
-          !hasJudgingText(el) && !hasComplianceText(el) && !hasNativeRegCodesText(el)
-        );
-        if (songPanel && songPanel.parentElement !== allTeamsSec) {
-          allTeamsSec.appendChild(songPanel);
+          allTeamsSec.appendChild(atNode);
+          movedAny = true;
         }
       }
+
+      // Also adopt any separate hidden Song / Topic Submissions sibling container
+      Array.from(regSec.children).forEach(ch => {
+        if (ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') return;
+        const txt = ch.textContent || '';
+        if (/All-Teams\s+Song\s*\/\s*Topic\s+Submissions/i.test(txt) &&
+            !hasJudgingText(ch) && !hasComplianceText(ch) && !hasNativeRegCodesText(ch)) {
+          allTeamsSec.querySelector('.am-empty-box')?.remove();
+          allTeamsSec.appendChild(ch);
+        }
+      });
     }
 
     applyParticipantsSubView();
@@ -558,7 +566,6 @@
   function renameParticipantsManagerHeadings(secParts) {
     if (!secParts) return;
 
-    // 1) Rename heading inside #phParticipantsStudio
     secParts.querySelectorAll('h1, h2, h3, .ph-title').forEach(h => {
       if (h.closest('#amStatusHost') || h.closest('#amComplianceHost') || h.closest('#rvhAdminRegRoot')) return;
       const txt = h.textContent || '';
@@ -570,7 +577,6 @@
       }
     });
 
-    // 2) Rename first tab inside #rvhAdminPartTabs (from registrations-viewer-hub.js)
     const rvhBar = document.getElementById('rvhAdminPartTabs');
     if (rvhBar) {
       const dirTab = rvhBar.querySelector('[data-rvh-atab="directory"]');
@@ -659,7 +665,6 @@
     const showStatus = state.partSubView === 'all' || state.partSubView === 'status';
     const showComp = state.partSubView === 'all' || state.partSubView === 'compliance';
 
-    // Toggle native Directory/Upload/Photo children inside #section-participants
     Array.from(secParts.children).forEach(ch => {
       if (ch === rvhTabs || ch === rvhRegRoot || ch === subBar || ch === statusHost || ch === compHost) return;
       if (ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') return;
@@ -671,7 +676,6 @@
     if (compHost) compHost.setAttribute('data-am-show', showComp ? '1' : '0');
   }
 
-  // Silently trigger participants-hub.js to populate #section-participants-status inside #amStatusHost
   function hydrateStatusPointsSection() {
     const statusSec = document.getElementById('section-participants-status');
     const statusHost = document.getElementById('amStatusHost');
@@ -682,7 +686,6 @@
       statusHost.appendChild(statusSec);
     }
 
-    // Only hydrate if empty or not yet rendered
     const alreadyPopulated = Boolean(statusSec.querySelector('table') || statusSec.innerHTML.trim().length > 150);
     if (alreadyPopulated) {
       statusSec.classList.remove('hidden');
@@ -698,7 +701,6 @@
       state.isHydratingStatus = false;
     }
 
-    // Immediately clean up any sidebar highlight changes caused by oldBtn.click()
     const cleanSidebarAfterHydrate = () => {
       const sb = findSidebarContainer();
       if (sb) {
@@ -712,7 +714,6 @@
           b.style.removeProperty('transform');
         });
       }
-      // Make sure #section-participants itself wasn't hidden
       const secParts = document.getElementById('section-participants');
       if (secParts) secParts.removeAttribute('data-ph-hidden-section');
       document.querySelectorAll('[data-ph-hidden-section="1"]').forEach(el => {
@@ -752,6 +753,19 @@
         state.allTeamsAutoSynced = true;
         setTimeout(() => { try { syncBtn.click(); } catch (_) {} }, 160);
       }
+    }
+  }
+
+  function autoSyncJudgingOnce() {
+    if (state.judgingAutoSynced) return;
+    const sec = document.getElementById('section-judging-list');
+    if (!sec) return;
+    const syncBtn = Array.from(sec.querySelectorAll('button')).find(b =>
+      /Sync\s+Live/i.test((b.textContent || '').trim())
+    );
+    if (syncBtn) {
+      state.judgingAutoSynced = true;
+      setTimeout(() => { try { syncBtn.click(); } catch (_) {} }, 150);
     }
   }
 
@@ -850,6 +864,7 @@
     }
 
     if (which === 'all_teams') autoSyncAllTeamsOnce();
+    if (which === 'judging') autoSyncJudgingOnce();
   }
 
   function closeCustomTabs() {
