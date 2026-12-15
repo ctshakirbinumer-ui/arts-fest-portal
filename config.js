@@ -412,6 +412,7 @@ const db = window.supabase.createClient(
     'public-hub.js',
     'team-hub.js',
     'team-program-reg.js',
+    'registrations-viewer-hub.js',
     'schedule-manager.js',
     'judging-manager.js',
     'results-studio.js',

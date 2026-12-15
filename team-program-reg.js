@@ -119,6 +119,20 @@
     if (!p) return '';
     return String(p.class_name || p.student_class || p.class || p.std || p.division || '').trim();
   }
+  function formatRegDateTime(reg) {
+  const raw = reg && (reg.registered_at || reg.created_at || reg.inserted_at || reg.updated_at);
+  if (!raw) return '';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
+  });
+}
 
   function getStudentPhoto(p) {
     if (!p) return '';
@@ -1343,6 +1357,7 @@
       if (!row.item_id) row.item_id = item.id;
       if (!row.participant_id) row.participant_id = stu.id;
       if (!row.team_id) row.team_id = st.activeTeam.id;
+      if (!row.registered_at && !row.created_at) row.registered_at = new Date().toISOString();
 
       const alreadyInLocal = st.registrations.some(r =>
         String(r.item_id ?? r.program_id) === String(item.id) &&
@@ -2259,6 +2274,7 @@
                 <div style="font-size:10.5px;opacity:0.8;font-weight:700;margin-top:2px;">
                   ${slotWord} ${i + 1}${stuCatLabel ? ' • ' + esc(stuCatLabel) : ''}${cntTag ? ' • ' + esc(cntTag) : ''}
                 </div>
+                ${formatRegDateTime(reg) ? `<div style="font-size:9.8px;color:#64748b;font-weight:700;margin-top:2px;">🕒 ${esc(formatRegDateTime(reg))}</div>` : ''}
               </div>
               ${!locked ? `
                 <button type="button" class="tpr-btn danger mini"
