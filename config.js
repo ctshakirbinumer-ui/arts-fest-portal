@@ -407,6 +407,7 @@ const db = window.supabase.createClient(
     'admin-analytics.js',
     'bulk-import.js',
     'bulk-items.js',
+    'slot-formula-support.js',
     'smart-registration.js',
     'public-hub.js',
     'team-hub.js',

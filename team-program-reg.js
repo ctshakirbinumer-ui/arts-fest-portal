@@ -1,11 +1,9 @@
 // team-program-reg.js - Upgraded Team Portal Program Registration Studio
-// Fixed: High-specificity visibility lock & exact anchoring below "My Team Registration (Edit Own Slots)"
-//        so legacy smart-registration.js CSS can never hide it + clean switching with all Team Menu tabs
-// Features:
-// 1) Auto-syncs new programs uploaded in Admin Panel (Realtime + Live Poll)
-// 2) Exact Admission No. input slots per program (based on max_per_team) + Instant Student Name & Photo preview
-// 3) Live Auto-Updating Student Program Count Tracker (Stg / NS / Tot cards with Photos & Red/Green status)
-// 4) Strict Alert Popups for Wrong Team, Wrong Category, Category Program Limit Reached & Duplicate Entry
+// Fixed & Enhanced:
+// 1) Supports "1*2" / "1*3" (Group / Team / General / Kulliyya) multi-member slot display & Member 1/2/3 boxes
+// 2) Auto-saves on Blur/Tab (clicking next slot) as well as Enter & ✓ Add -> Instantly updates right-side Stg / NS / Tot counts!
+// 3) Fixes registrations fetch (works even if registrations table has no wing/team_id column)
+// 4) Strict Duplicate Student Alert across both saved & typed slots + Wrong Team, Wrong Category & Limit Reached Alerts
 // 5) Full Program-Wise & Student-Wise Team Registration Exports: PDF/Print, Excel (.xlsx), Email & WhatsApp
 (function () {
   const path = window.location.pathname.toLowerCase();
@@ -42,15 +40,18 @@
     progSearch: '',
     progCat: '',
     progStage: '',
-    progFill: 'all', // all | open | filled | empty
+    progFill: 'all',
     stuSearch: '',
     stuCat: '',
-    stuStatus: 'all', // all | incomplete | complete | maxed
-    mobilePane: 'programs', // programs | students
-    subTabMode: 'my' // 'my' (My Team Registration) | 'all' (All Programs & All Teams Entries)
+    stuStatus: 'all',
+    mobilePane: 'programs',
+    subTabMode: 'my'
   };
 
-  let slotDraftText = {}; // key: `${itemId}__${slotIdx}` -> typed Adm No.
+  let slotDraftText = {};         // `${itemId}__${slotIdx}` -> typed text
+  const savingSlots = new Set();  // prevents double-submit from blur + click
+  const pendingByItem = {};       // itemId -> Set(participantId) currently in-flight
+  let inlineAlertTimer = null;
 
   function esc(v) {
     return String(v ?? '').replace(/[&<>"']/g, m => ({
@@ -99,16 +100,43 @@
     ).trim() || 'Individual';
   }
 
+  function isNonStageItem(item) {
+    return /non[\s_-]*stage/i.test(String((item && item.stage_type) || ''));
+  }
+
+  function isMultiMemberType(item) {
+    const t = getItemType(item).toLowerCase();
+    return Boolean(item && (item.is_group || ['group', 'team', 'general', 'kulliyya'].includes(t)));
+  }
+
   function isOpenCategoryItem(item) {
     const t = getItemType(item).toLowerCase();
     return t === 'general' || t === 'kulliyya';
   }
 
-  function getItemSlots(item) {
-    if (!item) return 1;
-    const raw = item.max_per_team ?? item.max_entries ?? item.max_participants ?? item.max_limit ?? 1;
-    const n = parseInt(raw, 10);
-    return Number.isFinite(n) && n >= 1 ? Math.min(25, n) : 1;
+  function parseSlotFormulaLocal(rawVal) {
+    if (typeof window.parseSlotFormula === 'function') return window.parseSlotFormula(rawVal);
+    const str = String(rawVal ?? '').trim();
+    const m = str.match(/^(\d+)\s*[*xX×]\s*(\d+)$/);
+    if (m) {
+      const a = Math.max(1, parseInt(m[1], 10));
+      const b = Math.max(1, parseInt(m[2], 10));
+      return { groups: a, members: b, total: Math.min(30, a * b), isFormula: true, label: `${a}×${b}` };
+    }
+    const n = parseInt(str, 10);
+    const total = Number.isFinite(n) && n >= 1 ? Math.min(30, n) : 1;
+    return { groups: 1, members: total, total, isFormula: false, label: String(total) };
+  }
+
+  function getItemSlotInfo(item) {
+    if (!item) return { total: 1, isMulti: false, tag: '1 Slot' };
+    const raw = item.slot_format ?? item.max_per_team ?? item.max_entries ?? item.max_participants ?? item.max_limit ?? 1;
+    const parsed = parseSlotFormulaLocal(raw);
+    const isMulti = isMultiMemberType(item) && parsed.total > 1;
+    const tag = parsed.isFormula
+      ? `${parsed.label}`
+      : (isMulti ? `1×${parsed.total}` : `${parsed.total}`);
+    return { total: parsed.total, isMulti, tag };
   }
 
   function getCatLimits(cat) {
@@ -178,7 +206,6 @@
   function isProgramRegistrationLocked(item) {
     if (!item || !st.activeTeam) return false;
     const itemIdStr = String(item.id);
-
     if (st.approvedItemIds.has(itemIdStr)) return false;
 
     const t = st.activeTeam;
@@ -194,8 +221,7 @@
       return false;
     }
 
-    const isNonStage = item.stage_type === 'Non-Stage';
-    if (isNonStage) {
+    if (isNonStageItem(item)) {
       if (t.non_stage_reg_open === false || t.non_stage_open === false || t.allow_non_stage === false || t.nonstage_open === false) {
         return true;
       }
@@ -216,7 +242,6 @@
       style = document.createElement('style');
       style.id = 'tprStudioStyles';
       style.textContent = `
-        /* CRITICAL FIX: Guarantee #tprStudioRoot stays visible when active even if smart-registration.js hides siblings */
         html body div#tprStudioRoot[data-tpr-visible="1"],
         html body #tprStudioRoot[data-tpr-visible="1"] {
           display: block !important;
@@ -232,7 +257,6 @@
         html body #tprStudioRoot[data-tpr-visible="0"] {
           display: none !important;
         }
-
         html body [data-tpr-legacy-hidden="1"] {
           display: none !important;
         }
@@ -241,7 +265,6 @@
           font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
           margin: 14px 0 24px;
         }
-
         .tpr-shell {
           background: rgba(255, 255, 255, 0.98);
           border: 1.5px solid #e2e8f0;
@@ -254,7 +277,6 @@
           border-color: #334155;
           color: #f8fafc;
         }
-
         .tpr-head {
           display: flex;
           flex-wrap: wrap;
@@ -282,13 +304,7 @@
           font-weight: 500;
         }
 
-        /* Export & Action Buttons */
-        .tpr-actions {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 7px;
-          align-items: center;
-        }
+        .tpr-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
         html body button.tpr-btn[type="button"],
         html body button.tpr-btn[type="submit"] {
           border: 1px solid #cbd5e1 !important;
@@ -365,17 +381,9 @@
         }
         html body button.tpr-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
-        /* Mobile Switcher */
-        .tpr-mob-switch {
-          display: none;
-          gap: 8px;
-          margin-bottom: 12px;
-        }
-        @media (max-width: 980px) {
-          .tpr-mob-switch { display: flex; }
-        }
+        .tpr-mob-switch { display: none; gap: 8px; margin-bottom: 12px; }
+        @media (max-width: 980px) { .tpr-mob-switch { display: flex; } }
 
-        /* 2-Column Workspace: Left = Programs & Admission No. Slots | Right = Live Student Status Cards */
         .tpr-workspace {
           display: grid;
           grid-template-columns: minmax(0, 1.85fr) minmax(300px, 360px);
@@ -387,7 +395,6 @@
           .tpr-pane-hidden-mob { display: none !important; }
         }
 
-        /* Filters */
         .tpr-filter-bar {
           display: flex;
           flex-wrap: wrap;
@@ -419,15 +426,13 @@
           color: #f8fafc !important;
         }
 
-        /* Program Cards Grid */
         .tpr-prog-grid {
           display: grid;
           grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
           gap: 13px;
         }
-        @media (max-width: 520px) {
-          .tpr-prog-grid { grid-template-columns: 1fr; }
-        }
+        @media (max-width: 520px) { .tpr-prog-grid { grid-template-columns: 1fr; } }
+
         .tpr-prog-card {
           border: 1.5px solid #e2e8f0;
           border-radius: 18px;
@@ -459,37 +464,26 @@
           margin-top: 4px;
         }
 
-        .tpr-slots-body {
-          padding: 11px 13px 13px;
-          display: flex;
-          flex-direction: column;
-          gap: 9px;
-        }
-
+        .tpr-slots-body { padding: 11px 13px 13px; display: flex; flex-direction: column; gap: 9px; }
         .tpr-slot {
           padding: 9px 10px;
           border-radius: 13px;
           border: 1.5px solid #e2e8f0;
           background: #f8fafc;
         }
-        .tpr-slot.filled {
-          border-color: #86efac;
-          background: #f0fdf4;
-        }
+        .tpr-slot.filled { border-color: #86efac; background: #f0fdf4; }
+        .tpr-slot.err { border-color: #f87171; background: #fef2f2; }
         body.fest-dark .tpr-slot { background: #1e293b; border-color: #334155; }
         body.fest-dark .tpr-slot.filled { background: rgba(22, 163, 74, 0.16); border-color: #22c55e; }
+        body.fest-dark .tpr-slot.err { background: rgba(185, 28, 28, 0.22); border-color: #f87171; }
 
-        .tpr-slot-row {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-        }
+        .tpr-slot-row { display: flex; align-items: center; gap: 8px; }
         .tpr-slot-tag {
           font-size: 10px;
           font-weight: 900;
           text-transform: uppercase;
           color: #64748b;
-          min-width: 42px;
+          min-width: 56px;
           flex-shrink: 0;
         }
         .tpr-slot-inp {
@@ -508,11 +502,7 @@
           border-color: #4f46e5 !important;
           box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.15) !important;
         }
-        body.fest-dark .tpr-slot-inp {
-          background: #0f172a !important;
-          border-color: #475569 !important;
-          color: #f8fafc !important;
-        }
+        body.fest-dark .tpr-slot-inp { background: #0f172a !important; border-color: #475569 !important; color: #f8fafc !important; }
 
         .tpr-slot-preview {
           margin-top: 6px;
@@ -525,40 +515,21 @@
         }
 
         .tpr-avatar {
-          width: 38px;
-          height: 38px;
-          border-radius: 11px;
-          object-fit: cover;
-          border: 1.5px solid #86efac;
-          flex-shrink: 0;
-          background: #ffffff;
+          width: 38px; height: 38px; border-radius: 11px; object-fit: cover;
+          border: 1.5px solid #86efac; flex-shrink: 0; background: #ffffff;
         }
         .tpr-avatar-sm {
-          width: 30px;
-          height: 30px;
-          border-radius: 9px;
-          object-fit: cover;
-          border: 1.5px solid #cbd5e1;
-          flex-shrink: 0;
-          background: #ffffff;
+          width: 30px; height: 30px; border-radius: 9px; object-fit: cover;
+          border: 1.5px solid #cbd5e1; flex-shrink: 0; background: #ffffff;
         }
         .tpr-avatar-init {
-          width: 38px;
-          height: 38px;
-          border-radius: 11px;
-          background: #e0e7ff;
-          color: #3730a3;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 12px;
-          font-weight: 900;
-          flex-shrink: 0;
+          width: 38px; height: 38px; border-radius: 11px; background: #e0e7ff; color: #3730a3;
+          display: inline-flex; align-items: center; justify-content: center;
+          font-size: 12px; font-weight: 900; flex-shrink: 0;
         }
         .tpr-avatar-init.sm { width: 30px; height: 30px; border-radius: 9px; font-size: 10.5px; }
         body.fest-dark .tpr-avatar-init { background: #312e81; color: #e0e7ff; }
 
-        /* Right Panel: Live Student Status Cards */
         .tpr-stu-panel {
           position: sticky;
           top: 76px;
@@ -571,11 +542,7 @@
           overflow: hidden;
         }
         body.fest-dark .tpr-stu-panel { background: #0f172a; border-color: #334155; }
-        .tpr-stu-panel-head {
-          padding: 13px 14px 10px;
-          background: #ffffff;
-          border-bottom: 1px solid #e2e8f0;
-        }
+        .tpr-stu-panel-head { padding: 13px 14px 10px; background: #ffffff; border-bottom: 1px solid #e2e8f0; }
         body.fest-dark .tpr-stu-panel-head { background: #1e293b; border-color: #334155; }
 
         .tpr-stu-list {
@@ -597,73 +564,26 @@
           cursor: pointer;
           transition: transform 0.12s ease, box-shadow 0.12s ease;
         }
-        .tpr-stu-card:hover {
-          transform: translateY(-1px);
-          box-shadow: 0 6px 16px -8px rgba(15, 23, 42, 0.22);
-        }
-        .tpr-stu-card.ok {
-          border-color: #86efac;
-          border-left-color: #16a34a;
-          background: #f0fdf4;
-        }
-        .tpr-stu-card.maxed {
-          border-color: #fcd34d;
-          border-left-color: #d97706;
-          background: #fffbeb;
-        }
-        body.fest-dark .tpr-stu-card {
-          background: rgba(153, 27, 27, 0.22);
-          border-color: rgba(248, 113, 113, 0.45);
-          border-left-color: #ef4444;
-        }
-        body.fest-dark .tpr-stu-card.ok {
-          background: rgba(22, 163, 74, 0.18);
-          border-color: rgba(74, 222, 128, 0.45);
-          border-left-color: #22c55e;
-        }
-        body.fest-dark .tpr-stu-card.maxed {
-          background: rgba(217, 119, 6, 0.22);
-          border-color: rgba(251, 191, 36, 0.45);
-          border-left-color: #f59e0b;
-        }
+        .tpr-stu-card:hover { transform: translateY(-1px); box-shadow: 0 6px 16px -8px rgba(15, 23, 42, 0.22); }
+        .tpr-stu-card.ok { border-color: #86efac; border-left-color: #16a34a; background: #f0fdf4; }
+        .tpr-stu-card.maxed { border-color: #fcd34d; border-left-color: #d97706; background: #fffbeb; }
+        body.fest-dark .tpr-stu-card { background: rgba(153, 27, 27, 0.22); border-color: rgba(248, 113, 113, 0.45); border-left-color: #ef4444; }
+        body.fest-dark .tpr-stu-card.ok { background: rgba(22, 163, 74, 0.18); border-color: rgba(74, 222, 128, 0.45); border-left-color: #22c55e; }
+        body.fest-dark .tpr-stu-card.maxed { background: rgba(217, 119, 6, 0.22); border-color: rgba(251, 191, 36, 0.45); border-left-color: #f59e0b; }
 
-        .tpr-stu-top {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 8px;
-          margin-bottom: 8px;
-        }
-        .tpr-stu-pills {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 6px;
-        }
+        .tpr-stu-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+        .tpr-stu-pills { display: flex; flex-wrap: wrap; gap: 6px; }
         .tpr-cnt-pill {
-          display: inline-flex;
-          align-items: center;
-          gap: 4px;
-          padding: 3px 9px;
-          border-radius: 999px;
-          font-size: 11px;
-          font-weight: 800;
-          border: 1px solid #fecaca;
-          background: #fee2e2;
-          color: #b91c1c;
-          white-space: nowrap;
+          display: inline-flex; align-items: center; gap: 4px;
+          padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 800;
+          border: 1px solid #fecaca; background: #fee2e2; color: #b91c1c; white-space: nowrap;
         }
         .tpr-cnt-pill.ok { background: #dcfce7; border-color: #86efac; color: #166534; }
         .tpr-cnt-pill.max { background: #fef3c7; border-color: #f59e0b; color: #92400e; }
 
         .tpr-badge {
-          display: inline-flex;
-          align-items: center;
-          gap: 3px;
-          padding: 2px 8px;
-          border-radius: 999px;
-          font-size: 10.5px;
-          font-weight: 800;
-          white-space: nowrap;
+          display: inline-flex; align-items: center; gap: 3px;
+          padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 800; white-space: nowrap;
         }
         .tpr-b-blue { background: #dbeafe; color: #1d4ed8; }
         .tpr-b-green { background: #dcfce7; color: #166534; }
@@ -673,64 +593,33 @@
         .tpr-b-slate { background: #e2e8f0; color: #334155; }
         body.fest-dark .tpr-b-slate { background: #1e293b; color: #cbd5e1; }
 
-        /* Modals */
         .tpr-modal-bg {
-          position: fixed;
-          inset: 0;
-          z-index: 10200;
-          background: rgba(2, 6, 23, 0.78);
-          backdrop-filter: blur(6px);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          padding: 16px;
+          position: fixed; inset: 0; z-index: 10200;
+          background: rgba(2, 6, 23, 0.78); backdrop-filter: blur(6px);
+          display: flex; align-items: center; justify-content: center; padding: 16px;
           font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
         }
         .tpr-modal-box {
-          background: #ffffff;
-          color: #0f172a;
-          width: 100%;
-          max-width: 580px;
-          max-height: 90vh;
-          display: flex;
-          flex-direction: column;
-          border-radius: 22px;
-          overflow: hidden;
-          box-shadow: 0 28px 68px rgba(0, 0, 0, 0.55);
-          animation: tprPop 0.16s ease-out;
+          background: #ffffff; color: #0f172a; width: 100%; max-width: 580px; max-height: 90vh;
+          display: flex; flex-direction: column; border-radius: 22px; overflow: hidden;
+          box-shadow: 0 28px 68px rgba(0, 0, 0, 0.55); animation: tprPop 0.16s ease-out;
         }
-        @keyframes tprPop {
-          from { opacity: 0; transform: scale(0.95); }
-          to { opacity: 1; transform: scale(1); }
-        }
+        @keyframes tprPop { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
         body.fest-dark .tpr-modal-box { background: #0f172a; color: #f8fafc; border: 1px solid #334155; }
         .tpr-alert-head {
-          padding: 16px 20px;
-          background: linear-gradient(135deg, #fee2e2, #fff1f2);
-          border-bottom: 1px solid #fecaca;
-          display: flex;
-          align-items: center;
-          gap: 11px;
+          padding: 16px 20px; background: linear-gradient(135deg, #fee2e2, #fff1f2);
+          border-bottom: 1px solid #fecaca; display: flex; align-items: center; gap: 11px;
         }
         body.fest-dark .tpr-alert-head { background: rgba(153, 27, 27, 0.35); border-color: #7f1d1d; }
         .tpr-modal-head {
-          padding: 15px 20px;
-          border-bottom: 1px solid #e2e8f0;
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          gap: 10px;
+          padding: 15px 20px; border-bottom: 1px solid #e2e8f0;
+          display: flex; justify-content: space-between; align-items: center; gap: 10px;
         }
         body.fest-dark .tpr-modal-head { border-color: #1e293b; }
         .tpr-modal-body { padding: 16px 20px; overflow-y: auto; flex: 1; }
         .tpr-modal-foot {
-          padding: 13px 20px;
-          border-top: 1px solid #e2e8f0;
-          background: #f8fafc;
-          display: flex;
-          flex-wrap: wrap;
-          justify-content: flex-end;
-          gap: 8px;
+          padding: 13px 20px; border-top: 1px solid #e2e8f0; background: #f8fafc;
+          display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px;
         }
         body.fest-dark .tpr-modal-foot { background: #0f172a; border-color: #1e293b; }
       `;
@@ -779,8 +668,25 @@
   }
 
   // =========================================================
-  // 4. DATA LOADER, TEAM DETECTION & LIVE REALTIME SYNC
+  // 4. DATA LOADER (BULLETPROOF REGISTRATIONS FETCH) & INDEXING
   // =========================================================
+  function rebuildRegistrationIndexes() {
+    st.regsByItemId = {};
+    st.regsByPartId = {};
+    st.registrations.forEach(r => {
+      if (r.item_id) {
+        const ik = String(r.item_id);
+        if (!st.regsByItemId[ik]) st.regsByItemId[ik] = [];
+        st.regsByItemId[ik].push(r);
+      }
+      if (r.participant_id) {
+        const pk = String(r.participant_id);
+        if (!st.regsByPartId[pk]) st.regsByPartId[pk] = [];
+        st.regsByPartId[pk].push(r);
+      }
+    });
+  }
+
   function detectActiveTeamFromList(teamsList) {
     if (isLoginScreenVisible()) return null;
     if (typeof window.fpDetectActiveTeam === 'function') {
@@ -792,7 +698,6 @@
       const found = teamsList.find(t => String(t.id) === String(id));
       if (found) return found;
     }
-    // Fallback: match sidebar "Code: KNR" or access bar "KANNUR Portal Access:"
     const bodyText = String((document.body && document.body.innerText) || '');
     const codeMatch = bodyText.match(/Code:\s*([A-Za-z0-9_-]{2,20})/i);
     if (codeMatch && codeMatch[1]) {
@@ -825,12 +730,14 @@
       }
       st.activeTeam = activeTeam;
 
-      const [festArr, cats, items, allParts, regs, approvals] = await Promise.all([
+      // Fetch ALL registrations cleanly without brittle wing/team_id URL filters,
+      // then match reliably via st.itemsById (activeWing) + teamPartIdSet!
+      const [festArr, cats, items, allParts, allRegsRaw, approvals] = await Promise.all([
         restGet('fest_settings?select=*&limit=1'),
         restGet('categories?select=*&order=name.asc'),
         restGet(`items?select=*&wing=eq.${activeWing}&order=name.asc`),
         restGet('participants?select=*'),
-        restGet(`registrations?select=*&wing=eq.${activeWing}&team_id=eq.${encodeURIComponent(activeTeam.id)}`),
+        restGet('registrations?select=*'),
         restGet(`team_item_approvals?select=item_id&team_id=eq.${encodeURIComponent(activeTeam.id)}`)
       ]);
 
@@ -838,23 +745,6 @@
       st.categories = Array.isArray(cats) ? cats : [];
       st.items = Array.isArray(items) ? items : [];
       st.allParticipants = Array.isArray(allParts) ? allParts : [];
-
-      let teamRegs = Array.isArray(regs) ? regs : [];
-      if (teamRegs.length === 0) {
-        const allWingRegs = await restGet(`registrations?select=*&wing=eq.${activeWing}`);
-        const teamPartIdSet = new Set(
-          st.allParticipants.filter(p => String(p.team_id) === String(activeTeam.id)).map(p => String(p.id))
-        );
-        teamRegs = (Array.isArray(allWingRegs) ? allWingRegs : []).filter(r =>
-          String(r.team_id) === String(activeTeam.id) ||
-          (r.participant_id && teamPartIdSet.has(String(r.participant_id)))
-        );
-      }
-      st.registrations = teamRegs;
-
-      st.approvedItemIds = new Set(
-        (Array.isArray(approvals) ? approvals : []).map(a => String(a.item_id))
-      );
 
       st.catsById = {};
       st.categories.forEach(c => { st.catsById[String(c.id)] = c; });
@@ -867,20 +757,19 @@
         .filter(p => String(p.team_id) === String(activeTeam.id))
         .sort(compareAdm);
 
-      st.regsByItemId = {};
-      st.regsByPartId = {};
-      st.registrations.forEach(r => {
-        if (r.item_id) {
-          const ik = String(r.item_id);
-          if (!st.regsByItemId[ik]) st.regsByItemId[ik] = [];
-          st.regsByItemId[ik].push(r);
-        }
-        if (r.participant_id) {
-          const pk = String(r.participant_id);
-          if (!st.regsByPartId[pk]) st.regsByPartId[pk] = [];
-          st.regsByPartId[pk].push(r);
-        }
+      const teamPartIdSet = new Set(st.teamParticipants.map(p => String(p.id)));
+      st.registrations = (Array.isArray(allRegsRaw) ? allRegsRaw : []).filter(r => {
+        if (!r || !st.itemsById[String(r.item_id)]) return false;
+        const pMatch = r.participant_id && teamPartIdSet.has(String(r.participant_id));
+        const tMatch = String(r.team_id || '') === String(activeTeam.id);
+        return pMatch || tMatch;
       });
+
+      st.approvedItemIds = new Set(
+        (Array.isArray(approvals) ? approvals : []).map(a => String(a.item_id))
+      );
+
+      rebuildRegistrationIndexes();
 
       st.loaded = true;
       setupRealtimeSync();
@@ -910,7 +799,7 @@
   }
 
   // =========================================================
-  // 5. STUDENT LOOKUP, LIMIT CHECKER & REGISTRATION CRUD
+  // 5. STUDENT COUNTS, DUPLICATE & LIMIT VALIDATION + AUTO-SAVE
   // =========================================================
   function computeStudentStatusMap() {
     const map = {};
@@ -927,7 +816,7 @@
         const it = st.itemsById[String(r.item_id)];
         if (!it) return;
         if (isSports) sportsCnt++;
-        else if (it.stage_type === 'Non-Stage') nonStageCnt++;
+        else if (isNonStageItem(it)) nonStageCnt++;
         else stageCnt++;
       });
 
@@ -986,7 +875,29 @@
     );
   }
 
-  function validateCandidateForProgram(rawAdm, item, stuStatusMap) {
+  function hasLongerAdmPrefixMatch(raw) {
+    const clean = String(raw || '').trim().replace(/^#/, '').toLowerCase();
+    if (!clean) return false;
+    return st.allParticipants.some(p => {
+      const a = String(p.admission_no || '').trim().toLowerCase();
+      const c = String(p.chest_no || '').trim().toLowerCase();
+      return (a.length > clean.length && a.startsWith(clean)) ||
+             (c.length > clean.length && c.startsWith(clean));
+    });
+  }
+
+  function isStudentInOtherTypedSlot(itemId, currentSlotKey, studentId) {
+    const prefix = `${itemId}__`;
+    for (const [k, v] of Object.entries(slotDraftText)) {
+      if (k === currentSlotKey || !k.startsWith(prefix)) continue;
+      if (!String(v || '').trim()) continue;
+      const otherStu = lookupAnyStudentByAdmNo(v);
+      if (otherStu && String(otherStu.id) === String(studentId)) return true;
+    }
+    return false;
+  }
+
+  function validateCandidateForProgram(rawAdm, item, stuStatusMap, currentSlotKey = '') {
     const clean = String(rawAdm || '').trim();
     if (!clean) return { ok: false, code: 'empty' };
 
@@ -1005,6 +916,7 @@
     const stuCat = st.catsById[String(stu.category_id)] || null;
     const itemCat = st.catsById[String(item.category_id)] || null;
 
+    // 1. WRONG TEAM CHECK
     if (String(stu.team_id) !== String(st.activeTeam.id)) {
       return {
         ok: false,
@@ -1020,6 +932,7 @@
       };
     }
 
+    // 2. WRONG CATEGORY CHECK
     if (!isOpenCategoryItem(item) && item.category_id && String(stu.category_id) !== String(item.category_id)) {
       return {
         ok: false,
@@ -1034,18 +947,28 @@
       };
     }
 
+    // 3. DUPLICATE IN SAME PROGRAM (Saved OR In-Flight OR Already Typed in Another Slot!)
     const progRegs = st.regsByItemId[String(item.id)] || [];
-    if (progRegs.some(r => String(r.participant_id) === String(stu.id))) {
+    const inSaved = progRegs.some(r => String(r.participant_id) === String(stu.id));
+    const inPending = Boolean(pendingByItem[String(item.id)] && pendingByItem[String(item.id)].has(String(stu.id)));
+    const inOtherSlot = currentSlotKey && isStudentInOtherTypedSlot(String(item.id), currentSlotKey, stu.id);
+
+    if (inSaved || inPending || inOtherSlot) {
       return {
         ok: false,
         code: 'duplicate',
         stu,
-        title: 'Already Registered! (ഈ പരിപാടിയിൽ ചേർത്തിട്ടുണ്ട്)',
-        message: `"${stu.name}" (#${getAdmNo(stu)}) ഇതിനകം "${item.name}" എന്ന പരിപാടിയിൽ രജിസ്റ്റർ ചെയ്തിട്ടുണ്ട്.`,
-        details: ['ഒരേ കുട്ടിയെ ഒരു പരിപാടിയിൽ രണ്ട് തവണ ചേർക്കാൻ കഴിയില്ല.']
+        title: 'Duplicate Student! (ഒരേ കുട്ടിയെ രണ്ട് തവണ ചേർക്കാനാവില്ല)',
+        message: `"${stu.name}" (#${getAdmNo(stu)}) ഇതിനകം "${item.name}" എന്ന പരിപാടിയിൽ എന്റർ ചെയ്തിട്ടുണ്ട്!`,
+        details: [
+          `<strong>Program:</strong> ${esc(item.name)}`,
+          `<strong>Student:</strong> ${esc(stu.name)} (#${esc(getAdmNo(stu))})`,
+          'ഒരേ പരിപാടിയിൽ ഒരു കുട്ടിയുടെ പേര് രണ്ട് പ്രാവശ്യം നൽകാൻ കഴിയില്ല — മറ്റൊരു കുട്ടിയുടെ നമ്പർ നൽകുക.'
+        ]
       };
     }
 
+    // 4. PROGRAM LIMIT CHECK (Stage / Non-Stage / Sports / Total)
     const sInfo = stuStatusMap[String(stu.id)];
     if (sInfo) {
       const lim = sInfo.lim;
@@ -1056,15 +979,11 @@
           stu,
           title: 'Sports Program Limit Reached! (പരിധി കഴിഞ്ഞു)',
           message: `"${stu.name}" (#${getAdmNo(stu)})-ന്റെ അനുവദനീയമായ Sports പരിപാടികളുടെ എണ്ണം (${sInfo.sportsCnt}/${lim.maxSports}) പൂർത്തിയായി!`,
-          details: [
-            `<strong>Current Sports Programs:</strong> ${sInfo.sportsCnt} / ${lim.maxSports}`,
-            'കൂടുതൽ പരിപാടികൾ ചേർക്കാൻ നിലവിലുള്ള ഏതെങ്കിലും ഒന്ന് നീക്കം ചെയ്യുക.'
-          ]
+          details: [`<strong>Sports Used:</strong> ${sInfo.sportsCnt} / ${lim.maxSports}`]
         };
       }
       if (!isSports) {
-        const isNonStage = item.stage_type === 'Non-Stage';
-        if (isNonStage && sInfo.nonStageCnt >= lim.maxNonStage) {
+        if (isNonStageItem(item) && sInfo.nonStageCnt >= lim.maxNonStage) {
           return {
             ok: false,
             code: 'limit_reached',
@@ -1073,12 +992,11 @@
             message: `"${stu.name}" (#${getAdmNo(stu)})-ന്റെ അനുവദനീയമായ Non-Stage പരിപാടികളുടെ എണ്ണം (${sInfo.nonStageCnt}/${lim.maxNonStage}) പൂർത്തിയായി!`,
             details: [
               `<strong>Non-Stage Used:</strong> <span style="color:#dc2626;font-weight:800;">${sInfo.nonStageCnt} / ${lim.maxNonStage}</span>`,
-              `<strong>Stage Used:</strong> ${sInfo.stageCnt} / ${lim.maxStage}`,
-              'മറ്റൊരു കുട്ടിയുടെ Admission No. നൽകുക.'
+              `<strong>Stage Used:</strong> ${sInfo.stageCnt} / ${lim.maxStage}`
             ]
           };
         }
-        if (!isNonStage && sInfo.stageCnt >= lim.maxStage) {
+        if (!isNonStageItem(item) && sInfo.stageCnt >= lim.maxStage) {
           return {
             ok: false,
             code: 'limit_reached',
@@ -1087,8 +1005,7 @@
             message: `"${stu.name}" (#${getAdmNo(stu)})-ന്റെ അനുവദനീയമായ Stage പരിപാടികളുടെ എണ്ണം (${sInfo.stageCnt}/${lim.maxStage}) പൂർത്തിയായി!`,
             details: [
               `<strong>Stage Used:</strong> <span style="color:#dc2626;font-weight:800;">${sInfo.stageCnt} / ${lim.maxStage}</span>`,
-              `<strong>Non-Stage Used:</strong> ${sInfo.nonStageCnt} / ${lim.maxNonStage}`,
-              'മറ്റൊരു കുട്ടിയുടെ Admission No. നൽകുക.'
+              `<strong>Non-Stage Used:</strong> ${sInfo.nonStageCnt} / ${lim.maxNonStage}`
             ]
           };
         }
@@ -1108,7 +1025,11 @@
     return { ok: true, stu, stuTeam, stuCat };
   }
 
-  async function registerSlotParticipant(itemId, slotKey, rawAdm, songTopic) {
+  async function registerSlotParticipant(itemId, slotKey, rawAdm, songTopic, opts = {}) {
+    const clean = String(rawAdm || '').trim();
+    if (!clean) return;
+    if (savingSlots.has(slotKey)) return;
+
     const item = st.itemsById[String(itemId)];
     if (!item || !st.activeTeam) return;
 
@@ -1121,15 +1042,26 @@
     }
 
     const stuStatusMap = computeStudentStatusMap();
-    const check = validateCandidateForProgram(rawAdm, item, stuStatusMap);
+    const check = validateCandidateForProgram(clean, item, stuStatusMap, slotKey);
     if (!check.ok) {
       if (check.code !== 'empty') {
+        // Clear invalid/duplicate text immediately so it can never linger in the slot
+        delete slotDraftText[slotKey];
+        const inpEl = document.querySelector(`[data-tpr-adm-inp="${itemId}"][data-tpr-slot-key="${slotKey}"]`);
+        if (inpEl) inpEl.value = '';
+        const prevEl = document.getElementById(`tprPrev_${slotKey}`);
+        if (prevEl) prevEl.innerHTML = '';
         showValidationAlert(check.title, check.message, check.details || []);
       }
       return;
     }
 
     const stu = check.stu;
+    const ik = String(item.id);
+    savingSlots.add(slotKey);
+    if (!pendingByItem[ik]) pendingByItem[ik] = new Set();
+    pendingByItem[ik].add(String(stu.id));
+
     const payload = {
       item_id: item.id,
       participant_id: stu.id,
@@ -1141,11 +1073,15 @@
     }
 
     try {
+      let insertedRow = null;
       let attempts = 0;
       while (attempts < 4) {
         attempts++;
-        const { error } = await db.from('registrations').insert(payload);
-        if (!error) break;
+        const { data, error } = await db.from('registrations').insert(payload).select();
+        if (!error) {
+          insertedRow = Array.isArray(data) && data[0] ? data[0] : Object.assign({ id: 'tmp_' + Date.now() }, payload);
+          break;
+        }
         const msg = String(error.message || '');
         const colMatch = msg.match(/Could not find the '([^']+)' column/i) ||
                          msg.match(/column "([^"]+)" of relation "registrations" does not exist/i);
@@ -1157,10 +1093,31 @@
       }
 
       delete slotDraftText[slotKey];
+
+      // Immediately update local state & right-side Stg/NS/Tot counters with zero delay!
+      if (insertedRow) {
+        st.registrations.push(insertedRow);
+        rebuildRegistrationIndexes();
+        mountAndRenderStudio();
+      }
+
       notify(`✅ ${stu.name} (#${getAdmNo(stu)}) registered for ${item.name}!`);
-      await loadAllData(true);
+
+      // Restore cursor focus cleanly if user tabbed/clicked straight into the next slot
+      if (opts.nextFocusSlotKey) {
+        setTimeout(() => {
+          const nextInp = document.querySelector(`[data-tpr-slot-key="${opts.nextFocusSlotKey}"][data-tpr-adm-inp]`);
+          if (nextInp) nextInp.focus();
+        }, 40);
+      }
+
+      // Silent background sync with Supabase
+      setTimeout(() => loadAllData(true), 500);
     } catch (err) {
       showValidationAlert('Registration Failed', err.message || 'Could not save registration.');
+    } finally {
+      savingSlots.delete(slotKey);
+      if (pendingByItem[ik]) pendingByItem[ik].delete(String(stu.id));
     }
   }
 
@@ -1169,8 +1126,10 @@
     try {
       const { error } = await db.from('registrations').delete().eq('id', regId);
       if (error) throw error;
+      st.registrations = st.registrations.filter(r => String(r.id) !== String(regId));
+      rebuildRegistrationIndexes();
+      mountAndRenderStudio();
       notify(`✅ Removed ${stuName} from ${itemName}.`);
-      await loadAllData(true);
     } catch (err) {
       notify('Error removing registration: ' + err.message, true);
     }
@@ -1212,10 +1171,7 @@
 
   function exportTeamRegistrationsPDF() {
     const list = getExportProgramList();
-    if (!list.length) {
-      notify('No registrations found to export PDF.', true);
-      return;
-    }
+    if (!list.length) { notify('No registrations found to export PDF.', true); return; }
 
     const brand = getFestBrandInfo();
     const stuMap = computeStudentStatusMap();
@@ -1331,10 +1287,7 @@
 
   async function exportTeamRegistrationsExcel() {
     const list = getExportProgramList();
-    if (!list.length) {
-      notify('No registrations found to export Excel.', true);
-      return;
-    }
+    if (!list.length) { notify('No registrations found to export Excel.', true); return; }
     try {
       const XLSX = await ensureSheetJS();
       const stuMap = computeStudentStatusMap();
@@ -1424,10 +1377,7 @@
 
   function openTeamShareModal(mode) {
     const list = getExportProgramList();
-    if (!list.length) {
-      notify('No registrations found to share.', true);
-      return;
-    }
+    if (!list.length) { notify('No registrations found to share.', true); return; }
     document.getElementById('tprShareModal')?.remove();
     const isWa = mode === 'whatsapp';
     const brand = getFestBrandInfo();
@@ -1572,7 +1522,6 @@
     );
     if (!myRegBtn) return null;
 
-    // Walk up to the rounded card bar containing both "My Team Registration" and "All Programs & All Teams Entries"
     let bar = myRegBtn.parentElement;
     while (bar && bar !== document.body) {
       const txt = bar.textContent || '';
@@ -1592,12 +1541,9 @@
     if (isLoginScreenVisible()) return false;
     const bar = findSubTabBar();
     if (bar) {
-      // If the sub-tab bar is hidden, user is on another Team Menu tab (Item Registration, Search, Dashboard, etc.)
       if (bar.offsetParent === null) return false;
       return ui.subTabMode === 'my';
     }
-
-    // Fallback if team-hub sub-tab bar doesn't exist
     const sideBtns = Array.from(document.querySelectorAll('aside button, nav button, [class*="sidebar" i] button'));
     const activeOther = sideBtns.find(b =>
       (b.classList.contains('active') || /gradient/i.test(getComputedStyle(b).backgroundImage || '')) &&
@@ -1608,7 +1554,6 @@
 
   function syncLegacyVisibility(mountParent, subTabBar, shouldShowOurs) {
     if (!mountParent) return;
-
     Array.from(mountParent.children).forEach(ch => {
       if (ch.id === 'tprStudioRoot' || ch === subTabBar) return;
       if (ch.tagName === 'HEADER' || ch.tagName === 'NAV' || ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') return;
@@ -1653,7 +1598,6 @@
 
     const subTabBar = findSubTabBar();
     let mountParent = subTabBar ? subTabBar.parentElement : null;
-
     if (!mountParent) {
       mountParent =
         document.querySelector('#teamDashboard main, main, #teamDashboard, .max-w-7xl') ||
@@ -1666,7 +1610,6 @@
       root.id = 'tprStudioRoot';
     }
 
-    // Place #tprStudioRoot directly below the "My Team Registration (Edit Own Slots)" sub-tab bar!
     if (subTabBar && subTabBar.parentElement) {
       if (root.previousElementSibling !== subTabBar) {
         subTabBar.insertAdjacentElement('afterend', root);
@@ -1705,9 +1648,9 @@
     const pq = ui.progSearch.trim().toLowerCase();
     const filteredItems = st.items.filter(it => {
       if (ui.progCat && String(it.category_id) !== ui.progCat) return false;
-      if (!isSports && ui.progStage && (it.stage_type === 'Non-Stage' ? 'Non-Stage' : 'Stage') !== ui.progStage) return false;
+      if (!isSports && ui.progStage && (isNonStageItem(it) ? 'Non-Stage' : 'Stage') !== ui.progStage) return false;
       const regs = st.regsByItemId[String(it.id)] || [];
-      const slots = getItemSlots(it);
+      const slots = getItemSlotInfo(it).total;
       if (ui.progFill === 'open' && regs.length >= slots) return false;
       if (ui.progFill === 'filled' && regs.length < slots) return false;
       if (ui.progFill === 'empty' && regs.length > 0) return false;
@@ -1740,7 +1683,7 @@
           <div>
             <h2 class="tpr-title">⚡ ${wingIcon} ${esc(st.activeTeam.name)} — ${activeWing} Program Registration</h2>
             <p class="tpr-sub">
-              Type each student's <strong>Admission No.</strong> in the program slots &amp; press <strong>Enter</strong> (or click <strong>✓ Add</strong>) — Student Photo, Name &amp; Program Counts update live!
+              Type each student's <strong>Admission No.</strong> — auto-saves when you press <strong>Enter / Tab / next slot / ✓ Add</strong> &amp; updates Student Counts live!
               • Programs Filled: <strong>${filledProgramsCount}/${st.items.length}</strong> • Entries: <strong>${st.registrations.length}</strong>
             </p>
           </div>
@@ -1874,11 +1817,13 @@
   function renderProgramCardHtml(it, stuStatusMap) {
     const cat = st.catsById[String(it.category_id)] || null;
     const regs = st.regsByItemId[String(it.id)] || [];
-    const maxSlots = getItemSlots(it);
+    const slotInfo = getItemSlotInfo(it);
+    const maxSlots = slotInfo.total;
     const totalSlots = Math.max(maxSlots, regs.length);
     const isFull = regs.length >= maxSlots;
     const locked = isProgramRegistrationLocked(it);
     const needsTopic = Boolean(it.requires_item_details);
+    const slotWord = slotInfo.isMulti ? 'Member' : 'Slot';
 
     const slotsHtml = [];
     for (let i = 0; i < totalSlots; i++) {
@@ -1891,7 +1836,7 @@
         const initials = stu ? String(stu.name || '?').trim().slice(0, 2).toUpperCase() : '?';
         const stuInfo = stu ? stuStatusMap[String(stu.id)] : null;
         const cntTag = stuInfo
-          ? (isSports ? `Sprt ${stuInfo.sportsCnt}/${stuInfo.lim.maxSports}` : `Stg ${stuInfo.stageCnt}/${stuInfo.lim.maxStage} • NS ${stuInfo.nonStageCnt}/${stuInfo.lim.maxNonStage}`)
+          ? (isSports ? `Sprt ${stuInfo.sportsCnt}/${stuInfo.lim.maxSports}` : `Stg ${stuInfo.stageCnt}/${stuInfo.lim.maxStage} • NS ${stuInfo.nonStageCnt}/${stuInfo.lim.maxNonStage} • Tot ${stuInfo.total}`)
           : '';
 
         slotsHtml.push(`
@@ -1906,8 +1851,8 @@
                   <span style="color:#4f46e5;">#${esc(stu ? getAdmNo(stu) : '—')}</span>
                   ${esc(stu ? stu.name : 'Registered Student')}
                 </div>
-                <div style="font-size:10.5px;opacity:0.78;font-weight:700;margin-top:2px;">
-                  Slot ${i + 1}${cntTag ? ' • ' + esc(cntTag) : ''}${stu && getStudentClass(stu) ? ' • ' + esc(getStudentClass(stu)) : ''}
+                <div style="font-size:10.5px;opacity:0.8;font-weight:700;margin-top:2px;">
+                  ${slotWord} ${i + 1}${cntTag ? ' • ' + esc(cntTag) : ''}${stu && getStudentClass(stu) ? ' • ' + esc(getStudentClass(stu)) : ''}
                 </div>
               </div>
               ${!locked ? `
@@ -1915,7 +1860,7 @@
                   data-tpr-rm-reg="${esc(reg.id)}"
                   data-tpr-rm-item="${esc(it.name)}"
                   data-tpr-rm-stu="${esc(stu ? stu.name : 'Student')}"
-                  title="Remove from Slot ${i + 1}">✕</button>
+                  title="Remove from ${slotWord} ${i + 1}">✕</button>
               ` : ''}
             </div>
             ${needsTopic ? `
@@ -1931,14 +1876,14 @@
       } else {
         const typed = slotDraftText[slotKey] || '';
         slotsHtml.push(`
-          <div class="tpr-slot">
+          <div class="tpr-slot" id="tprSlotBox_${esc(slotKey)}">
             <div class="tpr-slot-row">
-              <span class="tpr-slot-tag">Slot ${i + 1}</span>
+              <span class="tpr-slot-tag">${slotWord} ${i + 1}</span>
               <input type="text" class="tpr-slot-inp"
                 value="${esc(typed)}"
                 data-tpr-adm-inp="${esc(it.id)}"
                 data-tpr-slot-key="${esc(slotKey)}"
-                placeholder="${locked ? '🔒 Locked by Admin' : 'Enter Adm No. & press Enter'}"
+                placeholder="${locked ? '🔒 Locked by Admin' : 'Enter Adm No.'}"
                 ${locked ? 'disabled' : ''} />
               <button type="button" class="tpr-btn primary mini"
                 data-tpr-adm-add="${esc(it.id)}"
@@ -1957,6 +1902,12 @@
       }
     }
 
+    const slotBadgeText = locked
+      ? '🔒 Locked'
+      : (slotInfo.isMulti
+          ? `${slotInfo.tag} • ${regs.length}/${maxSlots} Members`
+          : `${regs.length}/${maxSlots} Slot${maxSlots > 1 ? 's' : ''}`);
+
     return `
       <div class="tpr-prog-card ${locked ? 'locked' : (isFull ? 'full' : '')}">
         <div class="tpr-prog-head">
@@ -1965,13 +1916,13 @@
               ${it.item_code ? `<span class="tpr-badge tpr-b-blue">${esc(it.item_code)}</span>` : ''}
               ${cat ? `<span class="tpr-badge tpr-b-slate">${esc(cat.name)}</span>` : ''}
               <span class="tpr-badge tpr-b-purple">${esc(getItemType(it))}</span>
-              ${!isSports ? `<span class="tpr-badge ${it.stage_type === 'Non-Stage' ? 'tpr-b-amber' : 'tpr-b-blue'}">${it.stage_type === 'Non-Stage' ? '✍️ NS' : '🎭 Stg'}</span>` : ''}
+              ${!isSports ? `<span class="tpr-badge ${isNonStageItem(it) ? 'tpr-b-amber' : 'tpr-b-blue'}">${isNonStageItem(it) ? '✍️ NS' : '🎭 Stg'}</span>` : ''}
             </div>
             <div class="tpr-prog-name">${esc(it.name)}</div>
           </div>
           <div style="text-align:right;flex-shrink:0;">
             <span class="tpr-badge ${locked ? 'tpr-b-red' : (isFull ? 'tpr-b-green' : 'tpr-b-slate')}">
-              ${locked ? '🔒 Locked' : `${regs.length}/${maxSlots} Slots`}
+              ${slotBadgeText}
             </span>
           </div>
         </div>
@@ -1982,19 +1933,23 @@
     `;
   }
 
-  function renderInlineSlotPreview(slotKey, itemId, rawVal, stuStatusMap) {
+  function renderInlineSlotPreview(slotKey, itemId, rawVal, stuStatusMap, triggerAutoAlert = false) {
     const prevEl = document.getElementById(`tprPrev_${slotKey}`);
+    const boxEl = document.getElementById(`tprSlotBox_${slotKey}`);
     if (!prevEl) return;
+
     const val = String(rawVal || '').trim();
     if (!val) {
       prevEl.innerHTML = '';
+      if (boxEl) boxEl.classList.remove('err');
       return;
     }
 
     const item = st.itemsById[String(itemId)];
-    const check = validateCandidateForProgram(val, item, stuStatusMap);
+    const check = validateCandidateForProgram(val, item, stuStatusMap, slotKey);
 
     if (check.ok && check.stu) {
+      if (boxEl) boxEl.classList.remove('err');
       const stu = check.stu;
       const photo = getStudentPhoto(stu);
       const initials = String(stu.name || '?').trim().slice(0, 2).toUpperCase();
@@ -2003,17 +1958,47 @@
           ? `<img src="${esc(photo)}" class="tpr-avatar-sm" style="width:24px;height:24px;border-radius:7px;" />`
           : `<span class="tpr-avatar-init sm" style="width:24px;height:24px;font-size:9.5px;">${esc(initials)}</span>`
         }
-        <span style="color:#15803d;">✅ ${esc(stu.name)} — Press Enter or click ✓ Add</span>
+        <span style="color:#15803d;">✅ ${esc(stu.name)} — Tab / Enter / ✓ Add to save</span>
       `;
-    } else if (check.code === 'wrong_team') {
-      prevEl.innerHTML = `<span style="color:#dc2626;">🚨 Wrong Team! (${esc(check.stu?.name || '')})</span>`;
-    } else if (check.code === 'wrong_category') {
-      prevEl.innerHTML = `<span style="color:#dc2626;">🚨 Wrong Category! (${esc(check.stu?.name || '')})</span>`;
-    } else if (check.code === 'limit_reached') {
-      prevEl.innerHTML = `<span style="color:#d97706;">🚨 Limit Reached! (${esc(check.stu?.name || '')})</span>`;
     } else if (check.code === 'duplicate') {
-      prevEl.innerHTML = `<span style="color:#d97706;">⚠️ Already registered in this program</span>`;
+      if (boxEl) boxEl.classList.add('err');
+      prevEl.innerHTML = `<span style="color:#dc2626;">🚨 Duplicate! ${esc(check.stu?.name || '')} ഈ പരിപാടിയിൽ നേരത്തെ ചേർത്തിട്ടുണ്ട്!</span>`;
+      if (triggerAutoAlert && !hasLongerAdmPrefixMatch(val)) {
+        clearTimeout(inlineAlertTimer);
+        inlineAlertTimer = setTimeout(() => {
+          if (String(slotDraftText[slotKey] || '').trim() === val) {
+            delete slotDraftText[slotKey];
+            const inpEl = document.querySelector(`[data-tpr-adm-inp="${itemId}"][data-tpr-slot-key="${slotKey}"]`);
+            if (inpEl) inpEl.value = '';
+            prevEl.innerHTML = '';
+            if (boxEl) boxEl.classList.remove('err');
+            showValidationAlert(check.title, check.message, check.details || []);
+          }
+        }, 500);
+      }
+    } else if (check.code === 'wrong_team' || check.code === 'wrong_category' || check.code === 'limit_reached') {
+      if (boxEl) boxEl.classList.add('err');
+      const shortErr = check.code === 'wrong_team'
+        ? `🚨 Wrong Team! (${esc(check.stu?.name || '')})`
+        : (check.code === 'wrong_category'
+            ? `🚨 Wrong Category! (${esc(check.stu?.name || '')})`
+            : `🚨 Limit Reached! (${esc(check.stu?.name || '')})`);
+      prevEl.innerHTML = `<span style="color:#dc2626;">${shortErr}</span>`;
+      if (triggerAutoAlert && !hasLongerAdmPrefixMatch(val)) {
+        clearTimeout(inlineAlertTimer);
+        inlineAlertTimer = setTimeout(() => {
+          if (String(slotDraftText[slotKey] || '').trim() === val) {
+            delete slotDraftText[slotKey];
+            const inpEl = document.querySelector(`[data-tpr-adm-inp="${itemId}"][data-tpr-slot-key="${slotKey}"]`);
+            if (inpEl) inpEl.value = '';
+            prevEl.innerHTML = '';
+            if (boxEl) boxEl.classList.remove('err');
+            showValidationAlert(check.title, check.message, check.details || []);
+          }
+        }, 550);
+      }
     } else {
+      if (boxEl) boxEl.classList.remove('err');
       prevEl.innerHTML = `<span style="color:#94a3b8;">Searching Adm No. "${esc(val)}"...</span>`;
     }
   }
@@ -2061,32 +2046,59 @@
       };
     });
 
+    // Admission No. Slot Inputs: Live Preview + Auto-Save on Blur / Tab / Enter!
     root.querySelectorAll('[data-tpr-adm-inp]').forEach(inp => {
       const itemId = inp.dataset.tprAdmInp;
       const slotKey = inp.dataset.tprSlotKey;
 
-      if (inp.value) renderInlineSlotPreview(slotKey, itemId, inp.value, stuStatusMap);
+      if (inp.value) renderInlineSlotPreview(slotKey, itemId, inp.value, stuStatusMap, false);
 
       inp.oninput = e => {
         slotDraftText[slotKey] = e.target.value;
-        renderInlineSlotPreview(slotKey, itemId, e.target.value, stuStatusMap);
+        renderInlineSlotPreview(slotKey, itemId, e.target.value, stuStatusMap, true);
       };
+
       inp.onkeydown = e => {
         if (e.key === 'Enter') {
           e.preventDefault();
+          clearTimeout(inlineAlertTimer);
           const topicInp = root.querySelector(`[data-tpr-new-topic="${slotKey}"]`);
-          registerSlotParticipant(itemId, slotKey, inp.value, topicInp ? topicInp.value : '');
+          const nextSlotIdx = Number(slotKey.split('__')[1] || 0) + 1;
+          registerSlotParticipant(itemId, slotKey, inp.value, topicInp ? topicInp.value : '', {
+            nextFocusSlotKey: `${itemId}__${nextSlotIdx}`
+          });
         }
+      };
+
+      // AUTO-SAVE when user clicks into the next slot (e.g. Slot 1 -> Slot 2) or presses Tab!
+      inp.onblur = e => {
+        clearTimeout(inlineAlertTimer);
+        const val = String(inp.value || '').trim();
+        if (!val) return;
+        const rel = e.relatedTarget;
+        // If user moved to the Song/Topic field inside the SAME slot, let them finish typing topic first
+        if (rel && rel.dataset && rel.dataset.tprNewTopic === slotKey) return;
+        const topicInp = root.querySelector(`[data-tpr-new-topic="${slotKey}"]`);
+        const nextKey = rel && rel.dataset && rel.dataset.tprSlotKey ? rel.dataset.tprSlotKey : '';
+        registerSlotParticipant(itemId, slotKey, val, topicInp ? topicInp.value : '', {
+          nextFocusSlotKey: nextKey
+        });
       };
     });
 
+    // ✓ Add Buttons (mousedown preventDefault avoids double-trigger with input blur!)
     root.querySelectorAll('[data-tpr-adm-add]').forEach(btn => {
+      btn.onmousedown = e => e.preventDefault();
       btn.onclick = () => {
+        clearTimeout(inlineAlertTimer);
         const itemId = btn.dataset.tprAdmAdd;
         const slotKey = btn.dataset.tprSlotKey;
         const inp = root.querySelector(`[data-tpr-adm-inp="${itemId}"][data-tpr-slot-key="${slotKey}"]`);
         const topicInp = root.querySelector(`[data-tpr-new-topic="${slotKey}"]`);
-        registerSlotParticipant(itemId, slotKey, inp ? inp.value : '', topicInp ? topicInp.value : '');
+        const nextSlotIdx = Number(slotKey.split('__')[1] || 0) + 1;
+        registerSlotParticipant(itemId, slotKey, inp ? inp.value : '', topicInp ? topicInp.value : '', {
+          nextFocusSlotKey: `${itemId}__${nextSlotIdx}`
+        });
       };
     });
 
@@ -2117,7 +2129,6 @@
       setTimeout(() => loadAllData(true), 280);
     });
 
-    // Listen to Team Menu & Sub-Tab clicks so our studio shows ONLY on "My Team Registration"
     document.addEventListener('click', e => {
       const btn = e.target && e.target.closest('button');
       if (!btn || btn.closest('#tprStudioRoot') || btn.closest('.tpr-modal-bg')) return;
@@ -2149,7 +2160,6 @@
       }
     }, true);
 
-    // Lightweight 15-second background sync so Admin's newly uploaded programs appear automatically
     setInterval(() => {
       if (document.visibilityState === 'visible' && !isLoginScreenVisible()) {
         const activeTag = (document.activeElement && document.activeElement.tagName || '').toUpperCase();
