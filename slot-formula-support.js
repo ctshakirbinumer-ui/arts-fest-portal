@@ -1,7 +1,7 @@
-// slot-formula-support.js - Adds "1*2", "1*3", "2*3" Participant Slot Formula Support across Admin & Team Portal
-// 1) Automatically evaluates "1*2" -> 2, "1*3" -> 3, "2*3" -> 6 during Excel Bulk Upload (SheetJS hook)
-// 2) Allows typing "1*2" / "1*3" directly in Admin 4. Items Add/Edit forms
-// 3) Adds "🔢 Set Slots (1*2 / 1*3)" Quick Bulk Editor inside 4. Items to fix already-uploaded Group/General/Kulliyya items
+// slot-formula-support.js - Adds:
+// 1) "1*2", "1*3", "2*3" Participant Slot Formula Support across Excel Bulk Upload, Manual Forms & Quick Slot Editor
+// 2) "🏷️ Allowed Categories" Manager inside Admin 4. Items to set General/Kulliya items as
+//    Open to All Categories OR Restricted to Specific Categories (e.g. Qawwali -> ALIYA + THANAWIYYA only)
 (function () {
   if (window.__sfsModuleLoaded) return;
   window.__sfsModuleLoaded = true;
@@ -50,7 +50,32 @@
 
   function isMultiMemberType(item) {
     const t = getItemType(item).toLowerCase();
-    return Boolean(item && (item.is_group || ['group', 'team', 'general', 'kulliyya'].includes(t)));
+    return Boolean(item && (item.is_group || ['group', 'team', 'general', 'kulliyya', 'kulliya'].includes(t)));
+  }
+
+  function isOpenCategoryObj(cat) {
+    if (!cat) return false;
+    const nm = String(cat.name || '').trim().toLowerCase();
+    const cd = String(cat.code || '').trim().toLowerCase();
+    return /(general|kulliy+a|common|open\s*category)/i.test(nm) ||
+           /^(gen|gn|kul|kl|kly|all|open)$/i.test(cd);
+  }
+
+  function isGeneralOrKulliyaItem(item, catsById) {
+    if (!item) return false;
+    const t = getItemType(item).trim().toLowerCase();
+    if (/^(general|kulliy+a|common|open|all)$/i.test(t)) return true;
+    const cat = catsById ? catsById[String(item.category_id)] : null;
+    return isOpenCategoryObj(cat);
+  }
+
+  function parseAllowedCatIds(item) {
+    if (!item || !item.allowed_category_ids) return [];
+    let raw = item.allowed_category_ids;
+    if (typeof raw === 'string') {
+      try { raw = JSON.parse(raw); } catch (_) { return []; }
+    }
+    return Array.isArray(raw) ? raw.map(v => String(v).trim()).filter(Boolean) : [];
   }
 
   // =========================================================
@@ -93,7 +118,6 @@
     };
   }
 
-  // Also normalize any "1*3" sent directly in POST / PATCH /rest/v1/items payloads
   const prevFetch = window.fetch.bind(window);
   window.fetch = async function (input, init) {
     const rawUrl = typeof input === 'string'
@@ -204,7 +228,7 @@
   }
 
   // =========================================================
-  // 3. STYLES + QUICK BULK SLOT EDITOR ("🔢 Set Slots (1*2 / 1*3)")
+  // 3. STYLES + BUTTONS INSIDE 4. ITEMS
   // =========================================================
   function injectStyles() {
     if (document.getElementById('sfsStyles')) return;
@@ -226,6 +250,12 @@
         gap: 5px;
         white-space: nowrap;
         font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      }
+      html body button.sfs-btn.teal[type="button"] {
+        border: 1.5px solid #99f6e4 !important;
+        background-color: #f0fdfa !important;
+        color: #0f766e !important;
+        -webkit-text-fill-color: #0f766e !important;
       }
       html body button.sfs-btn.primary[type="button"] {
         border: none !important;
@@ -256,8 +286,8 @@
         background: #ffffff;
         color: #0f172a;
         width: 100%;
-        max-width: 880px;
-        max-height: 90vh;
+        max-width: 960px;
+        max-height: 92vh;
         display: flex;
         flex-direction: column;
         border-radius: 22px;
@@ -300,26 +330,69 @@
       .sfs-tbl th {
         position: sticky;
         top: 0;
+        z-index: 2;
         background: #f1f5f9;
-        padding: 8px 10px;
+        padding: 9px 10px;
         text-align: left;
         font-size: 10.5px;
         text-transform: uppercase;
         border-bottom: 1.5px solid #e2e8f0;
       }
-      .sfs-tbl td { padding: 7px 10px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
+      .sfs-tbl td { padding: 8px 10px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
       body.fest-dark .sfs-tbl th { background: #1e293b; border-color: #334155; }
       body.fest-dark .sfs-tbl td { border-color: rgba(51, 65, 85, 0.5); }
+
+      /* Selectable Category Chips inside Allowed Categories Modal */
+      .sfs-chip-wrap {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        align-items: center;
+      }
+      html body button.sfs-chip[type="button"] {
+        border: 1.5px solid #cbd5e1 !important;
+        background-color: #ffffff !important;
+        color: #475569 !important;
+        -webkit-text-fill-color: #475569 !important;
+        padding: 4px 9px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 800;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: all 0.12s ease;
+      }
+      body.fest-dark button.sfs-chip[type="button"] {
+        background-color: #1e293b !important;
+        border-color: #475569 !important;
+        color: #cbd5e1 !important;
+        -webkit-text-fill-color: #cbd5e1 !important;
+      }
+      html body button.sfs-chip.all-on[type="button"] {
+        border-color: #10b981 !important;
+        background-color: #dcfce7 !important;
+        color: #166534 !important;
+        -webkit-text-fill-color: #166534 !important;
+      }
+      html body button.sfs-chip.cat-on[type="button"] {
+        border-color: transparent !important;
+        background-color: #4f46e5 !important;
+        background-image: linear-gradient(135deg, #4f46e5, #7c3aed) !important;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+      }
     `;
     document.head.appendChild(style);
   }
 
-  function mountQuickSlotButton() {
+  function mountAdminItemButtons() {
     const secItems = document.getElementById('section-items');
-    if (!secItems || document.getElementById('sfsOpenSlotMgrBtn')) return;
+    if (!secItems) return;
 
     const biActions = secItems.querySelector('#biPanelBox .bi-actions');
-    if (biActions) {
+    if (!biActions) return;
+
+    if (!document.getElementById('sfsOpenSlotMgrBtn')) {
       const btn = document.createElement('button');
       btn.id = 'sfsOpenSlotMgrBtn';
       btn.type = 'button';
@@ -328,8 +401,22 @@
       btn.onclick = openSlotEditorModal;
       biActions.appendChild(btn);
     }
+
+    if (!document.getElementById('sfsOpenCatRulesBtn')) {
+      const btn = document.createElement('button');
+      btn.id = 'sfsOpenCatRulesBtn';
+      btn.type = 'button';
+      btn.className = 'sfs-btn teal';
+      btn.textContent = '🏷️ Allowed Categories';
+      btn.title = 'Configure which categories can participate in General / Kulliya programs (All Categories or Specific Categories like ALIYA + THANAWIYYA)';
+      btn.onclick = openAllowedCategoriesModal;
+      biActions.appendChild(btn);
+    }
   }
 
+  // =========================================================
+  // 4. MODAL A — QUICK SLOT EDITOR ("1*2 / 1*3")
+  // =========================================================
   async function openSlotEditorModal() {
     document.getElementById('sfsModalWrap')?.remove();
 
@@ -337,17 +424,15 @@
     wrap.id = 'sfsModalWrap';
     wrap.className = 'sfs-backdrop';
     wrap.innerHTML = `
-      <div class="sfs-modal">
+      <div class="sfs-modal" style="max-width:880px;">
         <div class="sfs-head">
           <div>
             <h3 style="margin:0;font-size:18px;font-weight:900;">🔢 ${wingIcon} Quick Slot Setup (1*2, 1*3, 1*5...)</h3>
-            <p style="margin:3px 0 0;font-size:12px;opacity:0.75;">
-              Type <strong>1*2</strong> (= 2 members), <strong>1*3</strong> (= 3 members), or any number per team for Group, Team, General, Kulliyya, or Individual items.
-            </p>
+            <p style="margin:3px 0 0;font-size:12px;opacity:0.75;">Loading programs...</p>
           </div>
           <button type="button" id="sfsCloseX" style="border:none;background:#e2e8f0;color:#0f172a;width:30px;height:30px;border-radius:999px;font-weight:800;cursor:pointer;">✕</button>
         </div>
-        <div id="sfsBody" class="sfs-body" style="text-align:center;padding:34px;">Loading programs...</div>
+        <div class="sfs-body" style="text-align:center;padding:34px;">⏳ Loading...</div>
       </div>
     `;
     document.body.appendChild(wrap);
@@ -364,7 +449,7 @@
 
     let onlyMulti = true;
     let searchQ = '';
-    const edits = {}; // itemId -> raw string typed
+    const edits = {};
 
     const modalEl = wrap.querySelector('.sfs-modal');
     modalEl.innerHTML = `
@@ -382,7 +467,7 @@
           <input id="sfsSearch" class="sfs-inp" type="text" placeholder="🔍 Search code or program name..." style="flex:1;min-width:190px;" />
           <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:800;cursor:pointer;">
             <input id="sfsOnlyMulti" type="checkbox" checked style="width:15px;height:15px;accent-color:#4f46e5;" />
-            Group / Team / General / Kulliyya Only
+            Group / Team / General / Kulliya Only
           </label>
         </div>
         <div style="max-height:380px;overflow:auto;border:1.5px solid #e2e8f0;border-radius:13px;">
@@ -510,15 +595,246 @@
   }
 
   // =========================================================
-  // 4. BOOTSTRAP
+  // 5. MODAL B — ALLOWED CATEGORIES MANAGER (GENERAL / KULLIYA ELIGIBILITY)
+  // =========================================================
+  async function openAllowedCategoriesModal() {
+    document.getElementById('sfsModalWrap')?.remove();
+
+    const wrap = document.createElement('div');
+    wrap.id = 'sfsModalWrap';
+    wrap.className = 'sfs-backdrop';
+    wrap.innerHTML = `
+      <div class="sfs-modal">
+        <div class="sfs-head">
+          <div>
+            <h3 style="margin:0;font-size:18px;font-weight:900;">🏷️ ${wingIcon} Allowed Categories Manager (General / Kulliya)</h3>
+            <p style="margin:3px 0 0;font-size:12px;opacity:0.75;">Loading programs &amp; categories...</p>
+          </div>
+          <button type="button" id="sfsCloseX" style="border:none;background:#e2e8f0;color:#0f172a;width:30px;height:30px;border-radius:999px;font-weight:800;cursor:pointer;">✕</button>
+        </div>
+        <div class="sfs-body" style="text-align:center;padding:34px;">⏳ Loading...</div>
+      </div>
+    `;
+    document.body.appendChild(wrap);
+    wrap.addEventListener('click', e => { if (e.target === wrap) wrap.remove(); });
+    document.getElementById('sfsCloseX').onclick = () => wrap.remove();
+
+    const [items, cats] = await Promise.all([
+      restGet(`items?select=*&wing=eq.${activeWing}&order=name.asc`),
+      restGet('categories?select=*&order=id.asc')
+    ]);
+
+    const catsById = {};
+    (cats || []).forEach(c => { catsById[String(c.id)] = c; });
+
+    // Real student categories (exclude meta-categories like KULLIYA / GENERAL from the picker chips)
+    const studentCategories = (cats || []).filter(c => !isOpenCategoryObj(c));
+    const pickerCats = studentCategories.length > 0 ? studentCategories : (cats || []);
+
+    let onlyOpenProgs = true;
+    let searchQ = '';
+
+    // Track current & edited allowed_category_ids (array of category ID strings; empty array = Open/Default)
+    const initialMap = {};
+    const draftMap = {};
+    (items || []).forEach(it => {
+      const arr = parseAllowedCatIds(it);
+      initialMap[String(it.id)] = arr;
+      draftMap[String(it.id)] = arr.slice();
+    });
+
+    const hasGeneralItems = (items || []).some(it => isGeneralOrKulliyaItem(it, catsById));
+    if (!hasGeneralItems) onlyOpenProgs = false;
+
+    const modalEl = wrap.querySelector('.sfs-modal');
+    modalEl.innerHTML = `
+      <div class="sfs-head">
+        <div>
+          <h3 style="margin:0;font-size:18px;font-weight:900;">🏷️ ${wingIcon} Allowed Categories — General &amp; Kulliya Eligibility</h3>
+          <p style="margin:3px 0 0;font-size:12px;opacity:0.78;">
+            Leave on <strong>🌐 All Categories</strong> to allow any student in the team, OR click specific categories (e.g. <strong>ALIYA</strong> + <strong>THANAWIYYA</strong> for Qawwali) so only those students are accepted!
+          </p>
+        </div>
+        <button type="button" id="sfsCloseX" style="border:none;background:#e2e8f0;color:#0f172a;width:30px;height:30px;border-radius:999px;font-weight:800;cursor:pointer;">✕</button>
+      </div>
+
+      <div class="sfs-body">
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px;">
+          <input id="sfsCatSearch" class="sfs-inp" type="text" placeholder="🔍 Search code or program name (e.g. QAWWALI, DEBATE)..." style="flex:1;min-width:210px;" />
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:800;cursor:pointer;">
+            <input id="sfsOnlyOpenChk" type="checkbox" ${onlyOpenProgs ? 'checked' : ''} style="width:15px;height:15px;accent-color:#4f46e5;" />
+            General / Kulliya Programs Only
+          </label>
+        </div>
+
+        <div style="max-height:410px;overflow:auto;border:1.5px solid #e2e8f0;border-radius:14px;">
+          <table class="sfs-tbl">
+            <thead>
+              <tr>
+                <th style="width:76px;">Code</th>
+                <th style="width:220px;">Program &amp; Category</th>
+                <th>Who Can Participate? (Click Categories to Restrict)</th>
+              </tr>
+            </thead>
+            <tbody id="sfsCatTbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="sfs-foot">
+        <div id="sfsCatDirty" style="font-size:12px;font-weight:800;opacity:0.82;">0 changes</div>
+        <div style="display:flex;gap:8px;">
+          <button type="button" id="sfsCatCancel" class="sfs-btn">Close</button>
+          <button type="button" id="sfsCatSave" class="sfs-btn primary" disabled>💾 Save Category Rules</button>
+        </div>
+      </div>
+    `;
+
+    modalEl.querySelector('#sfsCloseX').onclick = () => wrap.remove();
+    modalEl.querySelector('#sfsCatCancel').onclick = () => wrap.remove();
+
+    const tbody = modalEl.querySelector('#sfsCatTbody');
+    const dirtyEl = modalEl.querySelector('#sfsCatDirty');
+    const saveBtn = modalEl.querySelector('#sfsCatSave');
+
+    function sameSet(a, b) {
+      if (a.length !== b.length) return false;
+      const sa = a.slice().sort().join(',');
+      const sb = b.slice().sort().join(',');
+      return sa === sb;
+    }
+
+    function getChangedItemIds() {
+      return Object.keys(draftMap).filter(id => !sameSet(initialMap[id] || [], draftMap[id] || []));
+    }
+
+    function updateFooter() {
+      const changed = getChangedItemIds();
+      dirtyEl.textContent = `${changed.length} program${changed.length !== 1 ? 's' : ''} modified`;
+      saveBtn.disabled = changed.length === 0;
+      saveBtn.textContent = changed.length > 0 ? `💾 Save ${changed.length} Rule${changed.length > 1 ? 's' : ''}` : '💾 Save Category Rules';
+    }
+
+    function renderCatRows() {
+      const q = searchQ.trim().toLowerCase();
+      const list = (items || []).filter(it => {
+        if (onlyOpenProgs && !isGeneralOrKulliyaItem(it, catsById)) return false;
+        if (q) {
+          const c = catsById[String(it.category_id)];
+          if (!`${it.item_code || ''} ${it.name} ${c ? c.name : ''}`.toLowerCase().includes(q)) return false;
+        }
+        return true;
+      });
+
+      tbody.innerHTML = list.length === 0
+        ? `<tr><td colspan="3" style="text-align:center;padding:28px;opacity:0.7;">No matching programs found. Uncheck "General / Kulliya Programs Only" to view all programs.</td></tr>`
+        : list.map(it => {
+            const idStr = String(it.id);
+            const c = catsById[String(it.category_id)];
+            const isOpenBase = isGeneralOrKulliyaItem(it, catsById);
+            const selected = draftMap[idStr] || [];
+            const isDefaultOpen = selected.length === 0;
+
+            return `
+              <tr>
+                <td style="font-family:ui-monospace,monospace;font-weight:800;">${esc(it.item_code || '—')}</td>
+                <td>
+                  <div style="font-weight:900;font-size:12.5px;">${esc(it.name)}</div>
+                  <div style="font-size:10.5px;opacity:0.72;margin-top:2px;">
+                    ${esc(c ? c.name : '—')} • ${esc(getItemType(it))}
+                  </div>
+                </td>
+                <td>
+                  <div class="sfs-chip-wrap">
+                    <button type="button" class="sfs-chip ${isDefaultOpen ? 'all-on' : ''}" data-sfs-all="${esc(idStr)}">
+                      ${isOpenBase ? '🌐 All Categories' : `Default (${esc(c ? c.name : 'Own')})`}
+                    </button>
+                    ${pickerCats.map(pc => {
+                      const on = selected.includes(String(pc.id));
+                      return `
+                        <button type="button" class="sfs-chip ${on ? 'cat-on' : ''}"
+                          data-sfs-item="${esc(idStr)}" data-sfs-cat="${esc(pc.id)}">
+                          ${on ? '✓ ' : ''}${esc(pc.name)}
+                        </button>
+                      `;
+                    }).join('')}
+                  </div>
+                </td>
+              </tr>
+            `;
+          }).join('');
+
+      tbody.querySelectorAll('[data-sfs-all]').forEach(btn => {
+        btn.onclick = () => {
+          draftMap[btn.dataset.sfsAll] = [];
+          renderCatRows();
+          updateFooter();
+        };
+      });
+
+      tbody.querySelectorAll('[data-sfs-cat]').forEach(btn => {
+        btn.onclick = () => {
+          const itemId = btn.dataset.sfsItem;
+          const catId = String(btn.dataset.sfsCat);
+          const cur = draftMap[itemId] || [];
+          if (cur.includes(catId)) {
+            draftMap[itemId] = cur.filter(x => x !== catId);
+          } else {
+            draftMap[itemId] = [...cur, catId];
+          }
+          renderCatRows();
+          updateFooter();
+        };
+      });
+
+      updateFooter();
+    }
+
+    modalEl.querySelector('#sfsCatSearch').oninput = e => { searchQ = e.target.value; renderCatRows(); };
+    modalEl.querySelector('#sfsOnlyOpenChk').onchange = e => { onlyOpenProgs = e.target.checked; renderCatRows(); };
+
+    saveBtn.onclick = async () => {
+      const changedIds = getChangedItemIds();
+      if (!changedIds.length) return;
+      saveBtn.disabled = true;
+      saveBtn.textContent = `Saving ${changedIds.length}...`;
+
+      try {
+        for (const id of changedIds) {
+          const arr = draftMap[id] || [];
+          const val = arr.length > 0 ? arr : null;
+          const { error } = await db.from('items').update({ allowed_category_ids: val }).eq('id', id);
+          if (error) {
+            if (/allowed_category_ids/i.test(error.message || '')) {
+              throw new Error('Please run the Step 1 SQL in Supabase first to add the "allowed_category_ids" column.');
+            }
+            throw error;
+          }
+        }
+        wrap.remove();
+        notify(`✅ Saved category eligibility rules for ${changedIds.length} program${changedIds.length > 1 ? 's' : ''}!`);
+        if (typeof window.loadItems === 'function') {
+          try { await window.loadItems(); } catch (_) {}
+        }
+      } catch (err) {
+        notify(err.message, true);
+        saveBtn.disabled = false;
+        updateFooter();
+      }
+    };
+
+    renderCatRows();
+  }
+
+  // =========================================================
+  // 6. BOOTSTRAP
   // =========================================================
   function boot() {
     injectStyles();
     patchSheetJSIfLoaded();
     upgradeMaxPerTeamInputs();
-    mountQuickSlotButton();
+    mountAdminItemButtons();
 
-    // Poll briefly in case SheetJS is lazy-loaded when Bulk Upload modal opens
     setInterval(patchSheetJSIfLoaded, 1200);
 
     let obsTimer = null;
@@ -527,7 +843,7 @@
       obsTimer = setTimeout(() => {
         patchSheetJSIfLoaded();
         upgradeMaxPerTeamInputs();
-        mountQuickSlotButton();
+        mountAdminItemButtons();
       }, 150);
     });
     if (document.body) obs.observe(document.body, { childList: true, subtree: true });

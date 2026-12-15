@@ -1,9 +1,10 @@
 // team-program-reg.js - Upgraded Team Portal Program Registration Studio (Powered by Secure Supabase RPC)
-// Security & Features:
-// 1) All Read / Add / Remove / Update actions run through Server-Verified Supabase RPC (Code + PIN + Team + Lock)
-// 2) Wrong Category / Wrong Team / Duplicate / Limit Reached errors stay visible for 4 seconds (or clear on Delete/✕)
-// 3) Instant live update of Student Program Counts (Stg / NS / Tot) & strict Limit Enforcement
-// 4) Supports "1*2" / "1*3" multi-member Group/Team/General/Kulliyya slots + PDF / Excel / Email / WhatsApp Exports
+// Features:
+// 1) Open General / Kulliya / Kulliyya programs accept ANY student in the team ("🌐 All Categories")
+// 2) Custom Category-Restricted programs (e.g. Qawwali -> "🎯 Only: ALIYA, THANAWIYYA") accept ONLY those categories & alert otherwise
+// 3) Server-Verified Supabase RPC for Load / Add / Remove / Update (Code + PIN + Team + Category + Lock)
+// 4) Clean English Alerts with 4-second visible countdown + Delete/Clear button + Top Alert Banner
+// 5) "1*2" / "1*3" multi-member slots, Live Student Counts (Stg / NS / Tot), & PDF / Excel / Email / WhatsApp Exports
 (function () {
   const path = window.location.pathname.toLowerCase();
   if (!path.includes('team') || path.includes('admin')) return;
@@ -54,7 +55,6 @@
   const pendingByItem = {};
   let toastBannerTimer = null;
 
-  // Capture PIN at Team Login so RPC works even if pin column is hidden from public SELECT in the future
   document.addEventListener('input', e => {
     const el = e.target;
     if (el && el.tagName === 'INPUT' && el.type === 'password' && el.value) {
@@ -131,12 +131,60 @@
 
   function isMultiMemberType(item) {
     const t = getItemType(item).toLowerCase();
-    return Boolean(item && (item.is_group || ['group', 'team', 'general', 'kulliyya'].includes(t)));
+    return Boolean(item && (item.is_group || ['group', 'team', 'general', 'kulliyya', 'kulliya'].includes(t)));
+  }
+
+  // =========================================================
+  // OPEN GENERAL / KULLIYA & SPECIFIC ALLOWED CATEGORIES ENGINE
+  // =========================================================
+  function isCategoryOpenObj(cat) {
+    if (!cat) return false;
+    const nm = String(cat.name || '').trim().toLowerCase();
+    const cd = String(cat.code || '').trim().toLowerCase();
+    return /(general|kulliy+a|common|open\s*category)/i.test(nm) ||
+           /^(gen|gn|kul|kl|kly|all|open)$/i.test(cd);
   }
 
   function isOpenCategoryItem(item) {
-    const t = getItemType(item).toLowerCase();
-    return t === 'general' || t === 'kulliyya';
+    if (!item) return false;
+    const t = getItemType(item).trim().toLowerCase();
+    if (/^(general|kulliy+a|common|open|all)$/i.test(t)) return true;
+    const cat = st.catsById[String(item.category_id)] || null;
+    return isCategoryOpenObj(cat);
+  }
+
+  function parseAllowedCatIds(item) {
+    if (!item || !item.allowed_category_ids) return [];
+    let raw = item.allowed_category_ids;
+    if (typeof raw === 'string') {
+      try { raw = JSON.parse(raw); } catch (_) { return []; }
+    }
+    return Array.isArray(raw) ? raw.map(v => String(v).trim()).filter(Boolean) : [];
+  }
+
+  function getItemCategoryRule(item) {
+    if (!item) return { mode: 'open_all', allowedIds: [], allowedNames: [] };
+
+    // Priority 1: Explicit allowed_category_ids configured by Admin (e.g. Qawwali -> ALIYA + THANAWIYYA)
+    const customIds = parseAllowedCatIds(item);
+    if (customIds.length > 0) {
+      const names = customIds.map(id => st.catsById[id]?.name || id);
+      return { mode: 'restricted_list', allowedIds: customIds, allowedNames: names };
+    }
+
+    // Priority 2: Open General / Kulliya / Kulliyya item -> Any student in the team is allowed
+    if (isOpenCategoryItem(item)) {
+      return { mode: 'open_all', allowedIds: [], allowedNames: [] };
+    }
+
+    // Priority 3: Standard single-category item
+    if (item.category_id) {
+      const cid = String(item.category_id);
+      const cname = st.catsById[cid]?.name || 'Required Category';
+      return { mode: 'single', allowedIds: [cid], allowedNames: [cname] };
+    }
+
+    return { mode: 'open_all', allowedIds: [], allowedNames: [] };
   }
 
   function positiveOrDefault(val, def) {
@@ -232,14 +280,12 @@
   }
 
   async function callSecureRpc(fnName, params) {
-    // Prefer Supabase JS client if available
     if (typeof db !== 'undefined' && db && typeof db.rpc === 'function') {
       const { data, error } = await db.rpc(fnName, params);
       if (error) throw new Error(error.message || `RPC ${fnName} failed`);
       return data;
     }
 
-    // Direct REST RPC fallback
     const baseUrl = typeof SUPABASE_URL !== 'undefined' ? SUPABASE_URL : (window.db && window.db.supabaseUrl);
     const apiKey = typeof SUPABASE_KEY !== 'undefined' ? SUPABASE_KEY : (window.db && window.db.supabaseKey);
     if (!baseUrl || !apiKey) throw new Error('Supabase connection not initialized.');
@@ -670,6 +716,7 @@
         }
         .tpr-b-blue { background: #dbeafe; color: #1d4ed8; }
         .tpr-b-green { background: #dcfce7; color: #166534; }
+        .tpr-b-teal { background: #ccfbf1; color: #0f766e; }
         .tpr-b-amber { background: #fef3c7; color: #92400e; }
         .tpr-b-red { background: #fee2e2; color: #b91c1c; }
         .tpr-b-purple { background: #f3e8ff; color: #6b21a8; }
@@ -838,7 +885,6 @@
         restGet(`team_item_approvals?select=item_id&team_id=eq.${encodeURIComponent(activeTeam.id)}`)
       ]);
 
-      // Load Team Registrations via Secure RPC (with direct SELECT fallback if RPC not yet deployed)
       let teamRegs = [];
       try {
         const rpcRegs = await callSecureRpc('team_get_registrations', {
@@ -911,7 +957,7 @@
   }
 
   // =========================================================
-  // 5. LIVE STUDENT COUNTS, VALIDATION & 4-SECOND ERROR HOLD
+  // 5. LIVE STUDENT COUNTS, CATEGORY ELIGIBILITY & VALIDATION
   // =========================================================
   function computeStudentStatusMap() {
     const map = {};
@@ -1029,37 +1075,59 @@
         ok: false,
         code: 'not_found',
         title: 'Admission No. Not Found!',
-        shortText: `❌ Adm No. "${clean}" Not Found`,
-        message: `Admission No. "${clean}" എന്ന നമ്പറിൽ ഒരു കുട്ടിയെയും കണ്ടെത്തിയില്ല.`
+        shortText: `❌ Adm No. "${clean}" not found`,
+        message: `No student found with Admission No. "${clean}".`
       };
     }
 
     const stuTeam = st.teamsById[String(stu.team_id)] || null;
     const stuCat = st.catsById[String(stu.category_id)] || null;
-    const itemCat = st.catsById[String(item.category_id)] || null;
 
+    // 1. WRONG TEAM CHECK
     if (String(stu.team_id) !== String(st.activeTeam.id)) {
       return {
         ok: false,
         code: 'wrong_team',
         stu,
-        title: 'Wrong Team! (മറ്റൊരു ടീമിലെ കുട്ടി)',
+        title: 'Wrong Team Student!',
         shortText: `🚨 Wrong Team! ${stu.name} (${stuTeam ? stuTeam.name : 'Other Team'})`,
-        message: `"${stu.name}" (#${getAdmNo(stu)}) നിങ്ങളുടെ ടീമായ ${st.activeTeam.name}-ൽപ്പെട്ട കുട്ടിയല്ല (${stuTeam ? stuTeam.name : 'Other Team'}).`
+        message: `"${stu.name}" (#${getAdmNo(stu)}) does not belong to ${st.activeTeam.name} (Student is in ${stuTeam ? stuTeam.name : 'another team'}).`
       };
     }
 
-    if (!isOpenCategoryItem(item) && item.category_id && String(stu.category_id) !== String(item.category_id)) {
-      return {
-        ok: false,
-        code: 'wrong_category',
-        stu,
-        title: 'Wrong Category! (കാറ്റഗറി പൊരുത്തപ്പെടുന്നില്ല)',
-        shortText: `🚨 Wrong Category! ${stu.name} (${stuCat ? stuCat.name : '—'}) • വേണ്ടത്: ${itemCat ? itemCat.name : '—'}`,
-        message: `"${stu.name}" (#${getAdmNo(stu)}) ${stuCat ? stuCat.name : 'മറ്റൊരു'} കാറ്റഗറിയിലെ കുട്ടിയാണ്. "${item.name}" എന്ന പരിപാടി ${itemCat ? itemCat.name : ''} കാറ്റഗറിയിലേതാണ്.`
-      };
-    }
+    // 2. CATEGORY ELIGIBILITY CHECK (Open General/Kulliya vs Restricted List vs Single Category)
+    const catRule = getItemCategoryRule(item);
+    const stuCatId = String(stu.category_id || '');
+    const stuCatName = stuCat ? stuCat.name : 'Unknown';
 
+    if (catRule.mode === 'restricted_list') {
+      if (!catRule.allowedIds.includes(stuCatId)) {
+        const allowedTxt = catRule.allowedNames.join(', ');
+        return {
+          ok: false,
+          code: 'wrong_category',
+          stu,
+          title: 'Category Not Eligible!',
+          shortText: `🚨 Wrong Category! ${stu.name} (${stuCatName}) • Allowed: ${allowedTxt}`,
+          message: `"${stu.name}" (#${getAdmNo(stu)}) belongs to ${stuCatName}. "${item.name}" is only open to: ${allowedTxt}.`
+        };
+      }
+    } else if (catRule.mode === 'single') {
+      if (!catRule.allowedIds.includes(stuCatId)) {
+        const reqTxt = catRule.allowedNames[0] || 'Required Category';
+        return {
+          ok: false,
+          code: 'wrong_category',
+          stu,
+          title: 'Wrong Category!',
+          shortText: `🚨 Wrong Category! ${stu.name} (${stuCatName}) • Required: ${reqTxt}`,
+          message: `"${stu.name}" (#${getAdmNo(stu)}) belongs to ${stuCatName}. "${item.name}" requires ${reqTxt} category.`
+        };
+      }
+    }
+    // If catRule.mode === 'open_all' -> ANY student from the team is allowed!
+
+    // 3. DUPLICATE IN SAME PROGRAM
     const progRegs = st.regsByItemId[String(item.id)] || [];
     const inSaved = progRegs.some(r => String(r.participant_id ?? r.student_id) === String(stu.id));
     const inPending = Boolean(pendingByItem[String(item.id)] && pendingByItem[String(item.id)].has(String(stu.id)));
@@ -1070,12 +1138,13 @@
         ok: false,
         code: 'duplicate',
         stu,
-        title: 'Duplicate Student! (ഒരേ കുട്ടിയെ 2 തവണ ചേർക്കാനാവില്ല)',
-        shortText: `🚨 Duplicate! ${stu.name} Already added to this program`,
-        message: `"${stu.name}" (#${getAdmNo(stu)}) ഇതിനകം "${item.name}" എന്ന പരിപാടിയിൽ രജിസ്റ്റർ ചെയ്തിട്ടുണ്ട്.`
+        title: 'Duplicate Student!',
+        shortText: `🚨 Duplicate! ${stu.name} is already registered in this program`,
+        message: `"${stu.name}" (#${getAdmNo(stu)}) is already registered in "${item.name}".`
       };
     }
 
+    // 4. PROGRAM LIMIT CHECK (Stage / Non-Stage / Sports / Total)
     const sInfo = stuStatusMap[String(stu.id)];
     if (sInfo) {
       const lim = sInfo.lim;
@@ -1084,9 +1153,9 @@
           ok: false,
           code: 'limit_reached',
           stu,
-          title: 'Sports Limit Reached! (പരിധി കഴിഞ്ഞു)',
-          shortText: `🚨 Limit Reached! ${stu.name} — Sports ${sInfo.sportsCnt}/${lim.maxSports} പൂർത്തിയായി`,
-          message: `"${stu.name}" (#${getAdmNo(stu)})-ന്റെ അനുവദനീയമായ Sports പരിപാടികൾ (${sInfo.sportsCnt}/${lim.maxSports}) പൂർത്തിയായി!`
+          title: 'Sports Limit Reached!',
+          shortText: `🚨 Limit Reached! ${stu.name} — Sports ${sInfo.sportsCnt}/${lim.maxSports} full`,
+          message: `"${stu.name}" (#${getAdmNo(stu)}) has already reached the maximum Sports limit (${sInfo.sportsCnt}/${lim.maxSports}).`
         };
       }
       if (!isSports) {
@@ -1095,9 +1164,9 @@
             ok: false,
             code: 'limit_reached',
             stu,
-            title: 'Non-Stage Limit Reached! (പരിധി കഴിഞ്ഞു)',
-            shortText: `🚨 Limit Reached! ${stu.name} — Non-Stage ${sInfo.nonStageCnt}/${lim.maxNonStage} പൂർത്തിയായി`,
-            message: `"${stu.name}" (#${getAdmNo(stu)})-ന്റെ അനുവദനീയമായ Non-Stage പരിപാടികൾ (${sInfo.nonStageCnt}/${lim.maxNonStage}) പൂർത്തിയായി! ഇനി ചേർക്കാൻ കഴിയില്ല.`
+            title: 'Non-Stage Limit Reached!',
+            shortText: `🚨 Limit Reached! ${stu.name} — Non-Stage ${sInfo.nonStageCnt}/${lim.maxNonStage} full`,
+            message: `"${stu.name}" (#${getAdmNo(stu)}) has already reached the maximum Non-Stage limit (${sInfo.nonStageCnt}/${lim.maxNonStage}).`
           };
         }
         if (!isNonStageItem(item) && sInfo.stageCnt >= lim.maxStage) {
@@ -1105,9 +1174,9 @@
             ok: false,
             code: 'limit_reached',
             stu,
-            title: 'Stage Limit Reached! (പരിധി കഴിഞ്ഞു)',
-            shortText: `🚨 Limit Reached! ${stu.name} — Stage ${sInfo.stageCnt}/${lim.maxStage} പൂർത്തിയായി`,
-            message: `"${stu.name}" (#${getAdmNo(stu)})-ന്റെ അനുവദനീയമായ Stage പരിപാടികൾ (${sInfo.stageCnt}/${lim.maxStage}) പൂർത്തിയായി! ഇനി ചേർക്കാൻ കഴിയില്ല.`
+            title: 'Stage Limit Reached!',
+            shortText: `🚨 Limit Reached! ${stu.name} — Stage ${sInfo.stageCnt}/${lim.maxStage} full`,
+            message: `"${stu.name}" (#${getAdmNo(stu)}) has already reached the maximum Stage limit (${sInfo.stageCnt}/${lim.maxStage}).`
           };
         }
       }
@@ -1116,9 +1185,9 @@
           ok: false,
           code: 'limit_reached',
           stu,
-          title: 'Total Program Limit Reached! (ആകെ പരിധി കഴിഞ്ഞു)',
-          shortText: `🚨 Limit Reached! ${stu.name} — Total ${sInfo.total}/${lim.maxTotal} പൂർത്തിയായി`,
-          message: `"${stu.name}" (#${getAdmNo(stu)})-ന്റെ ആകെ അനുവദിച്ച പരിപാടികൾ (${sInfo.total}/${lim.maxTotal}) പൂർത്തിയായി!`
+          title: 'Total Program Limit Reached!',
+          shortText: `🚨 Limit Reached! ${stu.name} — Total ${sInfo.total}/${lim.maxTotal} full`,
+          message: `"${stu.name}" (#${getAdmNo(stu)}) has already reached the maximum total programs (${sInfo.total}/${lim.maxTotal}).`
         };
       }
     }
@@ -1191,7 +1260,7 @@
     if (!item || !st.activeTeam) return;
 
     if (isProgramRegistrationLocked(item)) {
-      showFloatingAlertBanner('Registration Locked!', `"${item.name}" അഡ്മിൻ ലോക്ക് ചെയ്തിരിക്കുകയാണ്.`, 'error', 4000);
+      showFloatingAlertBanner('Registration Locked!', `"${item.name}" is locked by Admin.`, 'error', 4000);
       return;
     }
 
@@ -1268,7 +1337,7 @@
                     : `Total ${updatedStu.total}/${updatedStu.lim.maxTotal}`));
           showFloatingAlertBanner(
             `⚠️ Limit Reached — ${stu.name} (#${getAdmNo(stu)})`,
-            `സേവ് ചെയ്തു! ഈ കുട്ടിയുടെ ${limTxt} പരിധി ഇപ്പോൾ പൂർത്തിയായി.`,
+            `Saved! This student has now reached their ${limTxt} limit.`,
             'warn',
             4200
           );
@@ -1288,7 +1357,7 @@
     } catch (err) {
       const errMsg = (err && err.message) || 'Unknown save error';
       displayTimedSlotError(slotKey, itemId, {
-        title: 'Save Failed! (സേവ് ചെയ്യാനായില്ല)',
+        title: 'Save Failed!',
         shortText: `❌ Save Error: ${errMsg}`,
         message: errMsg
       }, true);
@@ -1353,7 +1422,7 @@
   function exportTeamRegistrationsPDF() {
     const list = getExportProgramList();
     if (!list.length) {
-      showFloatingAlertBanner('No Registrations Yet', 'PDF ഡൗൺലോഡ് ചെയ്യാൻ കുറഞ്ഞത് ഒരു രജിസ്ട്രേഷനെങ്കിലും ചേർക്കുക.', 'warn', 3500);
+      showFloatingAlertBanner('No Registrations Yet', 'Please register at least one participant before downloading PDF.', 'warn', 3500);
       return;
     }
 
@@ -1472,7 +1541,7 @@
   async function exportTeamRegistrationsExcel() {
     const list = getExportProgramList();
     if (!list.length) {
-      showFloatingAlertBanner('No Registrations Yet', 'Excel ഡൗൺലോഡ് ചെയ്യാൻ കുറഞ്ഞത് ഒരു രജിസ്ട്രേഷനെങ്കിലും ചേർക്കുക.', 'warn', 3500);
+      showFloatingAlertBanner('No Registrations Yet', 'Please register at least one participant before downloading Excel.', 'warn', 3500);
       return;
     }
     try {
@@ -1565,7 +1634,7 @@
   function openTeamShareModal(mode) {
     const list = getExportProgramList();
     if (!list.length) {
-      showFloatingAlertBanner('No Registrations Yet', 'ഷെയർ ചെയ്യാൻ കുറഞ്ഞത് ഒരു രജിസ്ട്രേഷനെങ്കിലും ചേർക്കുക.', 'warn', 3500);
+      showFloatingAlertBanner('No Registrations Yet', 'Please register at least one participant before sharing.', 'warn', 3500);
       return;
     }
 
@@ -2005,6 +2074,7 @@
 
   function renderProgramCardHtml(it, stuStatusMap) {
     const cat = st.catsById[String(it.category_id)] || null;
+    const catRule = getItemCategoryRule(it);
     const regs = st.regsByItemId[String(it.id)] || [];
     const slotInfo = getItemSlotInfo(it);
     const maxSlots = slotInfo.total;
@@ -2024,6 +2094,7 @@
         const photo = stu ? getStudentPhoto(stu) : '';
         const initials = stu ? String(stu.name || '?').trim().slice(0, 2).toUpperCase() : '?';
         const stuInfo = stu ? stuStatusMap[String(stu.id)] : null;
+        const stuCatLabel = stu && st.catsById[String(stu.category_id)] ? st.catsById[String(stu.category_id)].name : '';
         const cntTag = stuInfo
           ? (isSports ? `Sprt ${stuInfo.sportsCnt}/${stuInfo.lim.maxSports}` : `Stg ${stuInfo.stageCnt}/${stuInfo.lim.maxStage} • NS ${stuInfo.nonStageCnt}/${stuInfo.lim.maxNonStage} • Tot ${stuInfo.total}`)
           : '';
@@ -2041,7 +2112,7 @@
                   ${esc(stu ? stu.name : 'Registered Student')}
                 </div>
                 <div style="font-size:10.5px;opacity:0.8;font-weight:700;margin-top:2px;">
-                  ${slotWord} ${i + 1}${cntTag ? ' • ' + esc(cntTag) : ''}${stu && getStudentClass(stu) ? ' • ' + esc(getStudentClass(stu)) : ''}
+                  ${slotWord} ${i + 1}${stuCatLabel ? ' • ' + esc(stuCatLabel) : ''}${cntTag ? ' • ' + esc(cntTag) : ''}
                 </div>
               </div>
               ${!locked ? `
@@ -2097,6 +2168,13 @@
           ? `${slotInfo.tag} • ${regs.length}/${maxSlots} Members`
           : `${regs.length}/${maxSlots} Slot${maxSlots > 1 ? 's' : ''}`);
 
+    const eligibilityBadgeHtml =
+      catRule.mode === 'open_all'
+        ? `<span class="tpr-badge tpr-b-teal">🌐 All Categories</span>`
+        : (catRule.mode === 'restricted_list'
+            ? `<span class="tpr-badge tpr-b-amber" title="Eligible Categories">🎯 Only: ${esc(catRule.allowedNames.join(', '))}</span>`
+            : '');
+
     return `
       <div class="tpr-prog-card ${locked ? 'locked' : (isFull ? 'full' : '')}">
         <div class="tpr-prog-head">
@@ -2106,6 +2184,7 @@
               ${cat ? `<span class="tpr-badge tpr-b-slate">${esc(cat.name)}</span>` : ''}
               <span class="tpr-badge tpr-b-purple">${esc(getItemType(it))}</span>
               ${!isSports ? `<span class="tpr-badge ${isNonStageItem(it) ? 'tpr-b-amber' : 'tpr-b-blue'}">${isNonStageItem(it) ? '✍️ NS' : '🎭 Stg'}</span>` : ''}
+              ${eligibilityBadgeHtml}
             </div>
             <div class="tpr-prog-name">${esc(it.name)}</div>
           </div>
@@ -2147,13 +2226,14 @@
       const stu = check.stu;
       const photo = getStudentPhoto(stu);
       const initials = String(stu.name || '?').trim().slice(0, 2).toUpperCase();
+      const stuCatName = check.stuCat ? ` (${check.stuCat.name})` : '';
       prevEl.innerHTML = `
         <div style="display:flex;align-items:center;gap:6px;">
           ${photo
             ? `<img src="${esc(photo)}" class="tpr-avatar-sm" style="width:24px;height:24px;border-radius:7px;" />`
             : `<span class="tpr-avatar-init sm" style="width:24px;height:24px;font-size:9.5px;">${esc(initials)}</span>`
           }
-          <span style="color:#15803d;">✅ ${esc(stu.name)} — Enter / Tab / ✓ Add</span>
+          <span style="color:#15803d;">✅ ${esc(stu.name)}${esc(stuCatName)} — Enter / Tab / ✓ Add</span>
         </div>
       `;
     } else if (['wrong_team', 'wrong_category', 'duplicate', 'limit_reached'].includes(check.code)) {
