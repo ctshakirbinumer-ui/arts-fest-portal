@@ -1,10 +1,11 @@
 // team-program-reg.js - Upgraded Team Portal Program Registration Studio (Powered by Secure Supabase RPC)
 // Features:
-// 1) Open General / Kulliya / Kulliyya programs accept ANY student in the team ("🌐 All Categories")
-// 2) Custom Category-Restricted programs (e.g. Qawwali -> "🎯 Only: ALIYA, THANAWIYYA") accept ONLY those categories & alert otherwise
-// 3) Server-Verified Supabase RPC for Load / Add / Remove / Update (Code + PIN + Team + Category + Lock)
-// 4) Clean English Alerts with 4-second visible countdown + Delete/Clear button + Top Alert Banner
-// 5) "1*2" / "1*3" multi-member slots, Live Student Counts (Stg / NS / Tot), & PDF / Excel / Email / WhatsApp Exports
+// 1) Group / Team / General / Kulliya programs are NEVER counted in Individual Stage / Non-Stage / Sports / Total counts or limits!
+// 2) Open General / Kulliya / Kulliyya programs accept ANY student in the team ("🌐 All Categories")
+// 3) Custom Category-Restricted programs (e.g. Qawwali -> "🎯 Only: ALIYA, THANAWIYYA") accept ONLY those categories & alert otherwise
+// 4) Server-Verified Supabase RPC for Load / Add / Remove / Update (Code + PIN + Team + Category + Lock)
+// 5) Clean English Alerts with 4-second visible countdown + Delete/Clear button + Top Alert Banner
+// 6) "1*2" / "1*3" multi-member slots, Live Student Counts (Stg / NS / Tot + separate Grp), & PDF / Excel / Email / WhatsApp Exports
 (function () {
   const path = window.location.pathname.toLowerCase();
   if (!path.includes('team') || path.includes('admin')) return;
@@ -135,7 +136,7 @@
   }
 
   // =========================================================
-  // OPEN GENERAL / KULLIYA & SPECIFIC ALLOWED CATEGORIES ENGINE
+  // OPEN GENERAL / KULLIYA, ALLOWED CATEGORIES & INDIVIDUAL LIMIT EXCLUSION
   // =========================================================
   function isCategoryOpenObj(cat) {
     if (!cat) return false;
@@ -153,6 +154,17 @@
     return isCategoryOpenObj(cat);
   }
 
+  // TRUE for Group, Team, General, Kulliya/Kulliyya items -> NEVER counted in Individual Stage/Non-Stage/Total limits!
+  function isExcludedFromIndividualCount(item) {
+    if (!item) return false;
+    if (item.is_group === true) return true;
+    const t = getItemType(item).trim().toLowerCase();
+    if (/(group|team|general|kulliy+a|common|open)/i.test(t)) return true;
+    const cat = st.catsById[String(item.category_id)] || null;
+    if (isCategoryOpenObj(cat)) return true;
+    return false;
+  }
+
   function parseAllowedCatIds(item) {
     if (!item || !item.allowed_category_ids) return [];
     let raw = item.allowed_category_ids;
@@ -165,19 +177,16 @@
   function getItemCategoryRule(item) {
     if (!item) return { mode: 'open_all', allowedIds: [], allowedNames: [] };
 
-    // Priority 1: Explicit allowed_category_ids configured by Admin (e.g. Qawwali -> ALIYA + THANAWIYYA)
     const customIds = parseAllowedCatIds(item);
     if (customIds.length > 0) {
       const names = customIds.map(id => st.catsById[id]?.name || id);
       return { mode: 'restricted_list', allowedIds: customIds, allowedNames: names };
     }
 
-    // Priority 2: Open General / Kulliya / Kulliyya item -> Any student in the team is allowed
     if (isOpenCategoryItem(item)) {
       return { mode: 'open_all', allowedIds: [], allowedNames: [] };
     }
 
-    // Priority 3: Standard single-category item
     if (item.category_id) {
       const cid = String(item.category_id);
       const cname = st.catsById[cid]?.name || 'Required Category';
@@ -709,6 +718,7 @@
         }
         .tpr-cnt-pill.ok { background: #dcfce7; border-color: #86efac; color: #166534; }
         .tpr-cnt-pill.max { background: #fef3c7; border-color: #f59e0b; color: #92400e; }
+        .tpr-cnt-pill.grp { background: #f3e8ff; border-color: #d8b4fe; color: #6b21a8; }
 
         .tpr-badge {
           display: inline-flex; align-items: center; gap: 3px;
@@ -957,7 +967,7 @@
   }
 
   // =========================================================
-  // 5. LIVE STUDENT COUNTS, CATEGORY ELIGIBILITY & VALIDATION
+  // 5. LIVE INDIVIDUAL STUDENT COUNTS (EXCLUDES GROUP/TEAM/GENERAL/KULLIYA)
   // =========================================================
   function computeStudentStatusMap() {
     const map = {};
@@ -980,14 +990,20 @@
       let stageCnt = 0;
       let nonStageCnt = 0;
       let sportsCnt = 0;
+      let groupCnt = 0;
 
       effectiveItems.forEach(it => {
+        // Group, Team, General & Kulliya items NEVER count toward Individual Stage / Non-Stage / Sports / Total!
+        if (isExcludedFromIndividualCount(it)) {
+          groupCnt++;
+          return;
+        }
         if (isSports) sportsCnt++;
         else if (isNonStageItem(it)) nonStageCnt++;
         else stageCnt++;
       });
 
-      const total = effectiveItems.length;
+      const total = isSports ? sportsCnt : (stageCnt + nonStageCnt);
       const stageMaxed = !isSports && stageCnt >= lim.maxStage;
       const nonStageMaxed = !isSports && nonStageCnt >= lim.maxNonStage;
       const sportsMaxed = isSports && sportsCnt >= lim.maxSports;
@@ -1009,7 +1025,7 @@
       map[pidStr] = {
         p, cat, lim,
         regs: savedRegs,
-        stageCnt, nonStageCnt, sportsCnt, total,
+        stageCnt, nonStageCnt, sportsCnt, groupCnt, total,
         stageMaxed, nonStageMaxed, sportsMaxed, totalMaxed, anyMaxed, incomplete
       };
     });
@@ -1125,7 +1141,6 @@
         };
       }
     }
-    // If catRule.mode === 'open_all' -> ANY student from the team is allowed!
 
     // 3. DUPLICATE IN SAME PROGRAM
     const progRegs = st.regsByItemId[String(item.id)] || [];
@@ -1144,51 +1159,54 @@
       };
     }
 
-    // 4. PROGRAM LIMIT CHECK (Stage / Non-Stage / Sports / Total)
-    const sInfo = stuStatusMap[String(stu.id)];
-    if (sInfo) {
-      const lim = sInfo.lim;
-      if (isSports && sInfo.sportsCnt >= lim.maxSports) {
-        return {
-          ok: false,
-          code: 'limit_reached',
-          stu,
-          title: 'Sports Limit Reached!',
-          shortText: `🚨 Limit Reached! ${stu.name} — Sports ${sInfo.sportsCnt}/${lim.maxSports} full`,
-          message: `"${stu.name}" (#${getAdmNo(stu)}) has already reached the maximum Sports limit (${sInfo.sportsCnt}/${lim.maxSports}).`
-        };
-      }
-      if (!isSports) {
-        if (isNonStageItem(item) && sInfo.nonStageCnt >= lim.maxNonStage) {
+    // 4. INDIVIDUAL PROGRAM LIMIT CHECK
+    //    NEVER applies to Group, Team, General, or Kulliya programs!
+    if (!isExcludedFromIndividualCount(item)) {
+      const sInfo = stuStatusMap[String(stu.id)];
+      if (sInfo) {
+        const lim = sInfo.lim;
+        if (isSports && sInfo.sportsCnt >= lim.maxSports) {
           return {
             ok: false,
             code: 'limit_reached',
             stu,
-            title: 'Non-Stage Limit Reached!',
-            shortText: `🚨 Limit Reached! ${stu.name} — Non-Stage ${sInfo.nonStageCnt}/${lim.maxNonStage} full`,
-            message: `"${stu.name}" (#${getAdmNo(stu)}) has already reached the maximum Non-Stage limit (${sInfo.nonStageCnt}/${lim.maxNonStage}).`
+            title: 'Sports Limit Reached!',
+            shortText: `🚨 Limit Reached! ${stu.name} — Sports ${sInfo.sportsCnt}/${lim.maxSports} full`,
+            message: `"${stu.name}" (#${getAdmNo(stu)}) has already reached the maximum Individual Sports limit (${sInfo.sportsCnt}/${lim.maxSports}).`
           };
         }
-        if (!isNonStageItem(item) && sInfo.stageCnt >= lim.maxStage) {
+        if (!isSports) {
+          if (isNonStageItem(item) && sInfo.nonStageCnt >= lim.maxNonStage) {
+            return {
+              ok: false,
+              code: 'limit_reached',
+              stu,
+              title: 'Non-Stage Limit Reached!',
+              shortText: `🚨 Limit Reached! ${stu.name} — Non-Stage ${sInfo.nonStageCnt}/${lim.maxNonStage} full`,
+              message: `"${stu.name}" (#${getAdmNo(stu)}) has already reached the maximum Individual Non-Stage limit (${sInfo.nonStageCnt}/${lim.maxNonStage}).`
+            };
+          }
+          if (!isNonStageItem(item) && sInfo.stageCnt >= lim.maxStage) {
+            return {
+              ok: false,
+              code: 'limit_reached',
+              stu,
+              title: 'Stage Limit Reached!',
+              shortText: `🚨 Limit Reached! ${stu.name} — Stage ${sInfo.stageCnt}/${lim.maxStage} full`,
+              message: `"${stu.name}" (#${getAdmNo(stu)}) has already reached the maximum Individual Stage limit (${sInfo.stageCnt}/${lim.maxStage}).`
+            };
+          }
+        }
+        if (lim.maxTotal > 0 && sInfo.total >= lim.maxTotal) {
           return {
             ok: false,
             code: 'limit_reached',
             stu,
-            title: 'Stage Limit Reached!',
-            shortText: `🚨 Limit Reached! ${stu.name} — Stage ${sInfo.stageCnt}/${lim.maxStage} full`,
-            message: `"${stu.name}" (#${getAdmNo(stu)}) has already reached the maximum Stage limit (${sInfo.stageCnt}/${lim.maxStage}).`
+            title: 'Total Program Limit Reached!',
+            shortText: `🚨 Limit Reached! ${stu.name} — Total ${sInfo.total}/${lim.maxTotal} full`,
+            message: `"${stu.name}" (#${getAdmNo(stu)}) has already reached the maximum Individual programs (${sInfo.total}/${lim.maxTotal}).`
           };
         }
-      }
-      if (lim.maxTotal > 0 && sInfo.total >= lim.maxTotal) {
-        return {
-          ok: false,
-          code: 'limit_reached',
-          stu,
-          title: 'Total Program Limit Reached!',
-          shortText: `🚨 Limit Reached! ${stu.name} — Total ${sInfo.total}/${lim.maxTotal} full`,
-          message: `"${stu.name}" (#${getAdmNo(stu)}) has already reached the maximum total programs (${sInfo.total}/${lim.maxTotal}).`
-        };
       }
     }
 
@@ -1321,7 +1339,7 @@
 
       mountAndRenderStudio();
 
-      if (updatedStu) {
+      if (updatedStu && !isExcludedFromIndividualCount(item)) {
         const hitStage = !isSports && !isNonStageItem(item) && updatedStu.stageCnt >= updatedStu.lim.maxStage;
         const hitNS = !isSports && isNonStageItem(item) && updatedStu.nonStageCnt >= updatedStu.lim.maxNonStage;
         const hitSports = isSports && updatedStu.sportsCnt >= updatedStu.lim.maxSports;
@@ -1337,13 +1355,15 @@
                     : `Total ${updatedStu.total}/${updatedStu.lim.maxTotal}`));
           showFloatingAlertBanner(
             `⚠️ Limit Reached — ${stu.name} (#${getAdmNo(stu)})`,
-            `Saved! This student has now reached their ${limTxt} limit.`,
+            `Saved! This student has now reached their Individual ${limTxt} limit.`,
             'warn',
             4200
           );
         } else {
           notify(`✅ ${stu.name} (#${getAdmNo(stu)}) saved to ${item.name}!`);
         }
+      } else {
+        notify(`✅ ${stu.name} (#${getAdmNo(stu)}) saved to ${item.name}!`);
       }
 
       if (opts.nextFocusSlotKey) {
@@ -1496,15 +1516,16 @@
           </tbody>
         </table>
 
-        <h2>2. Student-Wise Summary</h2>
+        <h2>2. Student-Wise Summary (Individual Counts + Group/General)</h2>
         <table>
           <thead>
             <tr>
               <th>Adm No</th>
               <th>Student Name</th>
               <th>Category</th>
-              ${isSports ? '<th class="num">Sports</th>' : '<th class="num">Stage</th><th class="num">Non-Stage</th>'}
-              <th class="num">Total</th>
+              ${isSports ? '<th class="num">Ind. Sports</th>' : '<th class="num">Ind. Stage</th><th class="num">Ind. NS</th>'}
+              <th class="num">Ind. Total</th>
+              <th class="num">Grp / Gen</th>
               <th>Registered Programs</th>
             </tr>
           </thead>
@@ -1525,6 +1546,7 @@
                     : `<td class="num">${s.stageCnt}/${s.lim.maxStage}</td><td class="num">${s.nonStageCnt}/${s.lim.maxNonStage}</td>`
                   }
                   <td class="num"><strong>${s.total}</strong></td>
+                  <td class="num">${s.groupCnt}</td>
                   <td style="font-size:10px;">${esc(progs || '—')}</td>
                 </tr>
               `;
@@ -1580,12 +1602,13 @@
           'Class': getStudentClass(p)
         };
         if (isSports) {
-          obj['Sports'] = `${s.sportsCnt}/${s.lim.maxSports}`;
+          obj['Individual Sports'] = `${s.sportsCnt}/${s.lim.maxSports}`;
         } else {
-          obj['Stage'] = `${s.stageCnt}/${s.lim.maxStage}`;
-          obj['Non-Stage'] = `${s.nonStageCnt}/${s.lim.maxNonStage}`;
+          obj['Individual Stage'] = `${s.stageCnt}/${s.lim.maxStage}`;
+          obj['Individual Non-Stage'] = `${s.nonStageCnt}/${s.lim.maxNonStage}`;
         }
-        obj['Total'] = s.total;
+        obj['Individual Total'] = s.total;
+        obj['Group / General'] = s.groupCnt;
         obj['Registered Programs'] = s.regs.map(r => {
           const it = st.itemsById[String(r.item_id ?? r.program_id)];
           return it ? `${it.item_code ? '[' + it.item_code + '] ' : ''}${it.name}` : '';
@@ -1726,7 +1749,8 @@
               : `<span class="tpr-cnt-pill ${sInfo.stageMaxed ? 'max' : (sInfo.stageCnt >= sInfo.lim.minStage && sInfo.stageCnt > 0 ? 'ok' : '')}">🎭 Stg: ${sInfo.stageCnt}/${sInfo.lim.maxStage}</span>
                  <span class="tpr-cnt-pill ${sInfo.nonStageMaxed ? 'max' : (sInfo.nonStageCnt >= sInfo.lim.minNonStage && sInfo.nonStageCnt > 0 ? 'ok' : '')}">✍️ NS: ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}</span>`
             }
-            <span class="tpr-cnt-pill ${sInfo.incomplete ? '' : 'ok'}">Tot: ${sInfo.total}</span>
+            <span class="tpr-cnt-pill ${sInfo.incomplete ? '' : 'ok'}">Ind. Tot: ${sInfo.total}</span>
+            ${sInfo.groupCnt > 0 ? `<span class="tpr-cnt-pill grp">👥 Grp/Gen: ${sInfo.groupCnt}</span>` : ''}
           </div>
 
           <div style="font-size:12.5px;font-weight:900;margin-bottom:8px;">Registered ${activeWing} Programs (${sInfo.regs.length}):</div>
@@ -1736,11 +1760,16 @@
                  ${sInfo.regs.map(r => {
                    const it = st.itemsById[String(r.item_id ?? r.program_id)];
                    if (!it) return '';
+                   const isNonInd = isExcludedFromIndividualCount(it);
                    return `
                      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border-radius:11px;background:${isDark ? '#1e293b' : '#f8fafc'};border:1px solid ${isDark ? '#334155' : '#e2e8f0'};">
                        <div>
                          <div style="font-weight:800;font-size:13px;">${it.item_code ? `[${esc(it.item_code)}] ` : ''}${esc(it.name)}</div>
-                         <div style="font-size:11px;opacity:0.72;">${esc(it.stage_type || 'Stage')} • ${esc(getItemType(it))}${r.item_title ? ' • 🎵 ' + esc(r.item_title) : ''}</div>
+                         <div style="font-size:11px;opacity:0.74;">
+                           ${esc(it.stage_type || 'Stage')} • ${esc(getItemType(it))}
+                           ${isNonInd ? ' • <strong style="color:#7c3aed;">Not in Ind. Limit</strong>' : ''}
+                           ${r.item_title ? ' • 🎵 ' + esc(r.item_title) : ''}
+                         </div>
                        </div>
                        ${!isProgramRegistrationLocked(it)
                          ? `<button type="button" class="tpr-btn danger mini" data-tpr-pop-rm="${esc(r.id)}" data-tpr-pop-it="${esc(it.name)}">Remove</button>`
@@ -1941,7 +1970,7 @@
           <div>
             <h2 class="tpr-title">⚡ ${wingIcon} ${esc(st.activeTeam.name)} — ${activeWing} Program Registration</h2>
             <p class="tpr-sub">
-              Type each student's <strong>Admission No.</strong> — auto-saves when you press <strong>Enter / Tab / next slot / ✓ Add</strong> &amp; updates Student Counts live!
+              Type each student's <strong>Admission No.</strong> — auto-saves on <strong>Enter / Tab / ✓ Add</strong> • <strong>Individual limits</strong> exclude Group / Team / General / Kulliya items
               • Programs Filled: <strong>${filledProgramsCount}/${st.items.length}</strong> • Entries: <strong>${st.registrations.length}</strong>
             </p>
           </div>
@@ -2002,7 +2031,7 @@
           <div class="tpr-stu-panel ${ui.mobilePane === 'programs' ? 'tpr-pane-hidden-mob' : ''}">
             <div class="tpr-stu-panel-head">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;">
-                <div style="font-weight:900;font-size:14px;">👥 Live Student Counts (${filteredStus.length}/${stuStatusList.length})</div>
+                <div style="font-weight:900;font-size:14px;">👥 Individual Counts (${filteredStus.length}/${stuStatusList.length})</div>
                 <span class="tpr-badge ${totalIncompleteStu > 0 ? 'tpr-b-red' : 'tpr-b-green'}">
                   ${totalIncompleteStu > 0 ? `${totalIncompleteStu} Incomplete` : 'All Ready'}
                 </span>
@@ -2056,6 +2085,7 @@
                                <span class="tpr-cnt-pill ${s.nonStageMaxed ? 'max' : (s.nonStageCnt > 0 && s.nonStageCnt >= s.lim.minNonStage ? 'ok' : '')}">✍️ NS: ${s.nonStageCnt}/${s.lim.maxNonStage}</span>`
                           }
                           <span class="tpr-cnt-pill ${s.totalMaxed ? 'max' : (s.incomplete ? '' : 'ok')}">Tot: ${s.total}</span>
+                          ${s.groupCnt > 0 ? `<span class="tpr-cnt-pill grp" title="Group / Team / General / Kulliya (not counted in Individual limit)">👥 Grp: ${s.groupCnt}</span>` : ''}
                         </div>
                       </div>
                     `;
