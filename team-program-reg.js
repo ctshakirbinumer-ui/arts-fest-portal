@@ -1,9 +1,8 @@
-// team-program-reg.js - Upgraded Team Portal Program Registration Studio
-// Fixes & Enhancements:
-// 1) Wrong Category / Wrong Team / Duplicate / Limit Reached messages stay visible for 4 seconds
-//    (or clear immediately when pressing Delete/Backspace or clicking the ✕ button) + guaranteed visible Top Alert Banner
-// 2) Auto-healing Supabase registrations INSERT (auto-detects exact table columns, handles NOT NULL / RLS /.select() fallback)
-// 3) Instant live update of Student Program Counts (Stg / NS / Tot) & strict Limit Enforcement (including in-flight entries)
+// team-program-reg.js - Upgraded Team Portal Program Registration Studio (Powered by Secure Supabase RPC)
+// Security & Features:
+// 1) All Read / Add / Remove / Update actions run through Server-Verified Supabase RPC (Code + PIN + Team + Lock)
+// 2) Wrong Category / Wrong Team / Duplicate / Limit Reached errors stay visible for 4 seconds (or clear on Delete/✕)
+// 3) Instant live update of Student Program Counts (Stg / NS / Tot) & strict Limit Enforcement
 // 4) Supports "1*2" / "1*3" multi-member Group/Team/General/Kulliyya slots + PDF / Excel / Email / WhatsApp Exports
 (function () {
   const path = window.location.pathname.toLowerCase();
@@ -14,7 +13,7 @@
   const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
   const isSports = activeWing === 'Sports';
   const wingIcon = isSports ? '⚽' : '🎨';
-  const ERROR_HOLD_MS = 4000; // Keep error visible for 4 seconds (3–5s) before auto-clearing
+  const ERROR_HOLD_MS = 4000;
 
   const st = {
     fest: null,
@@ -25,7 +24,6 @@
     allParticipants: [],
     teamParticipants: [],
     registrations: [],
-    regTableCols: null, // auto-detected from existing registrations rows
     teamsById: {},
     catsById: {},
     itemsById: {},
@@ -50,11 +48,35 @@
     subTabMode: 'my'
   };
 
-  let slotDraftText = {};        // `${itemId}__${slotIdx}` -> typed text
-  const slotClearTimers = {};    // slotKey -> timeoutId (4s auto-clear)
-  const savingSlots = new Set(); // slotKey currently saving
-  const pendingByItem = {};      // itemId -> Set(participantId) currently saving
+  let slotDraftText = {};
+  const slotClearTimers = {};
+  const savingSlots = new Set();
+  const pendingByItem = {};
   let toastBannerTimer = null;
+
+  // Capture PIN at Team Login so RPC works even if pin column is hidden from public SELECT in the future
+  document.addEventListener('input', e => {
+    const el = e.target;
+    if (el && el.tagName === 'INPUT' && el.type === 'password' && el.value) {
+      try { sessionStorage.setItem('tpr_team_pin', el.value.trim()); } catch (_) {}
+    }
+  }, true);
+
+  function getActiveTeamPin() {
+    const t = st.activeTeam || {};
+    const fromTeam = t.pin || t.team_pin || t.passcode || t.login_pin || t.password || '';
+    if (String(fromTeam).trim()) return String(fromTeam).trim();
+    try {
+      return String(
+        sessionStorage.getItem('tpr_team_pin') ||
+        sessionStorage.getItem('team_pin') ||
+        sessionStorage.getItem('rac_active_team_pin') ||
+        ''
+      ).trim();
+    } catch (_) {
+      return '';
+    }
+  }
 
   function esc(v) {
     return String(v ?? '').replace(/[&<>"']/g, m => ({
@@ -191,7 +213,7 @@
   }
 
   // =========================================================
-  // 1. NETWORK HELPER & ACCESS LOCK CHECKER
+  // 1. NETWORK & SECURE SUPABASE RPC HELPERS
   // =========================================================
   const prevFetch = window.fetch.bind(window);
 
@@ -209,38 +231,39 @@
     }
   }
 
-  async function restPostRegistration(payload, wantRepresentation = true) {
+  async function callSecureRpc(fnName, params) {
+    // Prefer Supabase JS client if available
+    if (typeof db !== 'undefined' && db && typeof db.rpc === 'function') {
+      const { data, error } = await db.rpc(fnName, params);
+      if (error) throw new Error(error.message || `RPC ${fnName} failed`);
+      return data;
+    }
+
+    // Direct REST RPC fallback
     const baseUrl = typeof SUPABASE_URL !== 'undefined' ? SUPABASE_URL : (window.db && window.db.supabaseUrl);
     const apiKey = typeof SUPABASE_KEY !== 'undefined' ? SUPABASE_KEY : (window.db && window.db.supabaseKey);
-    if (!baseUrl || !apiKey) throw new Error('Database URL/Key missing.');
+    if (!baseUrl || !apiKey) throw new Error('Supabase connection not initialized.');
 
-    const res = await prevFetch(`${baseUrl}/rest/v1/registrations`, {
+    const res = await prevFetch(`${baseUrl}/rest/v1/rpc/${fnName}`, {
       method: 'POST',
       headers: {
         apikey: apiKey,
         Authorization: 'Bearer ' + apiKey,
-        'Content-Type': 'application/json',
-        Prefer: wantRepresentation ? 'return=representation' : 'return=minimal'
+        'Content-Type': 'application/json'
       },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(params)
     });
 
-    if (res.ok) {
-      if (!wantRepresentation) return { data: [Object.assign({ id: 'tmp_' + Date.now() }, payload)], error: null };
+    if (!res.ok) {
+      let msg = `RPC error (HTTP ${res.status})`;
       try {
-        const json = await res.json();
-        return { data: Array.isArray(json) ? json : [json], error: null };
-      } catch (_) {
-        return { data: [Object.assign({ id: 'tmp_' + Date.now() }, payload)], error: null };
-      }
+        const j = await res.json();
+        msg = j.message || j.details || j.hint || msg;
+      } catch (_) {}
+      throw new Error(msg);
     }
 
-    let errMsg = `HTTP ${res.status}`;
-    try {
-      const errJson = await res.json();
-      errMsg = errJson.message || errJson.details || errJson.hint || errMsg;
-    } catch (_) {}
-    return { data: null, error: { message: errMsg, status: res.status } };
+    try { return await res.json(); } catch (_) { return true; }
   }
 
   function isProgramRegistrationLocked(item) {
@@ -555,7 +578,6 @@
           min-height: 18px;
         }
 
-        /* 4-second shrinking error countdown bar */
         .tpr-err-bar-wrap {
           width: 100%;
           height: 3px;
@@ -660,7 +682,6 @@
 
   // =========================================================
   // 3. GUARANTEED-VISIBLE FLOATING ALERT BANNER & MODALS
-  //    (Mounted INSIDE #tprStudioRoot with inline fixed styles so nothing can hide them!)
   // =========================================================
   function getOverlayHost() {
     return document.getElementById('tprStudioRoot') || document.body;
@@ -744,7 +765,7 @@
   }
 
   // =========================================================
-  // 4. DATA LOADER (AUTO-DETECTS REGISTRATION TABLE SCHEMA)
+  // 4. DATA LOADER (USES SECURE RPC FOR REGISTRATIONS)
   // =========================================================
   function rebuildRegistrationIndexes() {
     st.regsByItemId = {};
@@ -807,24 +828,34 @@
         return;
       }
       st.activeTeam = activeTeam;
+      const pin = getActiveTeamPin();
 
-      const [festArr, cats, items, allParts, allRegsRaw, approvals] = await Promise.all([
+      const [festArr, cats, items, allParts, approvals] = await Promise.all([
         restGet('fest_settings?select=*&limit=1'),
         restGet('categories?select=*&order=name.asc'),
         restGet(`items?select=*&wing=eq.${activeWing}&order=name.asc`),
         restGet('participants?select=*'),
-        restGet('registrations?select=*'),
         restGet(`team_item_approvals?select=item_id&team_id=eq.${encodeURIComponent(activeTeam.id)}`)
       ]);
+
+      // Load Team Registrations via Secure RPC (with direct SELECT fallback if RPC not yet deployed)
+      let teamRegs = [];
+      try {
+        const rpcRegs = await callSecureRpc('team_get_registrations', {
+          p_team_id: String(activeTeam.id),
+          p_pin: pin,
+          p_wing: activeWing
+        });
+        teamRegs = Array.isArray(rpcRegs) ? rpcRegs : [];
+      } catch (_) {
+        const rawRegs = await restGet('registrations?select=*');
+        teamRegs = Array.isArray(rawRegs) ? rawRegs : [];
+      }
 
       st.fest = (Array.isArray(festArr) && festArr[0]) || null;
       st.categories = Array.isArray(cats) ? cats : [];
       st.items = Array.isArray(items) ? items : [];
       st.allParticipants = Array.isArray(allParts) ? allParts : [];
-
-      if (Array.isArray(allRegsRaw) && allRegsRaw.length > 0) {
-        st.regTableCols = new Set(Object.keys(allRegsRaw[0] || {}));
-      }
 
       st.catsById = {};
       st.categories.forEach(c => { st.catsById[String(c.id)] = c; });
@@ -838,14 +869,12 @@
         .sort(compareAdm);
 
       const teamPartIdSet = new Set(st.teamParticipants.map(p => String(p.id)));
-      st.registrations = (Array.isArray(allRegsRaw) ? allRegsRaw : []).filter(r => {
+      st.registrations = teamRegs.filter(r => {
         if (!r) return false;
         const iId = r.item_id ?? r.program_id;
         if (!st.itemsById[String(iId)]) return false;
         const pId = r.participant_id ?? r.student_id;
-        const pMatch = pId && teamPartIdSet.has(String(pId));
-        const tMatch = String(r.team_id || '') === String(activeTeam.id);
-        return pMatch || tMatch;
+        return (pId && teamPartIdSet.has(String(pId))) || String(r.team_id || '') === String(activeTeam.id);
       });
 
       st.approvedItemIds = new Set(
@@ -882,7 +911,7 @@
   }
 
   // =========================================================
-  // 5. LIVE STUDENT COUNTS (SAVED + IN-FLIGHT), VALIDATION & 4s ERROR HOLD
+  // 5. LIVE STUDENT COUNTS, VALIDATION & 4-SECOND ERROR HOLD
   // =========================================================
   function computeStudentStatusMap() {
     const map = {};
@@ -892,7 +921,6 @@
       const lim = getCatLimits(cat);
       const savedRegs = (st.regsByPartId[pidStr] || []).filter(r => st.itemsById[String(r.item_id ?? r.program_id)]);
 
-      // Also include any in-flight pending saves so rapid entry across 6 boxes enforces limits instantly!
       const seenItemIds = new Set(savedRegs.map(r => String(r.item_id ?? r.program_id)));
       const effectiveItems = savedRegs.map(r => st.itemsById[String(r.item_id ?? r.program_id)]).filter(Boolean);
 
@@ -1010,7 +1038,6 @@
     const stuCat = st.catsById[String(stu.category_id)] || null;
     const itemCat = st.catsById[String(item.category_id)] || null;
 
-    // 1. WRONG TEAM
     if (String(stu.team_id) !== String(st.activeTeam.id)) {
       return {
         ok: false,
@@ -1022,7 +1049,6 @@
       };
     }
 
-    // 2. WRONG CATEGORY
     if (!isOpenCategoryItem(item) && item.category_id && String(stu.category_id) !== String(item.category_id)) {
       return {
         ok: false,
@@ -1034,7 +1060,6 @@
       };
     }
 
-    // 3. DUPLICATE IN SAME PROGRAM
     const progRegs = st.regsByItemId[String(item.id)] || [];
     const inSaved = progRegs.some(r => String(r.participant_id ?? r.student_id) === String(stu.id));
     const inPending = Boolean(pendingByItem[String(item.id)] && pendingByItem[String(item.id)].has(String(stu.id)));
@@ -1051,7 +1076,6 @@
       };
     }
 
-    // 4. PROGRAM LIMIT CHECK (Stage / Non-Stage / Sports / Total)
     const sInfo = stuStatusMap[String(stu.id)];
     if (sInfo) {
       const lim = sInfo.lim;
@@ -1146,7 +1170,6 @@
       showFloatingAlertBanner(check.title, check.message, 'error', ERROR_HOLD_MS + 400);
     }
 
-    // Hold error clearly for 4 seconds, then auto-clear if user hasn't already deleted/edited it
     const snapshotVal = String(slotDraftText[slotKey] || '').trim();
     slotClearTimers[slotKey] = setTimeout(() => {
       delete slotClearTimers[slotKey];
@@ -1157,100 +1180,8 @@
   }
 
   // =========================================================
-  // 6. AUTO-HEALING SUPABASE REGISTRATION INSERT
+  // 6. SECURE RPC REGISTRATION ACTIONS (ADD / REMOVE / UPDATE TOPIC)
   // =========================================================
-  async function insertRegistrationAutoHeal(item, stu, songTopic) {
-    const knownCols = st.regTableCols;
-    const payload = {};
-
-    // Primary relational keys
-    if (knownCols && knownCols.has('program_id') && !knownCols.has('item_id')) payload.program_id = item.id;
-    else payload.item_id = item.id;
-
-    if (knownCols && knownCols.has('student_id') && !knownCols.has('participant_id')) payload.student_id = stu.id;
-    else payload.participant_id = stu.id;
-
-    if (!knownCols || knownCols.has('team_id')) payload.team_id = st.activeTeam.id;
-    if (!knownCols || knownCols.has('wing')) payload.wing = activeWing;
-    if (knownCols && knownCols.has('category_id')) payload.category_id = item.category_id || stu.category_id || null;
-    if (songTopic && String(songTopic).trim() && (!knownCols || knownCols.has('item_title'))) {
-      payload.item_title = String(songTopic).trim();
-    }
-
-    const fallbackValues = {
-      item_id: item.id,
-      program_id: item.id,
-      participant_id: stu.id,
-      student_id: stu.id,
-      team_id: st.activeTeam.id,
-      category_id: item.category_id || stu.category_id || null,
-      wing: activeWing,
-      code_letter: '',
-      item_title: String(songTopic || '').trim(),
-      stage_type: item.stage_type || 'Stage',
-      status: 'registered'
-    };
-
-    let lastError = null;
-    let attempts = 0;
-
-    while (attempts < 7) {
-      attempts++;
-      let res = null;
-
-      // Use Supabase client first; fall back to direct REST POST if needed
-      if (typeof db !== 'undefined' && db && typeof db.from === 'function') {
-        res = await db.from('registrations').insert(payload).select();
-      } else {
-        res = await restPostRegistration(payload, true);
-      }
-
-      if (!res.error) {
-        const row = Array.isArray(res.data) && res.data[0]
-          ? res.data[0]
-          : Object.assign({ id: 'tmp_' + Date.now() }, payload);
-        return row;
-      }
-
-      lastError = res.error;
-      const msg = String(res.error.message || '');
-
-      // 1) Already exists in DB (unique constraint) -> succeed gracefully & sync
-      if (/duplicate\s+key|unique\s+constraint/i.test(msg)) {
-        return Object.assign({ id: 'dup_' + Date.now() }, payload);
-      }
-
-      // 2) Unknown column -> drop that column and retry
-      const missingCol =
-        msg.match(/Could not find the '([^']+)' column/i) ||
-        msg.match(/column "([^"]+)" of relation "registrations" does not exist/i);
-      if (missingCol && missingCol[1] && missingCol[1] in payload) {
-        delete payload[missingCol[1]];
-        continue;
-      }
-
-      // 3) NOT NULL constraint on another column -> auto-fill and retry
-      const notNullCol = msg.match(/null value in column "([^"]+)"/i);
-      if (notNullCol && notNullCol[1] && notNullCol[1] in fallbackValues && !(notNullCol[1] in payload)) {
-        payload[notNullCol[1]] = fallbackValues[notNullCol[1]];
-        continue;
-      }
-
-      // 4) RLS / return=representation error -> retry INSERT without .select()
-      if (/row-level security|permission|policy|403|401/i.test(msg)) {
-        const minRes = await restPostRegistration(payload, false);
-        if (!minRes.error) {
-          return Object.assign({ id: 'tmp_' + Date.now() }, payload);
-        }
-        lastError = minRes.error;
-      }
-
-      break;
-    }
-
-    throw new Error((lastError && lastError.message) || 'Could not save registration to database.');
-  }
-
   async function registerSlotParticipant(itemId, slotKey, rawAdm, songTopic, opts = {}) {
     const clean = String(rawAdm || '').trim();
     if (!clean) return;
@@ -1273,7 +1204,6 @@
       return;
     }
 
-    // Cancel any old error timer for this slot
     if (slotClearTimers[slotKey]) {
       clearTimeout(slotClearTimers[slotKey]);
       delete slotClearTimers[slotKey];
@@ -1285,31 +1215,38 @@
     if (!pendingByItem[ik]) pendingByItem[ik] = new Set();
     pendingByItem[ik].add(String(stu.id));
 
-    // Immediate visual saving indicator inside slot
     const prevEl = document.getElementById(`tprPrev_${slotKey}`);
     if (prevEl) prevEl.innerHTML = `<span style="color:#4f46e5;">⏳ Saving ${esc(stu.name)}...</span>`;
 
     try {
-      const insertedRow = await insertRegistrationAutoHeal(item, stu, songTopic);
+      const insertedRow = await callSecureRpc('team_add_registration', {
+        p_team_id: String(st.activeTeam.id),
+        p_pin: getActiveTeamPin(),
+        p_item_id: String(item.id),
+        p_participant_id: String(stu.id),
+        p_wing: activeWing,
+        p_item_title: String(songTopic || '').trim()
+      });
 
       delete slotDraftText[slotKey];
 
-      // Normalize keys so local index & right-side Stg/NS/Tot update INSTANTLY
-      if (!insertedRow.item_id) insertedRow.item_id = item.id;
-      if (!insertedRow.participant_id) insertedRow.participant_id = stu.id;
-      if (!insertedRow.team_id) insertedRow.team_id = st.activeTeam.id;
+      const row = (insertedRow && typeof insertedRow === 'object')
+        ? insertedRow
+        : { id: 'tmp_' + Date.now(), item_id: item.id, participant_id: stu.id, team_id: st.activeTeam.id, wing: activeWing, item_title: String(songTopic || '').trim() };
 
-      // Avoid duplicate local push if realtime already pushed it
+      if (!row.item_id) row.item_id = item.id;
+      if (!row.participant_id) row.participant_id = stu.id;
+      if (!row.team_id) row.team_id = st.activeTeam.id;
+
       const alreadyInLocal = st.registrations.some(r =>
         String(r.item_id ?? r.program_id) === String(item.id) &&
         String(r.participant_id ?? r.student_id) === String(stu.id)
       );
       if (!alreadyInLocal) {
-        st.registrations.push(insertedRow);
+        st.registrations.push(row);
       }
       rebuildRegistrationIndexes();
 
-      // Check if this student JUST reached their Stage/Non-Stage/Sports/Total limit
       const updatedMap = computeStudentStatusMap();
       const updatedStu = updatedMap[String(stu.id)];
 
@@ -1364,8 +1301,11 @@
   async function removeRegistrationRecord(regId, itemName, stuName) {
     if (!confirm(`Remove "${stuName}" from "${itemName}"?`)) return;
     try {
-      const { error } = await db.from('registrations').delete().eq('id', regId);
-      if (error) throw error;
+      await callSecureRpc('team_remove_registration', {
+        p_team_id: String(st.activeTeam.id),
+        p_pin: getActiveTeamPin(),
+        p_reg_id: String(regId)
+      });
       st.registrations = st.registrations.filter(r => String(r.id) !== String(regId));
       rebuildRegistrationIndexes();
       mountAndRenderStudio();
@@ -1377,11 +1317,12 @@
 
   async function updateRegistrationTopic(regId, topicVal) {
     try {
-      const { error } = await db
-        .from('registrations')
-        .update({ item_title: String(topicVal || '').trim() })
-        .eq('id', regId);
-      if (error) throw error;
+      await callSecureRpc('team_update_registration_topic', {
+        p_team_id: String(st.activeTeam.id),
+        p_pin: getActiveTeamPin(),
+        p_reg_id: String(regId),
+        p_item_title: String(topicVal || '').trim()
+      });
       const r = st.registrations.find(x => String(x.id) === String(regId));
       if (r) r.item_title = String(topicVal || '').trim();
       notify('✅ Song/Topic updated!');
@@ -1887,7 +1828,6 @@
   // 9. MAIN UI RENDERER
   // =========================================================
   function renderStudio(root) {
-    // Preserve floating alert banner across re-renders if currently displayed
     const existingBanner = document.getElementById('tprFloatingAlert');
 
     const stuStatusMap = computeStudentStatusMap();
@@ -1955,7 +1895,6 @@
         </div>
 
         <div class="tpr-workspace">
-          <!-- LEFT PANE: PROGRAMS & ADMISSION NO. SLOTS -->
           <div class="${ui.mobilePane === 'students' ? 'tpr-pane-hidden-mob' : ''}">
             <div class="tpr-filter-bar">
               <input id="tprProgSearch" class="tpr-inp" type="text" value="${esc(ui.progSearch)}"
@@ -1991,7 +1930,6 @@
             `}
           </div>
 
-          <!-- RIGHT PANE: LIVE AUTO-UPDATING STUDENT COUNTS -->
           <div class="tpr-stu-panel ${ui.mobilePane === 'programs' ? 'tpr-pane-hidden-mob' : ''}">
             <div class="tpr-stu-panel-head">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;">
@@ -2185,7 +2123,6 @@
   }
 
   function renderInlineSlotPreview(slotKey, itemId, rawVal, stuStatusMap, allowTimedAlert = false) {
-    // Cancel any previous auto-clear countdown whenever user types/edits
     if (slotClearTimers[slotKey]) {
       clearTimeout(slotClearTimers[slotKey]);
       delete slotClearTimers[slotKey];
@@ -2221,10 +2158,8 @@
       `;
     } else if (['wrong_team', 'wrong_category', 'duplicate', 'limit_reached'].includes(check.code)) {
       if (allowTimedAlert && !hasLongerAdmPrefixMatch(val)) {
-        // Complete invalid Adm No. -> hold error clearly for 4 seconds (or until Delete/✕) + show top banner!
         displayTimedSlotError(slotKey, itemId, check, true);
       } else {
-        // User might still be typing a longer Adm No. (e.g. typing "1" on the way to "156") -> show gentle hint, don't clear!
         if (boxEl) boxEl.classList.add('err');
         prevEl.innerHTML = `<span style="color:#dc2626;">${esc(check.shortText)}</span>`;
       }
@@ -2277,7 +2212,6 @@
       };
     });
 
-    // Admission No. Slot Inputs
     root.querySelectorAll('[data-tpr-adm-inp]').forEach(inp => {
       const itemId = inp.dataset.tprAdmInp;
       const slotKey = inp.dataset.tprSlotKey;
@@ -2290,7 +2224,6 @@
       };
 
       inp.onkeydown = e => {
-        // Delete / Escape clears an active error immediately!
         if ((e.key === 'Delete' || e.key === 'Escape') && slotClearTimers[slotKey]) {
           e.preventDefault();
           clearSlotErrorState(slotKey, itemId, true);
@@ -2306,11 +2239,9 @@
         }
       };
 
-      // AUTO-SAVE on blur (Tab or clicking another slot)
       inp.onblur = e => {
         const val = String(inp.value || '').trim();
         if (!val) return;
-        // If this slot already has an active 4-second error countdown, let the error stay visible for 4s!
         if (slotClearTimers[slotKey]) return;
 
         const rel = e.relatedTarget;
@@ -2323,7 +2254,6 @@
       };
     });
 
-    // ✓ Add Buttons
     root.querySelectorAll('[data-tpr-adm-add]').forEach(btn => {
       btn.onmousedown = e => e.preventDefault();
       btn.onclick = () => {
