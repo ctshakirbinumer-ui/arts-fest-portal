@@ -1029,7 +1029,7 @@
         ok: false,
         code: 'not_found',
         title: 'Admission No. Not Found!',
-        shortText: `❌ Adm No. "${clean}" കണ്ടെത്തിയില്ല`,
+        shortText: `❌ Adm No. "${clean}" Not Found`,
         message: `Admission No. "${clean}" എന്ന നമ്പറിൽ ഒരു കുട്ടിയെയും കണ്ടെത്തിയില്ല.`
       };
     }
