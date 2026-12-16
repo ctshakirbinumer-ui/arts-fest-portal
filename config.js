@@ -395,6 +395,7 @@ const db = window.supabase.createClient(
   } catch (_) {}
 
   const scripts = [
+    'team-reg-sync-bridge.js',
     'lang-en.js',
     'modern-suite.js',
     'admin-account.js',
