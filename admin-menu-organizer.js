@@ -1,16 +1,16 @@
-// admin-menu-organizer.js - Admin Panel Menu & Module Reorganizer
-// Fixed: Moves the FULL outer widget container (never splits off just the header!) for:
-//  1) 8. Judging List -> Full "Judging List & Concept Note Center" (tabs, search, program list, PDF/Excel, judging sheet)
-//  2) 7. Arts/Sports Programs & All-Teams Participants -> Full All-Teams Tabs + Programs Master View + Song/Topic panel
-//  3) 5. Participants ("Participants Details, Status, Points & Photo Manager") ->
-//     Details & Photo Manager + Full "Participants Status & Points" + Full "Student Registration Count & Compliance Monitor"
+// admin-menu-organizer.js - Admin Panel Menu Reorganizer + Zero-Flicker Stabilizer for Teams & Pin
+// 1) Eliminates the 1-2 second flash/jump in "2. Teams & Pin" when native loadTeams() re-renders team cards
+//    by synchronously preserving & re-attaching per-team access controls BEFORE browser repaint!
+// 2) Keeps all reorganized Admin menus intact:
+//    - 5. Participants ("Participants Details, Status, Points & Photo Manager" + Status & Points + Compliance Monitor)
+//    - 7. Arts/Sports Programs & All-Teams Participants
+//    - 8. Judging List
 (function () {
   if (!window.location.pathname.toLowerCase().includes('admin')) return;
   if (window.__amOrgModuleLoaded) return;
   window.__amOrgModuleLoaded = true;
 
   const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
-  const isSports = activeWing === 'Sports';
 
   const SIDEBAR_ACTIVE_CLASSES = [
     'active', 'asb-active', 'tab-active', 'active-tab', 'is-active', 'selected',
@@ -33,6 +33,108 @@
   }
 
   // =========================================================
+  // 0. ZERO-FLICKER STABILIZER FOR "2. Teams & Pin"
+  //    Synchronously preserves Stage / Non-Stage / Students / Approve Specific Item controls
+  //    across native loadTeams() re-renders BEFORE the browser paints the next frame!
+  // =========================================================
+  const teamControlsCache = new Map(); // teamCode -> Array<HTMLElement>
+  let teamsStabilizerInstalled = false;
+  let isStabilizingTeams = false;
+
+  function isInjectedTeamControlNode(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE') return false;
+    const t = el.textContent || '';
+    // Must contain access control pills / buttons, and must NOT be the native Team Code / Save PIN header
+    if (/Team\s*Code:|Save\s*PIN/i.test(t)) return false;
+    return /(Stage:\s*(Open|Locked)|Non-Stage:\s*(Open|Locked)|Students:\s*(Open|Locked)|Approve\s+Specific\s+Item)/i.test(t);
+  }
+
+  function findTeamCardsInSection(secTeams) {
+    if (!secTeams) return [];
+    const savePinBtns = Array.from(secTeams.querySelectorAll('button')).filter(b =>
+      /Save\s*PIN/i.test((b.textContent || '').trim())
+    );
+    const cards = [];
+    const seen = new Set();
+
+    savePinBtns.forEach(btn => {
+      let cur = btn.parentElement;
+      let steps = 0;
+      while (cur && cur !== secTeams && steps++ < 6) {
+        const txt = cur.textContent || '';
+        const codeMatches = txt.match(/Team\s*Code:\s*[A-Za-z0-9_-]+/gi) || [];
+        if (codeMatches.length === 1) {
+          if (!seen.has(cur)) {
+            seen.add(cur);
+            cards.push(cur);
+          }
+          break;
+        }
+        if (codeMatches.length > 1) break;
+        cur = cur.parentElement;
+      }
+    });
+    return cards;
+  }
+
+  function extractTeamKeyFromCard(card) {
+    const m = (card.textContent || '').match(/Team\s*Code:\s*([A-Za-z0-9_-]+)/i);
+    return m && m[1] ? m[1].trim().toUpperCase() : '';
+  }
+
+  function stabilizeTeamCardsNow() {
+    const secTeams = document.getElementById('section-teams');
+    if (!secTeams || isStabilizingTeams) return;
+    isStabilizingTeams = true;
+    try {
+      const cards = findTeamCardsInSection(secTeams);
+      cards.forEach(card => {
+        const key = extractTeamKeyFromCard(card);
+        if (!key) return;
+
+        const directControls = Array.from(card.children).filter(isInjectedTeamControlNode);
+        const freshControls = directControls.filter(el => el.dataset.amPreservedAc !== '1');
+        const preservedControls = directControls.filter(el => el.dataset.amPreservedAc === '1');
+
+        if (freshControls.length > 0) {
+          // If the add-on script just injected brand-new updated controls, cleanly drop any older preserved copies
+          if (preservedControls.length > 0) {
+            preservedControls.forEach(old => old.remove());
+          }
+          teamControlsCache.set(key, freshControls);
+        } else if (preservedControls.length === 0) {
+          // Native loadTeams() just wiped the card! Immediately re-attach the live preserved nodes BEFORE repaint!
+          const cached = teamControlsCache.get(key);
+          if (cached && cached.length > 0) {
+            cached.forEach(node => {
+              if (!node.isConnected) {
+                node.dataset.amPreservedAc = '1';
+                card.appendChild(node);
+              }
+            });
+          }
+        }
+      });
+    } finally {
+      isStabilizingTeams = false;
+    }
+  }
+
+  function installTeamsAntiFlickerObserver() {
+    const secTeams = document.getElementById('section-teams');
+    if (!secTeams || teamsStabilizerInstalled) return;
+    teamsStabilizerInstalled = true;
+    stabilizeTeamCardsNow();
+
+    // Synchronous microtask observer (NO setTimeout!) -> restores controls BEFORE browser paints!
+    const teamObs = new MutationObserver(() => {
+      stabilizeTeamCardsNow();
+    });
+    teamObs.observe(secTeams, { childList: true, subtree: true });
+  }
+
+  // =========================================================
   // 1. STYLES
   // =========================================================
   function injectStyles() {
@@ -41,7 +143,7 @@
       style = document.createElement('style');
       style.id = 'amOrgStyles';
       style.textContent = `
-        /* Permanently hide old standalone "Participants Status & Points" sidebar button (merged into 5. Participants) */
+        /* Permanently hide old standalone "Participants Status & Points" sidebar button */
         html body #phStatusNavBtn {
           display: none !important;
         }
@@ -51,7 +153,6 @@
           display: none !important;
         }
 
-        /* Keep moved Status & Points and Compliance Monitor always visible when active inside 5. Participants */
         html body #amStatusHost[data-am-show="1"],
         html body #amStatusHost[data-am-show="1"] > #section-participants-status {
           display: block !important;
@@ -68,7 +169,6 @@
           opacity: 1 !important;
         }
 
-        /* Ensure moved full widget cards inside 7 & 8 stay clearly visible when active */
         #section-judging-list > *,
         #section-all-teams-programs > * {
           visibility: visible;
@@ -173,11 +273,7 @@
           gap: 7px;
         }
         body.fest-dark .am-sub-title { color: #e0e7ff; }
-        .am-sub-pills {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 6px;
-        }
+        .am-sub-pills { display: flex; flex-wrap: wrap; gap: 6px; }
         html body button.am-pill[type="button"] {
           border: 1.5px solid #cbd5e1 !important;
           background-color: #ffffff !important;
@@ -210,9 +306,7 @@
           background-image: linear-gradient(135deg, #059669, #0d9488) !important;
         }
 
-        .am-host-block {
-          margin-top: 16px;
-        }
+        .am-host-block { margin-top: 16px; }
         .am-empty-box {
           padding: 36px 20px;
           text-align: center;
@@ -408,11 +502,8 @@
   }
 
   // =========================================================
-  // 4. HIGHEST-ROOT WIDGET FINDER (MOVES THE ENTIRE WIDGET INTACT!)
+  // 4. HIGHEST-ROOT WIDGET FINDER (MOVES FULL WIDGETS INTACT)
   // =========================================================
-  // CRITICAL FIX: Stops at the FIRST (outermost) descendant containing ONLY the target widget
-  // so it moves the entire outer root container (card, tabs, lists, tables, event handlers)
-  // and NEVER drills down into just the title header div!
   function findHighestWidgetRoot(rootEl, hasTarget, hasOther) {
     if (!rootEl || !hasTarget(rootEl)) return null;
     let cur = rootEl;
@@ -435,7 +526,6 @@
     return null;
   }
 
-  // Body-verified matchers (require actual body controls, never match a bare title header!)
   function hasComplianceText(el) {
     const t = el.textContent || '';
     return /Student\s+Registration\s+Count\s*&\s*Compliance\s+Monitor/i.test(t) &&
@@ -470,7 +560,6 @@
     if (/Assign\s+Code\s+Letter|Generate\s+Code\s+Letters|Code\s+Letters\s+Management|Randomize\s+Codes|Registration\s*&\s*Codes|Auto-Generate\s+Codes/i.test(t)) {
       return true;
     }
-    // Any native registration form inside Registration & Codes that is NOT one of the 3 widgets
     const forms = Array.from(el.querySelectorAll('form'));
     if (forms.some(f => !hasJudgingText(f) && !hasComplianceText(f) && !hasAllTeamsAnyText(f))) {
       return true;
@@ -482,12 +571,10 @@
     const secParts = document.getElementById('section-participants');
     const regSec = findRegistrationsSection();
 
-    // --- A. 5. Participants ("Participants Details, Status, Points & Photo Manager") ---
     if (secParts) {
       ensureParticipantsHostsAndSubBar(secParts);
       renameParticipantsManagerHeadings(secParts);
 
-      // 1) Move #section-participants-status into #amStatusHost
       const statusHost = document.getElementById('amStatusHost');
       const statusSec = document.getElementById('section-participants-status');
       if (statusHost && statusSec && statusSec.parentElement !== statusHost) {
@@ -496,7 +583,6 @@
         statusSec.style.setProperty('display', 'block', 'important');
       }
 
-      // 2) Move FULL Compliance Monitor out of Registration & Codes -> #amComplianceHost
       const compHost = document.getElementById('amComplianceHost');
       if (regSec && compHost) {
         const compNode = findHighestWidgetRoot(
@@ -511,7 +597,6 @@
       }
     }
 
-    // --- B. 8. Judging List -> Move FULL "Judging List & Concept Note Center" ---
     const judgingSec = ensureCustomSection('section-judging-list');
     if (regSec && judgingSec) {
       const judgNode = findHighestWidgetRoot(
@@ -525,10 +610,8 @@
       }
     }
 
-    // --- C. 7. Arts/Sports Programs & All-Teams Participants -> Move FULL All-Teams Widgets ---
     const allTeamsSec = ensureCustomSection('section-all-teams-programs');
     if (regSec && allTeamsSec) {
-      // Loop up to 4 times in case the top tab bar, main view & song/topic panel are separate sibling roots
       let movedAny = true;
       let guard = 0;
       while (movedAny && guard++ < 4) {
@@ -545,7 +628,6 @@
         }
       }
 
-      // Also adopt any separate hidden Song / Topic Submissions sibling container
       Array.from(regSec.children).forEach(ch => {
         if (ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') return;
         const txt = ch.textContent || '';
@@ -561,7 +643,7 @@
   }
 
   // =========================================================
-  // 5. 5. PARTICIPANTS -> "Participants Details, Status, Points & Photo Manager"
+  // 5. 5. PARTICIPANTS SUB-VIEW MANAGER
   // =========================================================
   function renameParticipantsManagerHeadings(secParts) {
     if (!secParts) return;
@@ -770,7 +852,7 @@
   }
 
   // =========================================================
-  // 6. SIDEBAR NAVIGATION FOR NEW MENUS ("7. Arts/Sports Programs..." & "8. Judging List")
+  // 6. SIDEBAR NAVIGATION FOR NEW MENUS
   // =========================================================
   function setSidebarHighlight(activeBtn) {
     const container = findSidebarContainer();
@@ -891,6 +973,8 @@
   // =========================================================
   function runFullSync() {
     injectStyles();
+    installTeamsAntiFlickerObserver();
+    stabilizeTeamCardsNow();
     ensureAllNewSidebarMenus();
     adoptAllWidgets();
 
@@ -935,6 +1019,7 @@
     let obsTimer = null;
     const obs = new MutationObserver(() => {
       if (state.isHydratingStatus) return;
+      installTeamsAntiFlickerObserver();
       clearTimeout(obsTimer);
       obsTimer = setTimeout(() => {
         ensureAllNewSidebarMenus();

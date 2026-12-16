@@ -1,13 +1,10 @@
 // team-reg-sync-bridge.js - Universal Secure RPC Read Bridge & Unified 3-Color Status Engine for Team Portal
-// Unified 3-Color Coloring (including Student Name + Underline + ALL Details) across:
-//  1) Team Participants table rows & Student Detail Popup
-//  2) Program Registration -> Right-side Live Student Cards + Left-side Filled Slot Cards
+// Updated: Keeps left-side Program Registration filled slot cards in their clean default green style,
+// while applying Blue / Black / Red 3-color coding & shortfall alerts ONLY to:
+//  1) Program Registration -> Right-side "Individual Counts" student cards
+//  2) Team Participants table rows & Student Detail Popup
 //  3) Search -> Candidate Cards
 //  4) My Dashboard -> Live Top KPI Cards + Category-wise Summary
-// Color Rules:
-//  - BLUE  = Minimum programs reached (not yet at max limit)
-//  - BLACK = Max limit reached (Limit Full)
-//  - RED   = Below minimum / not registered (with specific Stage vs Non-Stage shortfall alerts!)
 (function () {
   const path = window.location.pathname.toLowerCase();
   if (!path.includes('team') || path.includes('admin')) return;
@@ -131,7 +128,6 @@
       : { text: '#b91c1c', bg: '#fef2f2', border: '#dc2626', pillBg: '#fee2e2', pillBorder: '#fca5a5' };
   }
 
-  // Directly overrides any inline !important colors (such as red student names) inside a container!
   function forceTextColorOnTree(rootEl, colorHex, skipSelector) {
     if (!rootEl) return;
     const nodes = [rootEl, ...Array.from(rootEl.querySelectorAll('*'))];
@@ -141,8 +137,7 @@
       el.style.setProperty('color', colorHex, 'important');
       el.style.setProperty('-webkit-text-fill-color', colorHex, 'important');
       el.style.setProperty('text-decoration-color', colorHex, 'important');
-      const bbc = el.style.borderBottomColor;
-      if (bbc) el.style.setProperty('border-bottom-color', colorHex, 'important');
+      if (el.style.borderBottomColor) el.style.setProperty('border-bottom-color', colorHex, 'important');
     });
   }
 
@@ -216,7 +211,7 @@
   }
 
   // =========================================================
-  // 0. UNIFIED 3-COLOR STYLES (ROWS, STUDENT CARDS, SLOTS & SEARCH CARDS)
+  // 0. UNIFIED 3-COLOR STYLES
   // =========================================================
   function injectBridgeStyles() {
     let style = document.getElementById('trsbColorStyles');
@@ -224,7 +219,6 @@
       style = document.createElement('style');
       style.id = 'trsbColorStyles';
       style.textContent = `
-        /* Clickable Filter & Color Legend Strip inside Team Participants */
         .trsb-legend-bar {
           display: flex;
           flex-wrap: wrap;
@@ -258,7 +252,6 @@
         html body button.trsb-lg-blue[type="button"] { background: #dbeafe !important; color: #1d4ed8 !important; -webkit-text-fill-color: #1d4ed8 !important; border: 1px solid #93c5fd !important; }
         html body button.trsb-lg-black[type="button"] { background: #e2e8f0 !important; color: #000000 !important; -webkit-text-fill-color: #000000 !important; border: 1px solid #475569 !important; }
 
-        /* High-Visibility Shortfall Alert Badge next to Student Name */
         .trsb-name-alert {
           display: inline-flex !important;
           align-items: center;
@@ -301,9 +294,7 @@
           color: #1d4ed8 !important;
           -webkit-text-fill-color: #1d4ed8 !important;
         }
-        html body tr.trsb-row-blue td:first-child {
-          border-left: 4px solid #2563eb !important;
-        }
+        html body tr.trsb-row-blue td:first-child { border-left: 4px solid #2563eb !important; }
         html body tr.trsb-row-blue td *,
         html body tr.trsb-row-blue td a,
         html body tr.trsb-row-blue td button,
@@ -326,9 +317,7 @@
           color: #000000 !important;
           -webkit-text-fill-color: #000000 !important;
         }
-        html body tr.trsb-row-black td:first-child {
-          border-left: 4px solid #000000 !important;
-        }
+        html body tr.trsb-row-black td:first-child { border-left: 4px solid #000000 !important; }
         html body tr.trsb-row-black td *,
         html body tr.trsb-row-black td a,
         html body tr.trsb-row-black td button,
@@ -351,9 +340,7 @@
           color: #b91c1c !important;
           -webkit-text-fill-color: #b91c1c !important;
         }
-        html body tr.trsb-row-red td:first-child {
-          border-left: 4px solid #dc2626 !important;
-        }
+        html body tr.trsb-row-red td:first-child { border-left: 4px solid #dc2626 !important; }
         html body tr.trsb-row-red td *:not(.trsb-name-alert):not(.trsb-pill-met):not(.trsb-pill-short),
         html body tr.trsb-row-red td a,
         html body tr.trsb-row-red td button,
@@ -391,7 +378,7 @@
           -webkit-text-fill-color: #ffffff !important;
         }
 
-        /* UNIFIED 3-COLOR STUDENT CARDS (Program Registration & Search) */
+        /* UNIFIED 3-COLOR STUDENT CARDS (Right-Side Individual Counts & Search) */
         html body .trsb-card-blue {
           background-color: #eff6ff !important;
           border-color: #93c5fd !important;
@@ -435,9 +422,7 @@
           color: #f1f5f9 !important;
           -webkit-text-fill-color: #f1f5f9 !important;
         }
-        html body.fest-dark tr.trsb-row-black td:first-child {
-          border-left: 4px solid #cbd5e1 !important;
-        }
+        html body.fest-dark tr.trsb-row-black td:first-child { border-left: 4px solid #cbd5e1 !important; }
         html body.fest-dark tr.trsb-row-black .trsb-pill {
           background-color: #020617 !important;
           color: #ffffff !important;
@@ -852,7 +837,7 @@
   patchSupabaseClientFetch();
 
   // =========================================================
-  // 4. LIVE TEAM STATS ENGINE (WITH PER-ITEM MINIMUM SHORTFALLS)
+  // 4. LIVE TEAM STATS ENGINE
   // =========================================================
   function computeLiveTeamStats(team, allRpcRows) {
     const myTeamId = String(team.id);
@@ -1024,7 +1009,7 @@
   }
 
   // =========================================================
-  // 5A. RECONCILE "My Dashboard" — TOP KPI CARDS + CATEGORY-WISE SUMMARY
+  // 5A. RECONCILE "My Dashboard"
   // =========================================================
   function findKpiCardFromLabel(labelEl) {
     let cur = labelEl.parentElement;
@@ -1131,7 +1116,7 @@
   }
 
   // =========================================================
-  // 5B. RECONCILE "Team Participants" — FULL 3-COLOR ROW (INCLUDING STUDENT NAME!)
+  // 5B. RECONCILE "Team Participants" — FULL 3-COLOR ROW
   // =========================================================
   function matchesQuickFilter(sInfo, f) {
     if (f === 'all') return true;
@@ -1264,7 +1249,6 @@
           : (sInfo.colorTier === 'blue' ? 'trsb-row-blue' : 'trsb-row-red')
       );
 
-      // Update Name column text & add shortfall badge if incomplete
       const nameTd = tds[nameCol];
       nameTd.querySelector('.trsb-name-alert')?.remove();
 
@@ -1285,7 +1269,6 @@
         el.classList.add('trsb-pill');
       };
 
-      // STAGE column
       if (stageCol >= 0 && tds[stageCol]) {
         const pill = tds[stageCol].querySelector('span, div') || tds[stageCol];
         resetPill(pill);
@@ -1300,7 +1283,6 @@
         }
       }
 
-      // NON-STAGE column
       if (nsCol >= 0 && tds[nsCol]) {
         const pill = tds[nsCol].querySelector('span, div') || tds[nsCol];
         resetPill(pill);
@@ -1315,7 +1297,6 @@
         }
       }
 
-      // SPORTS column
       if (sportsCol >= 0 && tds[sportsCol]) {
         const pill = tds[sportsCol].querySelector('span, div') || tds[sportsCol];
         resetPill(pill);
@@ -1327,7 +1308,6 @@
         }
       }
 
-      // TOTAL column
       if (totCol >= 0 && tds[totCol]) {
         const totCell = tds[totCol];
         totCell.querySelector('.trsb-tp-grp')?.remove();
@@ -1345,7 +1325,6 @@
         }
       }
 
-      // STATUS column
       if (statusCol >= 0 && tds[statusCol]) {
         const pill = tds[statusCol].querySelector('span, div') || tds[statusCol];
         resetPill(pill);
@@ -1355,12 +1334,10 @@
         }
       }
 
-      // FORCE inline !important text color across ALL cells (fixes stubborn inline red Student Name like NASEEF!)
       tds.forEach(td => {
         forceTextColorOnTree(td, pal.text, '.trsb-name-alert, .trsb-pill-met, .trsb-pill-short');
       });
 
-      // Now attach the crisp crimson shortfall badge next to Student Name (after forcing tree color)
       const alertTxt = buildNameShortfallBadgeText(sInfo);
       if (alertTxt) {
         const nameAnchor =
@@ -1383,15 +1360,15 @@
   }
 
   // =========================================================
-  // 5C. UNIFIED 3-COLOR STYLING IN "Program Registration" (#tprStudioRoot)
-  //     (Right-Side Live Student Cards + Left-Side Filled Slot Cards)
+  // 5C. "Program Registration" (#tprStudioRoot)
+  //     Apply 3-Color & Shortfall Alerts ONLY to Right-Side "Individual Counts" Student Cards!
+  //     (Left-side filled program slots stay clean in their normal green registered look.)
   // =========================================================
   function reconcileProgramRegCards(stats) {
     const tprRoot = document.getElementById('tprStudioRoot');
     if (!tprRoot || tprRoot.offsetParent === null) return;
     const isDark = document.body.classList.contains('fest-dark');
 
-    // 1) Right-side Individual Counts Student Cards
     tprRoot.querySelectorAll('.tpr-stu-card[data-tpr-stu-card]').forEach(card => {
       const pid = String(card.dataset.tprStuCard || '');
       const sInfo = stats.stuStatsById[pid];
@@ -1407,7 +1384,6 @@
         sInfo.colorTier === 'black' ? 'trsb-card-black' : (sInfo.colorTier === 'blue' ? 'trsb-card-blue' : 'trsb-card-red')
       );
 
-      // Color student Adm No, Name, Initials & Category badge to match Blue / Black / Red
       const topEl = card.querySelector('.tpr-stu-top');
       if (topEl) {
         forceTextColorOnTree(topEl, pal.text, '');
@@ -1433,7 +1409,6 @@
         else card.insertBefore(bar, card.firstChild);
       }
 
-      // Style pills consistently (Blue / Black / Red + sharp crimson on missing item)
       card.querySelectorAll('.tpr-cnt-pill').forEach(pill => {
         const t = (pill.textContent || '').trim();
         if (/Grp:/i.test(t)) {
@@ -1477,33 +1452,6 @@
           stylePill(pill, sInfo.colorTier, isDark);
         }
       });
-    });
-
-    // 2) Left-side Filled Program Slot Cards (color student Adm No, Name & slot border to match Blue / Black / Red)
-    tprRoot.querySelectorAll('.tpr-slot.filled').forEach(slot => {
-      const m = (slot.textContent || '').match(/#([A-Za-z0-9_-]{1,12})/);
-      if (!m) return;
-      const sInfo = stats.stuStatsByAdm[m[1].trim().toLowerCase()];
-      if (!sInfo) return;
-
-      const sig = `${sInfo.colorTier}_${sInfo.stageCnt}_${sInfo.nonStageCnt}_${isDark}`;
-      if (slot.dataset.trsbSlotSig === sig) return;
-      slot.dataset.trsbSlotSig = sig;
-
-      const pal = getTierPalette(sInfo.colorTier, isDark);
-      slot.style.setProperty('background-color', pal.bg, 'important');
-      slot.style.setProperty('border-color', pal.pillBorder, 'important');
-      slot.style.setProperty('border-left', `4px solid ${pal.border}`, 'important');
-
-      const rowEl = slot.querySelector('.tpr-slot-row');
-      if (rowEl) {
-        forceTextColorOnTree(rowEl, pal.text, 'button');
-        const avInit = rowEl.querySelector('.tpr-avatar-init');
-        if (avInit) {
-          avInit.style.setProperty('background-color', pal.pillBg, 'important');
-          avInit.style.setProperty('border', `1px solid ${pal.pillBorder}`, 'important');
-        }
-      }
     });
   }
 
@@ -1607,7 +1555,7 @@
   }
 
   // =========================================================
-  // 5D. RECONCILE "Search — <TEAM>" CANDIDATE CARDS (UNIFIED 3-COLOR)
+  // 5D. RECONCILE "Search — <TEAM>" CANDIDATE CARDS
   // =========================================================
   function reconcileSearchView(stats) {
     const searchHeading = Array.from(document.querySelectorAll('h1, h2, h3, div')).find(el =>
@@ -1652,7 +1600,6 @@
         sInfo.colorTier === 'black' ? 'trsb-card-black' : (sInfo.colorTier === 'blue' ? 'trsb-card-blue' : 'trsb-card-red')
       );
 
-      // Force card text (Student Name, Adm No, Category) to Blue / Black / Red
       forceTextColorOnTree(card, pal.text, '.trsb-search-name-alert, .trsb-search-progs');
 
       const leafEls = Array.from(card.querySelectorAll('span, div')).filter(el =>
