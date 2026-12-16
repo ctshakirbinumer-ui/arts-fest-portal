@@ -1,13 +1,13 @@
-// admin-min-alerts.js - Admin Portal Specific Per-Item Minimum Shortfall Alerts
-// Works across Admin Portal:
-// 1) 5. Participants -> Status & Points (#section-participants-status)
-// 2) 5. Participants -> Student Registration Count & Compliance Monitor (#amComplianceHost)
-// 3) 13. Search -> Candidate Info Card (#section-search-hub)
-// Highlights:
-// - Exact shortfall alert badge right next to the student's name (e.g. "⚠️ Non-Stage Min Not Met (1/2 • Need 1)")
-// - Sharp Red warning pill ONLY on the missing item (e.g. "⚠️ 1/5 • Min 2") while keeping the met item clearly OK ("✓ 3/5")
-// - Clickable quick-filter chips (All | Below Min | Stage Min Short | Non-Stage Min Short | Min Met | Limit Full)
-// - Excludes Group / Team / General / Kulliya items from Individual Stage / Non-Stage / Sports limits!
+// admin-min-alerts.js - Admin Portal Unified 3-Color Status & Per-Item Minimum Shortfall Alerts
+// Unified 3-Color Coloring (Student Name + Underline + ALL Details) across ALL Admin student views:
+//  1) 5. Participants -> Status & Points (#section-participants-status)
+//  2) 5. Participants -> Student Registration Count & Compliance Monitor (#amComplianceHost)
+//  3) 5. Participants -> Details & Photo Manager Directory Table (#phParticipantsStudio)
+//  4) 13. Search -> Candidate Info Card (#shCardCandidate)
+// Color Rules:
+//  - BLUE  = Minimum programs reached (not at max limit yet)
+//  - BLACK = Max limit reached (Limit Full)
+//  - RED   = Below minimum / not registered (with specific Stage vs Non-Stage shortfall alerts!)
 (function () {
   if (!window.location.pathname.toLowerCase().includes('admin')) return;
   if (window.__amaModuleLoaded) return;
@@ -26,7 +26,7 @@
     teamsById: {},
     catsById: {},
     itemsById: {},
-    stuByAdm: {},     // admLower -> array of student stats
+    stuByAdm: {},
     stuById: {},
     summary: null,
     loading: false,
@@ -35,8 +35,9 @@
   };
 
   const filters = {
-    statusTable: 'all',     // 'all' | 'incomplete' | 'stage_short' | 'ns_short' | 'blue' | 'black'
-    compTable: 'all'
+    statusTable: 'all',
+    compTable: 'all',
+    dirTable: 'all'
   };
 
   let isUpdatingDom = false;
@@ -97,6 +98,35 @@
     };
   }
 
+  function getTierPalette(tier, isDark) {
+    if (tier === 'black') {
+      return isDark
+        ? { text: '#f1f5f9', bg: 'rgba(15, 23, 42, 0.90)', border: '#cbd5e1', pillBg: '#020617', pillBorder: '#64748b' }
+        : { text: '#000000', bg: '#f1f5f9', border: '#000000', pillBg: '#e2e8f0', pillBorder: '#475569' };
+    }
+    if (tier === 'blue') {
+      return isDark
+        ? { text: '#93c5fd', bg: 'rgba(37, 99, 235, 0.16)', border: '#60a5fa', pillBg: 'rgba(37, 99, 235, 0.28)', pillBorder: '#60a5fa' }
+        : { text: '#1d4ed8', bg: '#eff6ff', border: '#2563eb', pillBg: '#dbeafe', pillBorder: '#93c5fd' };
+    }
+    return isDark
+      ? { text: '#fca5a5', bg: 'rgba(220, 38, 38, 0.16)', border: '#ef4444', pillBg: 'rgba(220, 38, 38, 0.28)', pillBorder: '#f87171' }
+      : { text: '#b91c1c', bg: '#fef2f2', border: '#dc2626', pillBg: '#fee2e2', pillBorder: '#fca5a5' };
+  }
+
+  function forceAdminTextColorOnTree(rootEl, colorHex, skipSelector) {
+    if (!rootEl) return;
+    const nodes = [rootEl, ...Array.from(rootEl.querySelectorAll('*'))];
+    nodes.forEach(el => {
+      if (skipSelector && (el.matches(skipSelector) || el.closest(skipSelector))) return;
+      if (el.tagName === 'IMG' || el.tagName === 'SVG' || el.tagName === 'PATH' || el.tagName === 'INPUT' || el.tagName === 'SELECT') return;
+      el.style.setProperty('color', colorHex, 'important');
+      el.style.setProperty('-webkit-text-fill-color', colorHex, 'important');
+      el.style.setProperty('text-decoration-color', colorHex, 'important');
+      if (el.style.borderBottomColor) el.style.setProperty('border-bottom-color', colorHex, 'important');
+    });
+  }
+
   function buildNameAlertText(s) {
     if (!s || !s.incomplete) return '';
     if (isSports) {
@@ -148,7 +178,7 @@
   }
 
   // =========================================================
-  // 1. STYLES
+  // 1. STYLES (FULL-ROW BLUE / BLACK / RED + PER-ITEM ALERTS)
   // =========================================================
   function injectStyles() {
     let style = document.getElementById('amaMinAlertStyles');
@@ -229,6 +259,67 @@
           border: 1.5px solid #475569 !important;
           font-weight: 900 !important;
         }
+        html body .ama-pill-red {
+          background-color: #fee2e2 !important;
+          color: #b91c1c !important;
+          -webkit-text-fill-color: #b91c1c !important;
+          border: 1px solid #fca5a5 !important;
+          font-weight: 900 !important;
+        }
+
+        /* FULL-ROW 3-COLOR CODING (BLUE / BLACK / RED) */
+        html body tr.ama-row-blue,
+        html body tr.ama-row-blue td {
+          background-color: #eff6ff !important;
+          color: #1d4ed8 !important;
+          -webkit-text-fill-color: #1d4ed8 !important;
+        }
+        html body tr.ama-row-blue td:first-child {
+          border-left: 4px solid #2563eb !important;
+        }
+
+        html body tr.ama-row-black,
+        html body tr.ama-row-black td {
+          background-color: #f1f5f9 !important;
+          color: #000000 !important;
+          -webkit-text-fill-color: #000000 !important;
+        }
+        html body tr.ama-row-black td:first-child {
+          border-left: 4px solid #000000 !important;
+        }
+
+        html body tr.ama-row-red,
+        html body tr.ama-row-red td {
+          background-color: #fef2f2 !important;
+          color: #b91c1c !important;
+          -webkit-text-fill-color: #b91c1c !important;
+        }
+        html body tr.ama-row-red td:first-child {
+          border-left: 4px solid #dc2626 !important;
+        }
+
+        /* Dark Mode Readable Variants */
+        html body.fest-dark tr.ama-row-blue,
+        html body.fest-dark tr.ama-row-blue td {
+          background-color: rgba(37, 99, 235, 0.16) !important;
+          color: #93c5fd !important;
+          -webkit-text-fill-color: #93c5fd !important;
+        }
+        html body.fest-dark tr.ama-row-black,
+        html body.fest-dark tr.ama-row-black td {
+          background-color: rgba(15, 23, 42, 0.90) !important;
+          color: #f1f5f9 !important;
+          -webkit-text-fill-color: #f1f5f9 !important;
+        }
+        html body.fest-dark tr.ama-row-black td:first-child {
+          border-left: 4px solid #cbd5e1 !important;
+        }
+        html body.fest-dark tr.ama-row-red,
+        html body.fest-dark tr.ama-row-red td {
+          background-color: rgba(220, 38, 38, 0.16) !important;
+          color: #fca5a5 !important;
+          -webkit-text-fill-color: #fca5a5 !important;
+        }
         html body.fest-dark .ama-pill-met {
           background-color: rgba(37, 99, 235, 0.35) !important;
           color: #dbeafe !important;
@@ -241,31 +332,11 @@
           -webkit-text-fill-color: #ffffff !important;
           border-color: #64748b !important;
         }
-
-        /* Subtle Full-Row 3-Color Tint for Admin Status & Compliance Rows */
-        html body tr.ama-row-blue td {
-          background-color: #eff6ff !important;
-        }
-        html body tr.ama-row-blue td:first-child {
-          border-left: 4px solid #2563eb !important;
-        }
-        html body tr.ama-row-black td {
-          background-color: #f1f5f9 !important;
-        }
-        html body tr.ama-row-black td:first-child {
-          border-left: 4px solid #000000 !important;
-        }
-        html body tr.ama-row-red td:first-child {
-          border-left: 4px solid #dc2626 !important;
-        }
-        html body.fest-dark tr.ama-row-blue td {
-          background-color: rgba(37, 99, 235, 0.14) !important;
-        }
-        html body.fest-dark tr.ama-row-black td {
-          background-color: rgba(15, 23, 42, 0.85) !important;
-        }
-        html body.fest-dark tr.ama-row-black td:first-child {
-          border-left: 4px solid #cbd5e1 !important;
+        html body.fest-dark .ama-pill-red {
+          background-color: rgba(220, 38, 38, 0.28) !important;
+          color: #fecaca !important;
+          -webkit-text-fill-color: #fecaca !important;
+          border-color: #f87171 !important;
         }
 
         /* Candidate Search Hub Shortfall Banner */
@@ -273,8 +344,9 @@
           margin-top: 8px;
           padding: 8px 12px;
           border-radius: 11px;
-          background: #dc2626;
-          color: #ffffff;
+          background: #dc2626 !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
           font-size: 12px;
           font-weight: 900;
           display: flex;
@@ -491,9 +563,9 @@
   }
 
   // =========================================================
-  // 3. SHARED ADMIN TABLE ENHANCER (Status & Points + Compliance Monitor)
+  // 3. SHARED ADMIN TABLE ENHANCER (Status & Points, Compliance, Directory)
   // =========================================================
-  function enhanceAdminStudentTable(container, filterKey) {
+  function enhanceAdminStudentTable(container, filterKey, isDirectoryMode = false) {
     if (!container || !st.loaded || !st.summary) return;
     const tbl = container.querySelector('table');
     if (!tbl || tbl.offsetParent === null) return;
@@ -509,7 +581,15 @@
 
     if (admCol < 0 || nameCol < 0) return;
 
-    // 1) Mount / refresh clickable shortfall filter strip right above the table wrapper
+    // Identify Photo / Actions / Checkbox columns so we NEVER overwrite Edit/Delete/Upload buttons
+    const skipCols = new Set();
+    ths.forEach((h, idx) => {
+      if (!h || /ACTION|PHOTO|EDIT|DELETE|SELECT|PICK/i.test(h)) skipCols.add(idx);
+    });
+
+    const isDark = document.body.classList.contains('fest-dark');
+
+    // 1) Mount / refresh clickable filter strip right above the table wrapper
     const tblHost = tbl.closest('div') || tbl;
     const stripId = `amaStrip_${filterKey}`;
     let strip = container.querySelector(`#${stripId}`);
@@ -546,7 +626,7 @@
       }
     }
 
-    // 2) Enhance every visible row with exact shortfall badges & specific item pill colors
+    // 2) Enhance every visible row with FULL 3-color styling (including Student Name!) + shortfall badges
     Array.from(tbl.querySelectorAll('tbody tr')).forEach(tr => {
       const tds = Array.from(tr.querySelectorAll('td'));
       if (tds.length <= Math.max(admCol, nameCol)) return;
@@ -554,7 +634,6 @@
       const sInfo = resolveStudentForRow(tds[admCol].textContent, tr.textContent);
       if (!sInfo) return;
 
-      // Apply quick filter
       if (!matchesFilter(sInfo, activeMode)) {
         tr.style.setProperty('display', 'none', 'important');
         return;
@@ -562,9 +641,11 @@
         tr.style.removeProperty('display');
       }
 
-      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.groupCnt}_${sInfo.colorTier}_${sInfo.stageShort}_${sInfo.nsShort}`;
+      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.groupCnt}_${sInfo.colorTier}_${sInfo.stageShort}_${sInfo.nsShort}_${isDark}_v2`;
       if (tr.dataset.amaSig === sig) return;
       tr.dataset.amaSig = sig;
+
+      const pal = getTierPalette(sInfo.colorTier, isDark);
 
       tr.classList.remove('ama-row-blue', 'ama-row-black', 'ama-row-red');
       tr.classList.add(
@@ -573,9 +654,103 @@
           : (sInfo.colorTier === 'blue' ? 'ama-row-blue' : 'ama-row-red')
       );
 
-      // A) Specific shortfall badge RIGHT NEXT TO STUDENT NAME
+      const cleanPill = el => {
+        if (!el) return;
+        el.style.removeProperty('background-color');
+        el.style.removeProperty('color');
+        el.style.removeProperty('-webkit-text-fill-color');
+        el.style.removeProperty('border-color');
+        el.classList.remove('ama-pill-short', 'ama-pill-met', 'ama-pill-full', 'ama-pill-red');
+      };
+
+      // STAGE column
+      if (stageCol >= 0 && tds[stageCol]) {
+        const pill = tds[stageCol].querySelector('span, div') || tds[stageCol];
+        cleanPill(pill);
+        if (sInfo.stageShort) {
+          pill.textContent = `⚠️ ${sInfo.stageCnt}/${sInfo.lim.maxStage} • Min ${sInfo.lim.minStage}`;
+          pill.classList.add('ama-pill-short');
+        } else if (sInfo.stageMet) {
+          pill.textContent = `✓ ${sInfo.stageCnt}/${sInfo.lim.maxStage}`;
+          pill.classList.add(sInfo.colorTier === 'black' ? 'ama-pill-full' : 'ama-pill-met');
+        } else {
+          pill.textContent = `${sInfo.stageCnt}/${sInfo.lim.maxStage}`;
+          pill.classList.add(sInfo.colorTier === 'black' ? 'ama-pill-full' : (sInfo.colorTier === 'blue' ? 'ama-pill-met' : 'ama-pill-red'));
+        }
+      }
+
+      // NON-STAGE column
+      if (nsCol >= 0 && tds[nsCol]) {
+        const pill = tds[nsCol].querySelector('span, div') || tds[nsCol];
+        cleanPill(pill);
+        if (sInfo.nsShort) {
+          pill.textContent = `⚠️ ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage} • Min ${sInfo.lim.minNonStage}`;
+          pill.classList.add('ama-pill-short');
+        } else if (sInfo.nsMet) {
+          pill.textContent = `✓ ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}`;
+          pill.classList.add(sInfo.colorTier === 'black' ? 'ama-pill-full' : 'ama-pill-met');
+        } else {
+          pill.textContent = `${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}`;
+          pill.classList.add(sInfo.colorTier === 'black' ? 'ama-pill-full' : (sInfo.colorTier === 'blue' ? 'ama-pill-met' : 'ama-pill-red'));
+        }
+      }
+
+      // SPORTS column
+      if (sportsCol >= 0 && tds[sportsCol]) {
+        const pill = tds[sportsCol].querySelector('span, div') || tds[sportsCol];
+        cleanPill(pill);
+        if (sInfo.sportsShort) {
+          pill.textContent = `⚠️ ${sInfo.sportsCnt}/${sInfo.lim.maxSports} • Min ${sInfo.lim.minSports}`;
+          pill.classList.add('ama-pill-short');
+        } else {
+          pill.textContent = `${sInfo.sportsCnt > 0 ? '✓ ' : ''}${sInfo.sportsCnt}/${sInfo.lim.maxSports}`;
+          pill.classList.add(sInfo.colorTier === 'black' ? 'ama-pill-full' : (sInfo.colorTier === 'blue' ? 'ama-pill-met' : 'ama-pill-red'));
+        }
+      }
+
+      // TOTAL column
+      if (totCol >= 0 && tds[totCol]) {
+        const totCell = tds[totCol];
+        totCell.querySelector('.ama-grp-pill')?.remove();
+        const pill = totCell.querySelector('span, div') || totCell;
+        cleanPill(pill);
+        pill.textContent = String(sInfo.indTotal);
+        pill.classList.add(sInfo.colorTier === 'black' ? 'ama-pill-full' : (sInfo.colorTier === 'blue' ? 'ama-pill-met' : 'ama-pill-red'));
+
+        if (sInfo.groupCnt > 0) {
+          const gp = document.createElement('span');
+          gp.className = `ama-grp-pill ${sInfo.colorTier === 'black' ? 'ama-pill-full' : (sInfo.colorTier === 'blue' ? 'ama-pill-met' : 'ama-pill-red')}`;
+          gp.textContent = `+${sInfo.groupCnt} Grp`;
+          gp.style.cssText = 'display:inline-block;margin-left:4px;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;white-space:nowrap;';
+          totCell.appendChild(gp);
+        }
+      }
+
+      // STATUS / COMPLIANCE column
+      if (statusCol >= 0 && tds[statusCol]) {
+        const pill = tds[statusCol].querySelector('span, div') || tds[statusCol];
+        cleanPill(pill);
+        pill.textContent = buildStatusText(sInfo);
+        if (sInfo.incomplete) {
+          pill.classList.add('ama-pill-short');
+        } else {
+          pill.classList.add(sInfo.colorTier === 'black' ? 'ama-pill-full' : 'ama-pill-met');
+        }
+      }
+
+      // FORCE inline !important text color on ALL student info cells (fixes Student Name color everywhere!)
       const nameTd = tds[nameCol];
       nameTd.querySelector('.ama-name-badge')?.remove();
+      tds.forEach((td, idx) => {
+        if (skipCols.has(idx)) return;
+        forceAdminTextColorOnTree(
+          td,
+          pal.text,
+          '.ama-name-badge, .ama-pill-short, .ama-pill-met, .ama-pill-full, .ama-pill-red'
+        );
+      });
+
+      // Attach concise status/shortfall badge next to Student Name
       const alertTxt = buildNameAlertText(sInfo);
       if (alertTxt) {
         const nameAnchor =
@@ -593,91 +768,20 @@
         } else {
           nameTd.appendChild(badge);
         }
-      }
-
-      const cleanPill = el => {
-        if (!el) return;
-        el.classList.remove('ama-pill-short', 'ama-pill-met', 'ama-pill-full');
-      };
-
-      // B) STAGE column
-      if (stageCol >= 0 && tds[stageCol]) {
-        const pill = tds[stageCol].querySelector('span, div') || tds[stageCol];
-        cleanPill(pill);
-        if (sInfo.stageShort) {
-          pill.textContent = `⚠️ ${sInfo.stageCnt}/${sInfo.lim.maxStage} • Min ${sInfo.lim.minStage}`;
-          pill.classList.add('ama-pill-short');
-        } else if (sInfo.stageMet) {
-          pill.textContent = `✓ ${sInfo.stageCnt}/${sInfo.lim.maxStage}`;
-          pill.classList.add(sInfo.colorTier === 'black' ? 'ama-pill-full' : 'ama-pill-met');
-        } else {
-          pill.textContent = `${sInfo.stageCnt}/${sInfo.lim.maxStage}`;
-        }
-      }
-
-      // C) NON-STAGE column
-      if (nsCol >= 0 && tds[nsCol]) {
-        const pill = tds[nsCol].querySelector('span, div') || tds[nsCol];
-        cleanPill(pill);
-        if (sInfo.nsShort) {
-          pill.textContent = `⚠️ ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage} • Min ${sInfo.lim.minNonStage}`;
-          pill.classList.add('ama-pill-short');
-        } else if (sInfo.nsMet) {
-          pill.textContent = `✓ ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}`;
-          pill.classList.add(sInfo.colorTier === 'black' ? 'ama-pill-full' : 'ama-pill-met');
-        } else {
-          pill.textContent = `${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}`;
-        }
-      }
-
-      // D) SPORTS column
-      if (sportsCol >= 0 && tds[sportsCol]) {
-        const pill = tds[sportsCol].querySelector('span, div') || tds[sportsCol];
-        cleanPill(pill);
-        if (sInfo.sportsShort) {
-          pill.textContent = `⚠️ ${sInfo.sportsCnt}/${sInfo.lim.maxSports} • Min ${sInfo.lim.minSports}`;
-          pill.classList.add('ama-pill-short');
-        } else if (sInfo.sportsCnt > 0) {
-          pill.textContent = `✓ ${sInfo.sportsCnt}/${sInfo.lim.maxSports}`;
-          pill.classList.add(sInfo.colorTier === 'black' ? 'ama-pill-full' : 'ama-pill-met');
-        }
-      }
-
-      // E) TOTAL column (Individual count + optional Grp badge)
-      if (totCol >= 0 && tds[totCol]) {
-        const totCell = tds[totCol];
-        totCell.querySelector('.ama-grp-pill')?.remove();
-        const pill = totCell.querySelector('span, div') || totCell;
-        cleanPill(pill);
-        pill.textContent = String(sInfo.indTotal);
-        if (!sInfo.incomplete) {
-          pill.classList.add(sInfo.colorTier === 'black' ? 'ama-pill-full' : 'ama-pill-met');
-        }
-        if (sInfo.groupCnt > 0) {
-          const gp = document.createElement('span');
-          gp.className = 'ama-grp-pill';
-          gp.textContent = `+${sInfo.groupCnt} Grp`;
-          gp.style.cssText = 'display:inline-block;margin-left:4px;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;background:#f3e8ff;color:#6b21a8;border:1px solid #d8b4fe;white-space:nowrap;';
-          totCell.appendChild(gp);
-        }
-      }
-
-      // F) COMPLIANCE / STATUS column
-      if (statusCol >= 0 && tds[statusCol]) {
-        const pill = tds[statusCol].querySelector('span, div') || tds[statusCol];
-        cleanPill(pill);
-        pill.textContent = buildStatusText(sInfo);
-        if (sInfo.incomplete) {
-          pill.classList.add('ama-pill-short');
-        } else {
-          pill.classList.add(sInfo.colorTier === 'black' ? 'ama-pill-full' : 'ama-pill-met');
-        }
+      } else if (isDirectoryMode) {
+        const nameAnchor = nameTd.querySelector('a, button, strong') || nameTd.firstElementChild;
+        const badge = document.createElement('span');
+        badge.className = `ama-name-badge ${sInfo.colorTier === 'black' ? 'ama-pill-full' : 'ama-pill-met'}`;
+        badge.textContent = sInfo.colorTier === 'black' ? '⚫ Limit Full' : '🔵 Min Met';
+        badge.style.cssText = 'margin-left:6px;padding:2px 8px;border-radius:999px;font-size:10px;font-weight:900;white-space:nowrap;';
+        if (nameAnchor && nameAnchor.parentElement) nameAnchor.insertAdjacentElement('afterend', badge);
+        else nameTd.appendChild(badge);
       }
     });
   }
 
   // =========================================================
-  // 4. ENHANCE ADMIN "13. Search" -> CANDIDATE CARD
+  // 4. ENHANCE ADMIN "13. Search" -> CANDIDATE CARD (UNIFIED 3-COLOR)
   // =========================================================
   function enhanceAdminSearchCandidateCard() {
     if (!st.loaded) return;
@@ -694,23 +798,32 @@
 
     const sInfo = resolveStudentForRow(m[1], infoBox.textContent);
     infoBox.querySelector('.ama-search-alert')?.remove();
-    if (!sInfo || !sInfo.incomplete) return;
+    if (!sInfo) return;
+
+    const isDark = document.body.classList.contains('fest-dark');
+    const pal = getTierPalette(sInfo.colorTier, isDark);
+
+    // Apply matching Blue / Black / Red theme to Candidate Info Box & Name
+    infoBox.style.setProperty('background-color', pal.bg, 'important');
+    infoBox.style.setProperty('border', `1.5px solid ${pal.pillBorder}`, 'important');
+    infoBox.style.setProperty('border-left', `5px solid ${pal.border}`, 'important');
+    forceAdminTextColorOnTree(infoBox, pal.text, '.ama-search-alert');
 
     const alertTxt = buildNameAlertText(sInfo);
-    if (!alertTxt) return;
-
-    const banner = document.createElement('div');
-    banner.className = 'ama-search-alert';
-    banner.innerHTML = `
-      <span>${esc(alertTxt)}</span>
-      <span style="font-size:11px;opacity:0.95;">
-        ${isSports
-          ? `Sports: ${sInfo.sportsCnt}/${sInfo.lim.maxSports} (Min ${sInfo.lim.minSports})`
-          : `Stage: ${sInfo.stageCnt}/${sInfo.lim.maxStage} (Min ${sInfo.lim.minStage}) • Non-Stage: ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage} (Min ${sInfo.lim.minNonStage})`
-        }
-      </span>
-    `;
-    infoBox.appendChild(banner);
+    if (alertTxt) {
+      const banner = document.createElement('div');
+      banner.className = 'ama-search-alert';
+      banner.innerHTML = `
+        <span>${esc(alertTxt)}</span>
+        <span style="font-size:11px;opacity:0.95;">
+          ${isSports
+            ? `Sports: ${sInfo.sportsCnt}/${sInfo.lim.maxSports} (Min ${sInfo.lim.minSports})`
+            : `Stage: ${sInfo.stageCnt}/${sInfo.lim.maxStage} (Min ${sInfo.lim.minStage}) • Non-Stage: ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage} (Min ${sInfo.lim.minNonStage})`
+          }
+        </span>
+      `;
+      infoBox.appendChild(banner);
+    }
   }
 
   function applyAllAdminEnhancements() {
@@ -720,12 +833,17 @@
     try {
       const statusSec = document.getElementById('section-participants-status');
       if (statusSec && statusSec.offsetParent !== null) {
-        enhanceAdminStudentTable(statusSec, 'statusTable');
+        enhanceAdminStudentTable(statusSec, 'statusTable', false);
       }
 
       const compHost = document.getElementById('amComplianceHost');
       if (compHost && compHost.offsetParent !== null) {
-        enhanceAdminStudentTable(compHost, 'compTable');
+        enhanceAdminStudentTable(compHost, 'compTable', false);
+      }
+
+      const dirStudio = document.getElementById('phParticipantsStudio');
+      if (dirStudio && dirStudio.offsetParent !== null) {
+        enhanceAdminStudentTable(dirStudio, 'dirTable', true);
       }
 
       enhanceAdminSearchCandidateCard();

@@ -1,12 +1,13 @@
-// team-reg-sync-bridge.js - Universal Secure RPC Read Bridge & Live UI Reconciler for Team Portal
-// Features:
-// 1) Specific Per-Item Minimum Shortfall Alerts (Stage vs Non-Stage vs Sports):
-//    - Shows exact alert badge right next to the student's name (e.g. "⚠️ Non-Stage Min Not Met (1/2 • Need 1)")
-//    - Highlights ONLY the missing item pill in sharp Red ("⚠️ 1/5 • Min 2") while showing the met item in Blue/OK ("✓ 3/5")
-//    - Works across Team Participants, Program Registration Live Student Cards, Search & Student Detail Popup
-//    - Adds clickable quick-filters: All | Below Min | Stage Min Short | NS Min Short | Min Met | Limit Full
-// 2) Keeps 3-Color Full-Row Coding (Blue = Min Reached, Black = Limit Full, Red = Below Min) & Dashboard Live Sync
-// 3) Keeps public.registrations locked under RLS by reading exclusively through verified Supabase RPC!
+// team-reg-sync-bridge.js - Universal Secure RPC Read Bridge & Unified 3-Color Status Engine for Team Portal
+// Unified 3-Color Coloring (including Student Name + Underline + ALL Details) across:
+//  1) Team Participants table rows & Student Detail Popup
+//  2) Program Registration -> Right-side Live Student Cards + Left-side Filled Slot Cards
+//  3) Search -> Candidate Cards
+//  4) My Dashboard -> Live Top KPI Cards + Category-wise Summary
+// Color Rules:
+//  - BLUE  = Minimum programs reached (not yet at max limit)
+//  - BLACK = Max limit reached (Limit Full)
+//  - RED   = Below minimum / not registered (with specific Stage vs Non-Stage shortfall alerts!)
 (function () {
   const path = window.location.pathname.toLowerCase();
   if (!path.includes('team') || path.includes('admin')) return;
@@ -114,37 +115,65 @@
     });
   }
 
-  function stylePill(el, tone) {
+  function getTierPalette(tier, isDark) {
+    if (tier === 'black') {
+      return isDark
+        ? { text: '#f1f5f9', bg: 'rgba(15, 23, 42, 0.92)', border: '#cbd5e1', pillBg: '#020617', pillBorder: '#64748b' }
+        : { text: '#000000', bg: '#f1f5f9', border: '#000000', pillBg: '#e2e8f0', pillBorder: '#475569' };
+    }
+    if (tier === 'blue') {
+      return isDark
+        ? { text: '#93c5fd', bg: 'rgba(37, 99, 235, 0.16)', border: '#60a5fa', pillBg: 'rgba(37, 99, 235, 0.28)', pillBorder: '#60a5fa' }
+        : { text: '#1d4ed8', bg: '#eff6ff', border: '#2563eb', pillBg: '#dbeafe', pillBorder: '#93c5fd' };
+    }
+    return isDark
+      ? { text: '#fca5a5', bg: 'rgba(220, 38, 38, 0.16)', border: '#ef4444', pillBg: 'rgba(220, 38, 38, 0.28)', pillBorder: '#f87171' }
+      : { text: '#b91c1c', bg: '#fef2f2', border: '#dc2626', pillBg: '#fee2e2', pillBorder: '#fca5a5' };
+  }
+
+  // Directly overrides any inline !important colors (such as red student names) inside a container!
+  function forceTextColorOnTree(rootEl, colorHex, skipSelector) {
+    if (!rootEl) return;
+    const nodes = [rootEl, ...Array.from(rootEl.querySelectorAll('*'))];
+    nodes.forEach(el => {
+      if (skipSelector && (el.matches(skipSelector) || el.closest(skipSelector))) return;
+      if (el.tagName === 'IMG' || el.tagName === 'SVG' || el.tagName === 'PATH' || el.tagName === 'INPUT') return;
+      el.style.setProperty('color', colorHex, 'important');
+      el.style.setProperty('-webkit-text-fill-color', colorHex, 'important');
+      el.style.setProperty('text-decoration-color', colorHex, 'important');
+      const bbc = el.style.borderBottomColor;
+      if (bbc) el.style.setProperty('border-bottom-color', colorHex, 'important');
+    });
+  }
+
+  function stylePill(el, tone, isDark = false) {
     if (!el) return;
     if (tone === 'blue') {
-      el.style.setProperty('background-color', '#dbeafe', 'important');
-      el.style.setProperty('color', '#1d4ed8', 'important');
-      el.style.setProperty('-webkit-text-fill-color', '#1d4ed8', 'important');
-      el.style.setProperty('border-color', '#93c5fd', 'important');
+      const p = getTierPalette('blue', isDark);
+      el.style.setProperty('background-color', p.pillBg, 'important');
+      el.style.setProperty('color', p.text, 'important');
+      el.style.setProperty('-webkit-text-fill-color', p.text, 'important');
+      el.style.setProperty('border-color', p.pillBorder, 'important');
     } else if (tone === 'black') {
-      el.style.setProperty('background-color', '#e2e8f0', 'important');
-      el.style.setProperty('color', '#000000', 'important');
-      el.style.setProperty('-webkit-text-fill-color', '#000000', 'important');
-      el.style.setProperty('border-color', '#475569', 'important');
+      const p = getTierPalette('black', isDark);
+      el.style.setProperty('background-color', p.pillBg, 'important');
+      el.style.setProperty('color', p.text, 'important');
+      el.style.setProperty('-webkit-text-fill-color', p.text, 'important');
+      el.style.setProperty('border-color', p.pillBorder, 'important');
     } else if (tone === 'ok') {
       el.style.setProperty('background-color', '#dcfce7', 'important');
       el.style.setProperty('color', '#166534', 'important');
       el.style.setProperty('-webkit-text-fill-color', '#166534', 'important');
       el.style.setProperty('border-color', '#86efac', 'important');
-    } else if (tone === 'max') {
-      el.style.setProperty('background-color', '#fef3c7', 'important');
-      el.style.setProperty('color', '#92400e', 'important');
-      el.style.setProperty('-webkit-text-fill-color', '#92400e', 'important');
-      el.style.setProperty('border-color', '#f59e0b', 'important');
     } else {
-      el.style.setProperty('background-color', '#fee2e2', 'important');
-      el.style.setProperty('color', '#b91c1c', 'important');
-      el.style.setProperty('-webkit-text-fill-color', '#b91c1c', 'important');
-      el.style.setProperty('border-color', '#fecaca', 'important');
+      const p = getTierPalette('red', isDark);
+      el.style.setProperty('background-color', p.pillBg, 'important');
+      el.style.setProperty('color', p.text, 'important');
+      el.style.setProperty('-webkit-text-fill-color', p.text, 'important');
+      el.style.setProperty('border-color', p.pillBorder, 'important');
     }
   }
 
-  // Exact per-item minimum shortfall summary helpers
   function buildNameShortfallBadgeText(sInfo) {
     if (!sInfo || !sInfo.incomplete) return '';
     if (isSports) {
@@ -187,7 +216,7 @@
   }
 
   // =========================================================
-  // 0. 3-COLOR ROW + SPECIFIC ITEM SHORTFALL ALERT STYLES
+  // 0. UNIFIED 3-COLOR STYLES (ROWS, STUDENT CARDS, SLOTS & SEARCH CARDS)
   // =========================================================
   function injectBridgeStyles() {
     let style = document.getElementById('trsbColorStyles');
@@ -248,7 +277,6 @@
           line-height: 1.35;
         }
 
-        /* Compact Shortfall Alert Line inside Program Registration right-side cards */
         .trsb-tpr-short-bar {
           margin: 0 0 7px;
           padding: 4px 8px;
@@ -266,7 +294,7 @@
           border-color: #ef4444;
         }
 
-        /* 1) BLUE ROW — Minimum Reached (not at full limit yet) */
+        /* 1) BLUE ROW — Minimum Reached */
         html body tr.trsb-row-blue,
         html body tr.trsb-row-blue td {
           background-color: #eff6ff !important;
@@ -275,19 +303,19 @@
         }
         html body tr.trsb-row-blue td:first-child {
           border-left: 4px solid #2563eb !important;
-          color: #1e40af !important;
-          -webkit-text-fill-color: #1e40af !important;
         }
         html body tr.trsb-row-blue td *,
         html body tr.trsb-row-blue td a,
-        html body tr.trsb-row-blue td button {
+        html body tr.trsb-row-blue td button,
+        html body tr.trsb-row-blue td button[type="button"] {
           color: #1d4ed8 !important;
           -webkit-text-fill-color: #1d4ed8 !important;
+          text-decoration-color: #1d4ed8 !important;
         }
         html body tr.trsb-row-blue .trsb-pill {
           background-color: #dbeafe !important;
-          color: #1e40af !important;
-          -webkit-text-fill-color: #1e40af !important;
+          color: #1d4ed8 !important;
+          -webkit-text-fill-color: #1d4ed8 !important;
           border: 1px solid #93c5fd !important;
         }
 
@@ -300,14 +328,14 @@
         }
         html body tr.trsb-row-black td:first-child {
           border-left: 4px solid #000000 !important;
-          color: #000000 !important;
-          -webkit-text-fill-color: #000000 !important;
         }
         html body tr.trsb-row-black td *,
         html body tr.trsb-row-black td a,
-        html body tr.trsb-row-black td button {
+        html body tr.trsb-row-black td button,
+        html body tr.trsb-row-black td button[type="button"] {
           color: #000000 !important;
           -webkit-text-fill-color: #000000 !important;
+          text-decoration-color: #000000 !important;
         }
         html body tr.trsb-row-black .trsb-pill {
           background-color: #e2e8f0 !important;
@@ -325,14 +353,14 @@
         }
         html body tr.trsb-row-red td:first-child {
           border-left: 4px solid #dc2626 !important;
-          color: #b91c1c !important;
-          -webkit-text-fill-color: #b91c1c !important;
         }
         html body tr.trsb-row-red td *:not(.trsb-name-alert):not(.trsb-pill-met):not(.trsb-pill-short),
         html body tr.trsb-row-red td a,
-        html body tr.trsb-row-red td button {
+        html body tr.trsb-row-red td button,
+        html body tr.trsb-row-red td button[type="button"] {
           color: #b91c1c !important;
           -webkit-text-fill-color: #b91c1c !important;
+          text-decoration-color: #b91c1c !important;
         }
         html body tr.trsb-row-red .trsb-pill {
           background-color: #fee2e2 !important;
@@ -341,9 +369,7 @@
           border: 1px solid #fca5a5 !important;
         }
 
-        /* SPECIFIC PER-ITEM OVERRIDES INSIDE RED ROW:
-           - Met item (e.g. Stage 3/5 when min 2 is met) shows CLEAR BLUE/OK
-           - Shortfall item (e.g. Non-Stage 1/5 when min 2 is NOT met) shows SHARP CRIMSON WARNING */
+        /* Specific Per-Item Overrides inside Red Row */
         html body tr.trsb-row-red td .trsb-pill-met {
           background-color: #dbeafe !important;
           color: #1d4ed8 !important;
@@ -365,16 +391,32 @@
           -webkit-text-fill-color: #ffffff !important;
         }
 
+        /* UNIFIED 3-COLOR STUDENT CARDS (Program Registration & Search) */
+        html body .trsb-card-blue {
+          background-color: #eff6ff !important;
+          border-color: #93c5fd !important;
+          border-left: 5px solid #2563eb !important;
+          color: #1d4ed8 !important;
+        }
+        html body .trsb-card-black {
+          background-color: #f1f5f9 !important;
+          border-color: #64748b !important;
+          border-left: 5px solid #000000 !important;
+          color: #000000 !important;
+        }
+        html body .trsb-card-red {
+          background-color: #fef2f2 !important;
+          border-color: #fca5a5 !important;
+          border-left: 5px solid #dc2626 !important;
+          color: #b91c1c !important;
+        }
+
         /* Dark Mode Readable Variants */
         html body.fest-dark tr.trsb-row-blue,
-        html body.fest-dark tr.trsb-row-blue td {
+        html body.fest-dark tr.trsb-row-blue td,
+        html body.fest-dark .trsb-card-blue {
           background-color: rgba(37, 99, 235, 0.16) !important;
-          color: #93c5fd !important;
-          -webkit-text-fill-color: #93c5fd !important;
-        }
-        html body.fest-dark tr.trsb-row-blue td *,
-        html body.fest-dark tr.trsb-row-blue td a,
-        html body.fest-dark tr.trsb-row-blue td button {
+          border-color: #60a5fa !important;
           color: #93c5fd !important;
           -webkit-text-fill-color: #93c5fd !important;
         }
@@ -386,19 +428,15 @@
         }
 
         html body.fest-dark tr.trsb-row-black,
-        html body.fest-dark tr.trsb-row-black td {
+        html body.fest-dark tr.trsb-row-black td,
+        html body.fest-dark .trsb-card-black {
           background-color: rgba(15, 23, 42, 0.92) !important;
-          color: #e2e8f0 !important;
-          -webkit-text-fill-color: #e2e8f0 !important;
+          border-color: #94a3b8 !important;
+          color: #f1f5f9 !important;
+          -webkit-text-fill-color: #f1f5f9 !important;
         }
         html body.fest-dark tr.trsb-row-black td:first-child {
           border-left: 4px solid #cbd5e1 !important;
-        }
-        html body.fest-dark tr.trsb-row-black td *,
-        html body.fest-dark tr.trsb-row-black td a,
-        html body.fest-dark tr.trsb-row-black td button {
-          color: #e2e8f0 !important;
-          -webkit-text-fill-color: #e2e8f0 !important;
         }
         html body.fest-dark tr.trsb-row-black .trsb-pill {
           background-color: #020617 !important;
@@ -408,14 +446,10 @@
         }
 
         html body.fest-dark tr.trsb-row-red,
-        html body.fest-dark tr.trsb-row-red td {
+        html body.fest-dark tr.trsb-row-red td,
+        html body.fest-dark .trsb-card-red {
           background-color: rgba(220, 38, 38, 0.16) !important;
-          color: #fca5a5 !important;
-          -webkit-text-fill-color: #fca5a5 !important;
-        }
-        html body.fest-dark tr.trsb-row-red td *:not(.trsb-name-alert):not(.trsb-pill-met):not(.trsb-pill-short),
-        html body.fest-dark tr.trsb-row-red td a,
-        html body.fest-dark tr.trsb-row-red td button {
+          border-color: #f87171 !important;
           color: #fca5a5 !important;
           -webkit-text-fill-color: #fca5a5 !important;
         }
@@ -1013,6 +1047,7 @@
   }
 
   function reconcileDashboardView(stats) {
+    const isDark = document.body.classList.contains('fest-dark');
     const allLeaves = Array.from(document.querySelectorAll('div, span, p, h2, h3, h4')).filter(el =>
       el.offsetParent !== null &&
       el.children.length === 0 &&
@@ -1045,8 +1080,8 @@
           const desired = String(stats.totalIncomplete);
           if (hit.numEl.textContent.trim() !== desired) hit.numEl.textContent = desired;
           if (stats.totalIncomplete === 0) {
-            hit.numEl.style.setProperty('color', '#16a34a', 'important');
-            hit.card.style.setProperty('border-color', '#86efac', 'important');
+            hit.numEl.style.setProperty('color', '#1d4ed8', 'important');
+            hit.card.style.setProperty('border-color', '#93c5fd', 'important');
           } else {
             hit.numEl.style.setProperty('color', '#dc2626', 'important');
           }
@@ -1089,14 +1124,14 @@
           const pill = cell.querySelector('span, div') || cell;
           const desiredInc = String(cStat.incomplete);
           if (pill.textContent.trim() !== desiredInc) pill.textContent = desiredInc;
-          stylePill(pill, cStat.incomplete === 0 ? 'ok' : 'err');
+          stylePill(pill, cStat.incomplete === 0 ? 'blue' : 'err', isDark);
         }
       });
     });
   }
 
   // =========================================================
-  // 5B. RECONCILE "Team Participants" — 3-COLOR CODING + PER-ITEM SHORTFALL ALERTS
+  // 5B. RECONCILE "Team Participants" — FULL 3-COLOR ROW (INCLUDING STUDENT NAME!)
   // =========================================================
   function matchesQuickFilter(sInfo, f) {
     if (f === 'all') return true;
@@ -1128,7 +1163,6 @@
     }
     if (!panel) return;
 
-    // 1) Update "(XX incomplete)" in subtitle
     const subEls = Array.from(panel.querySelectorAll('p, div, span')).filter(el =>
       el.offsetParent !== null &&
       !el.closest('table') &&
@@ -1146,7 +1180,6 @@
       }
     });
 
-    // 2) Clickable Color Legend + Specific Stage / Non-Stage Shortfall Filter Bar
     let legend = panel.querySelector('.trsb-legend-bar');
     if (!legend && subEls[0]) {
       legend = document.createElement('div');
@@ -1177,7 +1210,6 @@
       }
     }
 
-    // 3) Reconcile every student row
     const tbl = panel.querySelector('table');
     if (!tbl) return;
 
@@ -1219,44 +1251,22 @@
         tr.style.removeProperty('display');
       }
 
-      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.groupCnt}_${sInfo.totalEntries}_${sInfo.colorTier}_${sInfo.stageShort}_${sInfo.nsShort}_${isDark}`;
+      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.groupCnt}_${sInfo.totalEntries}_${sInfo.colorTier}_${sInfo.stageShort}_${sInfo.nsShort}_${isDark}_v2`;
       if (tr.dataset.trsbTpSig === sig) return;
       tr.dataset.trsbTpSig = sig;
 
-      tr.classList.remove('trsb-row-blue', 'trsb-row-black', 'trsb-row-red');
-      tr.style.removeProperty('background-color');
-      tr.style.removeProperty('border-left-color');
-      tds[0].style.removeProperty('border-left-color');
-      tds[0].style.removeProperty('color');
+      const pal = getTierPalette(sInfo.colorTier, isDark);
 
-      const rowCls =
+      tr.classList.remove('trsb-row-blue', 'trsb-row-black', 'trsb-row-red');
+      tr.classList.add(
         sInfo.colorTier === 'black'
           ? 'trsb-row-black'
-          : (sInfo.colorTier === 'blue' ? 'trsb-row-blue' : 'trsb-row-red');
-      tr.classList.add(rowCls);
+          : (sInfo.colorTier === 'blue' ? 'trsb-row-blue' : 'trsb-row-red')
+      );
 
-      // Name column: show specific per-item minimum shortfall alert RIGHT NEXT TO THE STUDENT'S NAME!
+      // Update Name column text & add shortfall badge if incomplete
       const nameTd = tds[nameCol];
       nameTd.querySelector('.trsb-name-alert')?.remove();
-
-      const alertTxt = buildNameShortfallBadgeText(sInfo);
-      if (alertTxt) {
-        const nameAnchor =
-          nameTd.querySelector('a, button, span[onclick], strong') ||
-          Array.from(nameTd.querySelectorAll('div, span')).find(el =>
-            el.children.length === 0 &&
-            (el.textContent || '').trim().length > 0 &&
-            !/programs?\s+registered/i.test(el.textContent || '')
-          );
-        const badge = document.createElement('span');
-        badge.className = 'trsb-name-alert';
-        badge.textContent = alertTxt;
-        if (nameAnchor && nameAnchor.parentElement) {
-          nameAnchor.insertAdjacentElement('afterend', badge);
-        } else {
-          nameTd.appendChild(badge);
-        }
-      }
 
       const subLeaf = Array.from(nameTd.querySelectorAll('div, span, small, p')).find(el =>
         el.children.length === 0 && /\d+\s+(Arts|Sports)\s+programs?\s+registered/i.test(el.textContent || '')
@@ -1275,7 +1285,7 @@
         el.classList.add('trsb-pill');
       };
 
-      // STAGE column: specifically mark short vs met!
+      // STAGE column
       if (stageCol >= 0 && tds[stageCol]) {
         const pill = tds[stageCol].querySelector('span, div') || tds[stageCol];
         resetPill(pill);
@@ -1290,7 +1300,7 @@
         }
       }
 
-      // NON-STAGE column: specifically mark short vs met!
+      // NON-STAGE column
       if (nsCol >= 0 && tds[nsCol]) {
         const pill = tds[nsCol].querySelector('span, div') || tds[nsCol];
         resetPill(pill);
@@ -1344,29 +1354,78 @@
           pill.classList.add('trsb-pill-short');
         }
       }
+
+      // FORCE inline !important text color across ALL cells (fixes stubborn inline red Student Name like NASEEF!)
+      tds.forEach(td => {
+        forceTextColorOnTree(td, pal.text, '.trsb-name-alert, .trsb-pill-met, .trsb-pill-short');
+      });
+
+      // Now attach the crisp crimson shortfall badge next to Student Name (after forcing tree color)
+      const alertTxt = buildNameShortfallBadgeText(sInfo);
+      if (alertTxt) {
+        const nameAnchor =
+          nameTd.querySelector('a, button, span[onclick], strong') ||
+          Array.from(nameTd.querySelectorAll('div, span')).find(el =>
+            el.children.length === 0 &&
+            (el.textContent || '').trim().length > 0 &&
+            !/programs?\s+registered/i.test(el.textContent || '')
+          );
+        const badge = document.createElement('span');
+        badge.className = 'trsb-name-alert';
+        badge.textContent = alertTxt;
+        if (nameAnchor && nameAnchor.parentElement) {
+          nameAnchor.insertAdjacentElement('afterend', badge);
+        } else {
+          nameTd.appendChild(badge);
+        }
+      }
     });
   }
 
   // =========================================================
-  // 5C. ENHANCE "Program Registration" RIGHT-SIDE STUDENT CARDS (#tprStudioRoot)
+  // 5C. UNIFIED 3-COLOR STYLING IN "Program Registration" (#tprStudioRoot)
+  //     (Right-Side Live Student Cards + Left-Side Filled Slot Cards)
   // =========================================================
   function reconcileProgramRegCards(stats) {
     const tprRoot = document.getElementById('tprStudioRoot');
     if (!tprRoot || tprRoot.offsetParent === null) return;
+    const isDark = document.body.classList.contains('fest-dark');
 
+    // 1) Right-side Individual Counts Student Cards
     tprRoot.querySelectorAll('.tpr-stu-card[data-tpr-stu-card]').forEach(card => {
       const pid = String(card.dataset.tprStuCard || '');
       const sInfo = stats.stuStatsById[pid];
       if (!sInfo) return;
 
-      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.stageShort}_${sInfo.nsShort}_${sInfo.incomplete}`;
+      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.colorTier}_${sInfo.stageShort}_${sInfo.nsShort}_${isDark}_v2`;
       if (card.dataset.trsbTprSig === sig) return;
       card.dataset.trsbTprSig = sig;
+
+      const pal = getTierPalette(sInfo.colorTier, isDark);
+      card.classList.remove('ok', 'maxed', 'trsb-card-blue', 'trsb-card-black', 'trsb-card-red');
+      card.classList.add(
+        sInfo.colorTier === 'black' ? 'trsb-card-black' : (sInfo.colorTier === 'blue' ? 'trsb-card-blue' : 'trsb-card-red')
+      );
+
+      // Color student Adm No, Name, Initials & Category badge to match Blue / Black / Red
+      const topEl = card.querySelector('.tpr-stu-top');
+      if (topEl) {
+        forceTextColorOnTree(topEl, pal.text, '');
+        const avInit = topEl.querySelector('.tpr-avatar-init');
+        if (avInit) {
+          avInit.style.setProperty('background-color', pal.pillBg, 'important');
+          avInit.style.setProperty('border', `1px solid ${pal.pillBorder}`, 'important');
+        }
+        const catBadge = topEl.querySelector('.tpr-badge');
+        if (catBadge) {
+          catBadge.style.setProperty('background-color', pal.pillBg, 'important');
+          catBadge.style.setProperty('border', `1px solid ${pal.pillBorder}`, 'important');
+        }
+      }
 
       card.querySelector('.trsb-tpr-short-bar')?.remove();
       const alertTxt = buildNameShortfallBadgeText(sInfo);
       if (alertTxt) {
-        const topEl = card.querySelector('.tpr-stu-top');
         const bar = document.createElement('div');
         bar.className = 'trsb-tpr-short-bar';
         bar.textContent = alertTxt;
@@ -1374,55 +1433,88 @@
         else card.insertBefore(bar, card.firstChild);
       }
 
-      // Specifically mark which pill is short vs met inside the card
+      // Style pills consistently (Blue / Black / Red + sharp crimson on missing item)
       card.querySelectorAll('.tpr-cnt-pill').forEach(pill => {
         const t = (pill.textContent || '').trim();
+        if (/Grp:/i.test(t)) {
+          stylePill(pill, sInfo.colorTier, isDark);
+          return;
+        }
         if (!isSports && /Stg:\s*\d+\/\d+/i.test(t)) {
           if (sInfo.stageShort) {
             pill.textContent = `⚠️ Stg: ${sInfo.stageCnt}/${sInfo.lim.maxStage} (Min ${sInfo.lim.minStage})`;
             pill.style.setProperty('background-color', '#dc2626', 'important');
             pill.style.setProperty('color', '#ffffff', 'important');
+            pill.style.setProperty('-webkit-text-fill-color', '#ffffff', 'important');
             pill.style.setProperty('border-color', '#991b1b', 'important');
-          } else if (sInfo.stageMet) {
+          } else {
             pill.textContent = `✓ Stg: ${sInfo.stageCnt}/${sInfo.lim.maxStage}`;
-            pill.style.setProperty('background-color', '#dbeafe', 'important');
-            pill.style.setProperty('color', '#1d4ed8', 'important');
-            pill.style.setProperty('border-color', '#60a5fa', 'important');
+            stylePill(pill, sInfo.colorTier === 'black' ? 'black' : 'blue', isDark);
           }
         } else if (!isSports && /NS:\s*\d+\/\d+/i.test(t)) {
           if (sInfo.nsShort) {
             pill.textContent = `⚠️ NS: ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage} (Min ${sInfo.lim.minNonStage})`;
             pill.style.setProperty('background-color', '#dc2626', 'important');
             pill.style.setProperty('color', '#ffffff', 'important');
+            pill.style.setProperty('-webkit-text-fill-color', '#ffffff', 'important');
             pill.style.setProperty('border-color', '#991b1b', 'important');
-          } else if (sInfo.nsMet) {
+          } else {
             pill.textContent = `✓ NS: ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}`;
-            pill.style.setProperty('background-color', '#dbeafe', 'important');
-            pill.style.setProperty('color', '#1d4ed8', 'important');
-            pill.style.setProperty('border-color', '#60a5fa', 'important');
+            stylePill(pill, sInfo.colorTier === 'black' ? 'black' : 'blue', isDark);
           }
         } else if (isSports && /Sprt:\s*\d+\/\d+/i.test(t)) {
           if (sInfo.sportsShort) {
             pill.textContent = `⚠️ Sprt: ${sInfo.sportsCnt}/${sInfo.lim.maxSports} (Min ${sInfo.lim.minSports})`;
             pill.style.setProperty('background-color', '#dc2626', 'important');
             pill.style.setProperty('color', '#ffffff', 'important');
+            pill.style.setProperty('-webkit-text-fill-color', '#ffffff', 'important');
             pill.style.setProperty('border-color', '#991b1b', 'important');
+          } else {
+            pill.textContent = `✓ Sprt: ${sInfo.sportsCnt}/${sInfo.lim.maxSports}`;
+            stylePill(pill, sInfo.colorTier === 'black' ? 'black' : 'blue', isDark);
           }
+        } else {
+          stylePill(pill, sInfo.colorTier, isDark);
         }
       });
     });
+
+    // 2) Left-side Filled Program Slot Cards (color student Adm No, Name & slot border to match Blue / Black / Red)
+    tprRoot.querySelectorAll('.tpr-slot.filled').forEach(slot => {
+      const m = (slot.textContent || '').match(/#([A-Za-z0-9_-]{1,12})/);
+      if (!m) return;
+      const sInfo = stats.stuStatsByAdm[m[1].trim().toLowerCase()];
+      if (!sInfo) return;
+
+      const sig = `${sInfo.colorTier}_${sInfo.stageCnt}_${sInfo.nonStageCnt}_${isDark}`;
+      if (slot.dataset.trsbSlotSig === sig) return;
+      slot.dataset.trsbSlotSig = sig;
+
+      const pal = getTierPalette(sInfo.colorTier, isDark);
+      slot.style.setProperty('background-color', pal.bg, 'important');
+      slot.style.setProperty('border-color', pal.pillBorder, 'important');
+      slot.style.setProperty('border-left', `4px solid ${pal.border}`, 'important');
+
+      const rowEl = slot.querySelector('.tpr-slot-row');
+      if (rowEl) {
+        forceTextColorOnTree(rowEl, pal.text, 'button');
+        const avInit = rowEl.querySelector('.tpr-avatar-init');
+        if (avInit) {
+          avInit.style.setProperty('background-color', pal.pillBg, 'important');
+          avInit.style.setProperty('border', `1px solid ${pal.pillBorder}`, 'important');
+        }
+      }
+    });
   }
 
-  // Live Student Detail Popup (with explicit shortfall alert banner!)
+  // Live Student Detail Popup
   function openLiveStudentPopup(sInfo) {
     document.getElementById('trsbStuModal')?.remove();
     const p = sInfo.p;
     const photo = getStudentPhoto(p);
     const initials = String(p.name || '?').trim().slice(0, 2).toUpperCase();
     const isDark = document.body.classList.contains('fest-dark');
-
-    const tierBg = sInfo.colorTier === 'black' ? '#e2e8f0' : (sInfo.colorTier === 'blue' ? '#dbeafe' : '#fee2e2');
-    const tierClr = sInfo.colorTier === 'black' ? '#000000' : (sInfo.colorTier === 'blue' ? '#1d4ed8' : '#b91c1c');
+    const pal = getTierPalette(sInfo.colorTier, isDark);
     const alertTxt = buildNameShortfallBadgeText(sInfo);
 
     const wrap = document.createElement('div');
@@ -1441,18 +1533,18 @@
     ].join(';'));
 
     wrap.innerHTML = `
-      <div style="background:${isDark ? '#0f172a' : '#ffffff'};color:${isDark ? '#f8fafc' : '#0f172a'};width:100%;max-width:540px;max-height:90vh;display:flex;flex-direction:column;border-radius:22px;overflow:hidden;box-shadow:0 28px 68px rgba(0,0,0,0.55);border:1px solid ${isDark ? '#334155' : '#e2e8f0'};">
-        <div style="padding:15px 20px;border-bottom:1px solid ${isDark ? '#1e293b' : '#e2e8f0'};display:flex;justify-content:space-between;align-items:center;gap:10px;">
+      <div style="background:${isDark ? '#0f172a' : '#ffffff'};color:${isDark ? '#f8fafc' : '#0f172a'};width:100%;max-width:540px;max-height:90vh;display:flex;flex-direction:column;border-radius:22px;overflow:hidden;box-shadow:0 28px 68px rgba(0,0,0,0.55);border:1.5px solid ${pal.border};">
+        <div style="padding:15px 20px;background:${pal.bg};border-bottom:1px solid ${pal.pillBorder};display:flex;justify-content:space-between;align-items:center;gap:10px;">
           <div style="display:flex;align-items:center;gap:12px;">
             ${photo
-              ? `<img src="${esc(photo)}" style="width:50px;height:50px;border-radius:12px;object-fit:cover;border:1.5px solid ${tierClr};" />`
-              : `<span style="width:50px;height:50px;border-radius:12px;background:${tierBg};color:${tierClr};display:inline-flex;align-items:center;justify-content:center;font-weight:900;font-size:17px;">${esc(initials)}</span>`
+              ? `<img src="${esc(photo)}" style="width:50px;height:50px;border-radius:12px;object-fit:cover;border:2px solid ${pal.border};" />`
+              : `<span style="width:50px;height:50px;border-radius:12px;background:${pal.pillBg};color:${pal.text};border:1px solid ${pal.pillBorder};display:inline-flex;align-items:center;justify-content:center;font-weight:900;font-size:17px;">${esc(initials)}</span>`
             }
             <div>
-              <div style="font-size:11.5px;font-weight:800;color:${isDark ? '#93c5fd' : tierClr};">
+              <div style="font-size:11.5px;font-weight:800;color:${pal.text};">
                 #${esc(getAdmNo(p))} • ${esc(sInfo.cat ? sInfo.cat.name : '—')}${getStudentClass(p) ? ' • ' + esc(getStudentClass(p)) : ''}
               </div>
-              <h3 style="margin:2px 0 0;font-size:18px;font-weight:900;color:${isDark ? '#f8fafc' : tierClr};">${esc(p.name)}</h3>
+              <h3 style="margin:2px 0 0;font-size:18px;font-weight:900;color:${pal.text};">${esc(p.name)}</h3>
             </div>
           </div>
           <button type="button" id="trsbStuX" style="border:none;background:#e2e8f0;color:#0f172a;width:30px;height:30px;border-radius:999px;font-weight:900;cursor:pointer;">✕</button>
@@ -1467,12 +1559,13 @@
 
           <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;">
             ${isSports
-              ? `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.sportsShort ? '#dc2626' : tierBg};color:${sInfo.sportsShort ? '#ffffff' : tierClr};">⚽ Sports: ${sInfo.sportsCnt}/${sInfo.lim.maxSports}${sInfo.sportsShort ? ` (Min ${sInfo.lim.minSports})` : ''}</span>`
-              : `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.stageShort ? '#dc2626' : '#dbeafe'};color:${sInfo.stageShort ? '#ffffff' : '#1d4ed8'};">${sInfo.stageShort ? '⚠️' : '✓'} Stage: ${sInfo.stageCnt}/${sInfo.lim.maxStage}${sInfo.stageShort ? ` (Min ${sInfo.lim.minStage})` : ''}</span>
-                 <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.nsShort ? '#dc2626' : '#dbeafe'};color:${sInfo.nsShort ? '#ffffff' : '#1d4ed8'};">${sInfo.nsShort ? '⚠️' : '✓'} Non-Stage: ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}${sInfo.nsShort ? ` (Min ${sInfo.lim.minNonStage})` : ''}</span>`
+              ? `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.sportsShort ? '#dc2626' : pal.pillBg};color:${sInfo.sportsShort ? '#ffffff' : pal.text};">⚽ Sports: ${sInfo.sportsCnt}/${sInfo.lim.maxSports}${sInfo.sportsShort ? ` (Min ${sInfo.lim.minSports})` : ''}</span>`
+              : `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.stageShort ? '#dc2626' : (sInfo.colorTier === 'black' ? pal.pillBg : '#dbeafe')};color:${sInfo.stageShort ? '#ffffff' : (sInfo.colorTier === 'black' ? pal.text : '#1d4ed8')};">${sInfo.stageShort ? '⚠️' : '✓'} Stage: ${sInfo.stageCnt}/${sInfo.lim.maxStage}${sInfo.stageShort ? ` (Min ${sInfo.lim.minStage})` : ''}</span>
+                 <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.nsShort ? '#dc2626' : (sInfo.colorTier === 'black' ? pal.pillBg : '#dbeafe')};color:${sInfo.nsShort ? '#ffffff' : (sInfo.colorTier === 'black' ? pal.text : '#1d4ed8')};">${sInfo.nsShort ? '⚠️' : '✓'} Non-Stage: ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}${sInfo.nsShort ? ` (Min ${sInfo.lim.minNonStage})` : ''}</span>`
             }
-            <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${tierBg};color:${tierClr};">Ind. Total: ${sInfo.indTotal}</span>
-            ${sInfo.groupCnt > 0 ? `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:#f3e8ff;color:#6b21a8;">👥 Group / Gen: ${sInfo.groupCnt}</span>` : ''}
+            <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${pal.pillBg};color:${pal.text};">Ind. Total: ${sInfo.indTotal}</span>
+            ${sInfo.groupCnt > 0 ? `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${pal.pillBg};color:${pal.text};">👥 Group / Gen: ${sInfo.groupCnt}</span>` : ''}
+            <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${pal.pillBg};color:${pal.text};">${esc(buildStatusRequirementText(sInfo))}</span>
           </div>
 
           <div style="font-size:12.5px;font-weight:900;margin-bottom:9px;">
@@ -1514,7 +1607,7 @@
   }
 
   // =========================================================
-  // 5D. RECONCILE "Search — <TEAM>" CANDIDATE CARDS (WITH PER-ITEM SHORTFALL)
+  // 5D. RECONCILE "Search — <TEAM>" CANDIDATE CARDS (UNIFIED 3-COLOR)
   // =========================================================
   function reconcileSearchView(stats) {
     const searchHeading = Array.from(document.querySelectorAll('h1, h2, h3, div')).find(el =>
@@ -1528,11 +1621,12 @@
 
     const searchBox = searchHeading.closest('section, main') || searchHeading.parentElement?.parentElement;
     if (!searchBox) return;
+    const isDark = document.body.classList.contains('fest-dark');
 
     const candidates = Array.from(searchBox.querySelectorAll('div')).filter(el => {
       if (el.offsetParent === null) return false;
       const t = el.textContent || '';
-      if (t.length < 12 || t.length > 1000) return false;
+      if (t.length < 12 || t.length > 1200) return false;
       const hasAdmBadge = /#[A-Za-z0-9_-]{1,12}/.test(t);
       const hasStatusPill = /(Stage:\s*\d+|Sports:\s*\d+|Incomplete|Complete|Minimum\s+Met|Limit\s+Full|Short)/i.test(t);
       const hasNestedCandidate = Array.from(el.children).some(c =>
@@ -1548,14 +1642,22 @@
       const sInfo = stats.stuStatsByAdm[admKey];
       if (!sInfo) return;
 
-      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.groupCnt}_${sInfo.totalEntries}_${sInfo.colorTier}_${sInfo.stageShort}_${sInfo.nsShort}`;
+      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.groupCnt}_${sInfo.totalEntries}_${sInfo.colorTier}_${sInfo.stageShort}_${sInfo.nsShort}_${isDark}_v2`;
       if (card.dataset.trsbSig === sig) return;
       card.dataset.trsbSig = sig;
 
-      card.style.borderLeftColor =
-        sInfo.colorTier === 'black' ? '#000000' : (sInfo.colorTier === 'blue' ? '#2563eb' : '#dc2626');
+      const pal = getTierPalette(sInfo.colorTier, isDark);
+      card.classList.remove('trsb-card-blue', 'trsb-card-black', 'trsb-card-red');
+      card.classList.add(
+        sInfo.colorTier === 'black' ? 'trsb-card-black' : (sInfo.colorTier === 'blue' ? 'trsb-card-blue' : 'trsb-card-red')
+      );
 
-      const leafEls = Array.from(card.querySelectorAll('span, div')).filter(el => el.children.length === 0);
+      // Force card text (Student Name, Adm No, Category) to Blue / Black / Red
+      forceTextColorOnTree(card, pal.text, '.trsb-search-name-alert, .trsb-search-progs');
+
+      const leafEls = Array.from(card.querySelectorAll('span, div')).filter(el =>
+        el.children.length === 0 && !el.closest('.trsb-search-progs')
+      );
       leafEls.forEach(el => {
         const txt = (el.textContent || '').trim();
         if (!isSports && /Stage:\s*\d+/i.test(txt)) {
@@ -1563,44 +1665,47 @@
             el.textContent = `⚠️ Stage: ${sInfo.stageCnt} (Min ${sInfo.lim.minStage})`;
             el.style.setProperty('background-color', '#dc2626', 'important');
             el.style.setProperty('color', '#ffffff', 'important');
+            el.style.setProperty('-webkit-text-fill-color', '#ffffff', 'important');
           } else {
             el.textContent = `✓ Stage: ${sInfo.stageCnt}`;
-            stylePill(el, 'blue');
+            stylePill(el, sInfo.colorTier === 'black' ? 'black' : 'blue', isDark);
           }
         } else if (!isSports && /\bNS:\s*\d+/i.test(txt)) {
           if (sInfo.nsShort) {
             el.textContent = `⚠️ NS: ${sInfo.nonStageCnt} (Min ${sInfo.lim.minNonStage})`;
             el.style.setProperty('background-color', '#dc2626', 'important');
             el.style.setProperty('color', '#ffffff', 'important');
+            el.style.setProperty('-webkit-text-fill-color', '#ffffff', 'important');
           } else {
             el.textContent = `✓ NS: ${sInfo.nonStageCnt}`;
-            stylePill(el, 'blue');
+            stylePill(el, sInfo.colorTier === 'black' ? 'black' : 'blue', isDark);
           }
         } else if (isSports && /Sports:\s*\d+/i.test(txt)) {
           if (sInfo.sportsShort) {
             el.textContent = `⚠️ Sports: ${sInfo.sportsCnt} (Min ${sInfo.lim.minSports})`;
             el.style.setProperty('background-color', '#dc2626', 'important');
             el.style.setProperty('color', '#ffffff', 'important');
+            el.style.setProperty('-webkit-text-fill-color', '#ffffff', 'important');
           } else {
             el.textContent = `✓ Sports: ${sInfo.sportsCnt}`;
-            stylePill(el, 'blue');
+            stylePill(el, sInfo.colorTier === 'black' ? 'black' : 'blue', isDark);
           }
         } else if (/^(🔴\s*|✅\s*|🔵\s*|⚫\s*)?(Incomplete|Complete|Minimum\s+Met|Limit\s+Full|Stage|Non-Stage)/i.test(txt) && !/Stage:\s*\d+|NS:\s*\d+/i.test(txt)) {
           if (sInfo.colorTier === 'red') {
             el.textContent = buildStatusRequirementText(sInfo);
             el.style.setProperty('background-color', '#dc2626', 'important');
             el.style.setProperty('color', '#ffffff', 'important');
+            el.style.setProperty('-webkit-text-fill-color', '#ffffff', 'important');
           } else if (sInfo.colorTier === 'black') {
             el.textContent = '⚫ Limit Full';
-            stylePill(el, 'black');
+            stylePill(el, 'black', isDark);
           } else {
             el.textContent = '🔵 Minimum Met';
-            stylePill(el, 'blue');
+            stylePill(el, 'blue', isDark);
           }
         }
       });
 
-      // Specific shortfall alert pill right next to the student name in Search card
       card.querySelector('.trsb-search-name-alert')?.remove();
       const alertTxt = buildNameShortfallBadgeText(sInfo);
       if (alertTxt) {
@@ -1609,7 +1714,7 @@
           const alertBar = document.createElement('div');
           alertBar.className = 'trsb-search-name-alert';
           alertBar.textContent = alertTxt;
-          alertBar.style.cssText = 'margin:6px 0 2px;display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:900;background:#dc2626;color:#ffffff;';
+          alertBar.style.cssText = 'margin:6px 0 2px;display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:900;background:#dc2626 !important;color:#ffffff !important;-webkit-text-fill-color:#ffffff !important;';
           headerRow.insertAdjacentElement('afterend', alertBar);
         }
       }
@@ -1621,7 +1726,7 @@
           const gp = document.createElement('span');
           gp.className = 'trsb-grp-pill';
           gp.textContent = `👥 Grp: ${sInfo.groupCnt}`;
-          gp.style.cssText = 'display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:800;background:#f3e8ff;color:#6b21a8;margin-right:4px;';
+          gp.style.cssText = `display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:800;background:${pal.pillBg};color:${pal.text};border:1px solid ${pal.pillBorder};margin-right:4px;`;
           statusEl.parentElement.insertBefore(gp, statusEl);
         }
       }
@@ -1647,7 +1752,7 @@
           const clr = isGrp ? '#6b21a8' : (isNonStageItem(item) ? '#92400e' : '#3730a3');
           const ts = formatRegTs(reg);
           return `
-            <span style="display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:9px;background:${bg};color:${clr};font-size:11.5px;font-weight:800;border:1px solid rgba(15,23,42,0.08);">
+            <span style="display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:9px;background:${bg};color:${clr};-webkit-text-fill-color:${clr};font-size:11.5px;font-weight:800;border:1px solid rgba(15,23,42,0.08);">
               <span>${tag}</span>
               <span>${code}${esc(item.name)}</span>
               ${ts ? `<span style="opacity:0.72;font-size:10px;font-weight:700;">• ${esc(ts)}</span>` : ''}
