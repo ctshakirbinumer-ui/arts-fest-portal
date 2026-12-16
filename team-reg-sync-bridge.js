@@ -1,7 +1,7 @@
 // team-reg-sync-bridge.js - Universal Secure RPC Read Bridge & Live UI Reconciler for Team Portal
-// Guarantees 100% live counts & registered programs across ALL Team Portal screens:
+// Guarantees 100% live counts, registered programs & 3-Color Status Coding across ALL Team Portal screens:
 // 1) My Dashboard -> Top KPI Cards (ARTS/SPORTS REGISTRATIONS, Song/Topic count, INCOMPLETE STUDENTS) + Category-wise Summary
-// 2) Team Participants -> Live Stage / Non-Stage / Total / Grp / Status / Incomplete count + Click-for-Details Popup
+// 2) Team Participants -> Live counts + Full-Row 3-Color Coding (Blue = Minimum Reached, Black = Limit Reached, Red = Below Minimum) + Click-for-Details Popup
 // 3) Search -> Live Candidate Stage / NS / Grp / Complete status + Registered Programs list with timestamps
 // Keeps public.registrations locked under RLS by reading exclusively through verified Supabase RPC!
 (function () {
@@ -113,19 +113,204 @@
 
   function stylePill(el, tone) {
     if (!el) return;
-    if (tone === 'ok') {
+    if (tone === 'blue') {
+      el.style.setProperty('background-color', '#dbeafe', 'important');
+      el.style.setProperty('color', '#1d4ed8', 'important');
+      el.style.setProperty('-webkit-text-fill-color', '#1d4ed8', 'important');
+      el.style.setProperty('border-color', '#93c5fd', 'important');
+    } else if (tone === 'black') {
+      el.style.setProperty('background-color', '#e2e8f0', 'important');
+      el.style.setProperty('color', '#000000', 'important');
+      el.style.setProperty('-webkit-text-fill-color', '#000000', 'important');
+      el.style.setProperty('border-color', '#475569', 'important');
+    } else if (tone === 'ok') {
       el.style.setProperty('background-color', '#dcfce7', 'important');
       el.style.setProperty('color', '#166534', 'important');
+      el.style.setProperty('-webkit-text-fill-color', '#166534', 'important');
       el.style.setProperty('border-color', '#86efac', 'important');
     } else if (tone === 'max') {
       el.style.setProperty('background-color', '#fef3c7', 'important');
       el.style.setProperty('color', '#92400e', 'important');
+      el.style.setProperty('-webkit-text-fill-color', '#92400e', 'important');
       el.style.setProperty('border-color', '#f59e0b', 'important');
     } else {
       el.style.setProperty('background-color', '#fee2e2', 'important');
       el.style.setProperty('color', '#b91c1c', 'important');
+      el.style.setProperty('-webkit-text-fill-color', '#b91c1c', 'important');
       el.style.setProperty('border-color', '#fecaca', 'important');
     }
+  }
+
+  // =========================================================
+  // 0. 3-COLOR ROW STYLES FOR TEAM PARTICIPANTS (BLUE / BLACK / RED)
+  // =========================================================
+  function injectBridgeStyles() {
+    let style = document.getElementById('trsbColorStyles');
+    if (!style) {
+      style = document.createElement('style');
+      style.id = 'trsbColorStyles';
+      style.textContent = `
+        /* Compact Color Legend inside Team Participants */
+        .trsb-legend-bar {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+          align-items: center;
+          margin: 6px 0 10px;
+          font-size: 11.5px;
+          font-weight: 800;
+          font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+        }
+        .trsb-lg-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 3px 10px;
+          border-radius: 999px;
+          white-space: nowrap;
+        }
+        .trsb-lg-red { background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; }
+        .trsb-lg-blue { background: #dbeafe; color: #1d4ed8; border: 1px solid #93c5fd; }
+        .trsb-lg-black { background: #e2e8f0; color: #000000; border: 1px solid #475569; }
+
+        /* 1) BLUE ROW — Minimum Reached (not at full limit yet) */
+        html body tr.trsb-row-blue,
+        html body tr.trsb-row-blue td {
+          background-color: #eff6ff !important;
+          color: #1d4ed8 !important;
+          -webkit-text-fill-color: #1d4ed8 !important;
+        }
+        html body tr.trsb-row-blue td:first-child {
+          border-left: 4px solid #2563eb !important;
+          color: #1e40af !important;
+          -webkit-text-fill-color: #1e40af !important;
+        }
+        html body tr.trsb-row-blue td *,
+        html body tr.trsb-row-blue td a,
+        html body tr.trsb-row-blue td button {
+          color: #1d4ed8 !important;
+          -webkit-text-fill-color: #1d4ed8 !important;
+        }
+        html body tr.trsb-row-blue .trsb-pill {
+          background-color: #dbeafe !important;
+          color: #1e40af !important;
+          -webkit-text-fill-color: #1e40af !important;
+          border: 1px solid #93c5fd !important;
+        }
+
+        /* 2) BLACK ROW — Max Limit Reached */
+        html body tr.trsb-row-black,
+        html body tr.trsb-row-black td {
+          background-color: #f1f5f9 !important;
+          color: #000000 !important;
+          -webkit-text-fill-color: #000000 !important;
+        }
+        html body tr.trsb-row-black td:first-child {
+          border-left: 4px solid #000000 !important;
+          color: #000000 !important;
+          -webkit-text-fill-color: #000000 !important;
+        }
+        html body tr.trsb-row-black td *,
+        html body tr.trsb-row-black td a,
+        html body tr.trsb-row-black td button {
+          color: #000000 !important;
+          -webkit-text-fill-color: #000000 !important;
+        }
+        html body tr.trsb-row-black .trsb-pill {
+          background-color: #e2e8f0 !important;
+          color: #000000 !important;
+          -webkit-text-fill-color: #000000 !important;
+          border: 1px solid #475569 !important;
+        }
+
+        /* 3) RED ROW — Below Minimum / Not Registered */
+        html body tr.trsb-row-red,
+        html body tr.trsb-row-red td {
+          background-color: #fef2f2 !important;
+          color: #b91c1c !important;
+          -webkit-text-fill-color: #b91c1c !important;
+        }
+        html body tr.trsb-row-red td:first-child {
+          border-left: 4px solid #dc2626 !important;
+          color: #b91c1c !important;
+          -webkit-text-fill-color: #b91c1c !important;
+        }
+        html body tr.trsb-row-red td *,
+        html body tr.trsb-row-red td a,
+        html body tr.trsb-row-red td button {
+          color: #b91c1c !important;
+          -webkit-text-fill-color: #b91c1c !important;
+        }
+        html body tr.trsb-row-red .trsb-pill {
+          background-color: #fee2e2 !important;
+          color: #b91c1c !important;
+          -webkit-text-fill-color: #b91c1c !important;
+          border: 1px solid #fca5a5 !important;
+        }
+
+        /* Dark Mode Readable Variants */
+        html body.fest-dark tr.trsb-row-blue,
+        html body.fest-dark tr.trsb-row-blue td {
+          background-color: rgba(37, 99, 235, 0.16) !important;
+          color: #93c5fd !important;
+          -webkit-text-fill-color: #93c5fd !important;
+        }
+        html body.fest-dark tr.trsb-row-blue td *,
+        html body.fest-dark tr.trsb-row-blue td a,
+        html body.fest-dark tr.trsb-row-blue td button {
+          color: #93c5fd !important;
+          -webkit-text-fill-color: #93c5fd !important;
+        }
+        html body.fest-dark tr.trsb-row-blue .trsb-pill {
+          background-color: rgba(37, 99, 235, 0.28) !important;
+          color: #dbeafe !important;
+          -webkit-text-fill-color: #dbeafe !important;
+          border-color: #60a5fa !important;
+        }
+
+        html body.fest-dark tr.trsb-row-black,
+        html body.fest-dark tr.trsb-row-black td {
+          background-color: rgba(15, 23, 42, 0.92) !important;
+          color: #e2e8f0 !important;
+          -webkit-text-fill-color: #e2e8f0 !important;
+        }
+        html body.fest-dark tr.trsb-row-black td:first-child {
+          border-left: 4px solid #cbd5e1 !important;
+        }
+        html body.fest-dark tr.trsb-row-black td *,
+        html body.fest-dark tr.trsb-row-black td a,
+        html body.fest-dark tr.trsb-row-black td button {
+          color: #e2e8f0 !important;
+          -webkit-text-fill-color: #e2e8f0 !important;
+        }
+        html body.fest-dark tr.trsb-row-black .trsb-pill {
+          background-color: #020617 !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+          border-color: #64748b !important;
+        }
+
+        html body.fest-dark tr.trsb-row-red,
+        html body.fest-dark tr.trsb-row-red td {
+          background-color: rgba(220, 38, 38, 0.16) !important;
+          color: #fca5a5 !important;
+          -webkit-text-fill-color: #fca5a5 !important;
+        }
+        html body.fest-dark tr.trsb-row-red td *,
+        html body.fest-dark tr.trsb-row-red td a,
+        html body.fest-dark tr.trsb-row-red td button {
+          color: #fca5a5 !important;
+          -webkit-text-fill-color: #fca5a5 !important;
+        }
+        html body.fest-dark tr.trsb-row-red .trsb-pill {
+          background-color: rgba(220, 38, 38, 0.28) !important;
+          color: #fecaca !important;
+          -webkit-text-fill-color: #fecaca !important;
+          border-color: #f87171 !important;
+        }
+      `;
+    }
+    document.head.appendChild(style);
   }
 
   // =========================================================
@@ -549,6 +734,8 @@
     });
 
     let totalIncomplete = 0;
+    let totalMinMet = 0;
+    let totalLimitReached = 0;
 
     teamParts.forEach(p => {
       const pid = String(p.id);
@@ -585,6 +772,13 @@
       const sportsMaxed = isSports && sportsCnt >= lim.maxSports;
       const totalMaxed = lim.maxTotal > 0 && indTotal >= lim.maxTotal;
 
+      // Full Limit Reached:
+      // - Sports: reached maxSports or maxTotal
+      // - Arts: reached BOTH maxStage & maxNonStage, OR reached maxTotal (if configured)
+      const isLimitReached = isSports
+        ? (sportsMaxed || totalMaxed)
+        : ((stageMaxed && nonStageMaxed) || totalMaxed);
+
       let incomplete = false;
       if (isSports) {
         incomplete = lim.minSports > 0 ? sportsCnt < lim.minSports : sportsCnt === 0;
@@ -594,14 +788,28 @@
           ? (stageCnt < lim.minStage || nonStageCnt < lim.minNonStage)
           : (indTotal === 0);
       }
-      if (incomplete) totalIncomplete++;
+
+      // 3-State Color Tier: 'red' (below min), 'black' (limit full), 'blue' (min met)
+      let colorTier = 'blue';
+      if (incomplete) {
+        colorTier = 'red';
+        totalIncomplete++;
+      } else if (isLimitReached) {
+        colorTier = 'black';
+        totalLimitReached++;
+      } else {
+        colorTier = 'blue';
+        totalMinMet++;
+      }
 
       const info = {
         p, cat, lim, regs, progList,
         stageCnt, nonStageCnt, sportsCnt, groupCnt, indTotal,
         totalEntries: progList.length,
         stageMaxed, nonStageMaxed, sportsMaxed, totalMaxed,
-        incomplete
+        isLimitReached,
+        incomplete,
+        colorTier
       };
       stuStatsById[pid] = info;
       const adm = getAdmNo(p).toLowerCase();
@@ -625,6 +833,8 @@
       totalStudents: teamParts.length,
       totalEntries: myRegs.length,
       totalIncomplete,
+      totalMinMet,
+      totalLimitReached,
       topicRequired,
       topicSubmitted,
       stuStatsById,
@@ -658,7 +868,6 @@
   }
 
   function reconcileDashboardView(stats) {
-    // 1) Top KPI Cards: ARTS/SPORTS REGISTRATIONS + INCOMPLETE STUDENTS
     const allLeaves = Array.from(document.querySelectorAll('div, span, p, h2, h3, h4')).filter(el =>
       el.offsetParent !== null &&
       el.children.length === 0 &&
@@ -670,7 +879,6 @@
       const txt = (el.textContent || '').trim();
       if (!txt || txt.length > 42) return;
 
-      // Card: ARTS REGISTRATIONS / SPORTS REGISTRATIONS
       if (/^(ARTS|SPORTS)\s+REGISTRATIONS$/i.test(txt) || /^(ARTS|SPORTS|TOTAL)\s+ENTRIES$/i.test(txt)) {
         const hit = findKpiCardFromLabel(el);
         if (hit) {
@@ -678,7 +886,6 @@
           if (hit.numEl.textContent.trim() !== desired) {
             hit.numEl.textContent = desired;
           }
-          // Also update "0/0 Song/Topic submitted" sub-line inside this card
           const subEl = Array.from(hit.card.querySelectorAll('div, span, p')).find(s =>
             s.children.length === 0 && /Song\/Topic\s+submitted/i.test(s.textContent || '')
           );
@@ -689,7 +896,6 @@
         }
       }
 
-      // Card: INCOMPLETE STUDENTS
       if (/^INCOMPLETE\s+STUDENTS$/i.test(txt)) {
         const hit = findKpiCardFromLabel(el);
         if (hit) {
@@ -707,7 +913,6 @@
       }
     });
 
-    // 2) Category-wise Summary Table
     const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, div')).filter(el =>
       el.offsetParent !== null &&
       el.children.length <= 3 &&
@@ -754,10 +959,13 @@
   }
 
   // =========================================================
-  // 5B. RECONCILE "Team Participants (Members & Alerts)" — DIRECT LIVE TABLE + POPUP
+  // 5B. RECONCILE "Team Participants" — 3-COLOR FULL-ROW CODING
+  //     BLUE = Minimum Reached | BLACK = Limit Reached | RED = Below Minimum
   // =========================================================
   function buildStatusRequirementText(sInfo) {
-    if (!sInfo.incomplete) return '✅ Complete';
+    if (!sInfo.incomplete) {
+      return sInfo.isLimitReached ? '⚫ Limit Full' : '🔵 Minimum Met';
+    }
     if (isSports) {
       return `🔴 Sports ${sInfo.sportsCnt}/${Math.max(1, sInfo.lim.minSports)}`;
     }
@@ -782,7 +990,8 @@
     );
     if (!tpHeading) return;
 
-    // Locate the enclosing container holding both the subtitle and the table
+    injectBridgeStyles();
+
     let panel = tpHeading.parentElement;
     let steps = 0;
     while (panel && panel !== document.body && !panel.querySelector('table') && steps++ < 6) {
@@ -790,7 +999,7 @@
     }
     if (!panel) return;
 
-    // 1) Update "(68 incomplete)" in the subtitle right below the heading
+    // 1) Update "(XX incomplete)" in the subtitle
     const subEls = Array.from(panel.querySelectorAll('p, div, span')).filter(el =>
       el.offsetParent !== null &&
       !el.closest('table') &&
@@ -798,7 +1007,6 @@
       (el.textContent || '').length < 220
     );
     subEls.forEach(el => {
-      // Update only the deepest text node containing "(XX incomplete)" so colored <span>RED</span> stays intact
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       let node;
       while ((node = walker.nextNode())) {
@@ -809,7 +1017,26 @@
       }
     });
 
-    // 2) Reconcile every student row in the Team Participants table
+    // 2) Add / update compact 3-color legend right below the subtitle
+    let legend = panel.querySelector('.trsb-legend-bar');
+    if (!legend && subEls[0]) {
+      legend = document.createElement('div');
+      legend.className = 'trsb-legend-bar';
+      subEls[0].insertAdjacentElement('afterend', legend);
+    }
+    if (legend) {
+      const lgHtml = `
+        <span class="trsb-lg-pill trsb-lg-red">🔴 Below Minimum (${stats.totalIncomplete})</span>
+        <span class="trsb-lg-pill trsb-lg-blue">🔵 Minimum Reached (${stats.totalMinMet})</span>
+        <span class="trsb-lg-pill trsb-lg-black">⚫ Limit Reached (${stats.totalLimitReached})</span>
+      `;
+      if (legend.dataset.trsbLgSig !== `${stats.totalIncomplete}_${stats.totalMinMet}_${stats.totalLimitReached}`) {
+        legend.dataset.trsbLgSig = `${stats.totalIncomplete}_${stats.totalMinMet}_${stats.totalLimitReached}`;
+        legend.innerHTML = lgHtml;
+      }
+    }
+
+    // 3) Reconcile every student row in the Team Participants table
     const tbl = panel.querySelector('table');
     if (!tbl) return;
 
@@ -826,7 +1053,6 @@
 
     const isDark = document.body.classList.contains('fest-dark');
 
-    // Check active status filter dropdown (if user selected Incomplete / Complete)
     const statusSel = Array.from(panel.querySelectorAll('select')).find(sel =>
       /All\s+Status/i.test(sel.textContent || '')
     );
@@ -844,7 +1070,6 @@
 
       tr.dataset.trsbTpAdm = admKey;
 
-      // Respect Status filter dropdown if user selected "incomplete"
       if (statusFilterVal === 'incomplete' && !sInfo.incomplete) {
         tr.style.setProperty('display', 'none', 'important');
         return;
@@ -852,63 +1077,62 @@
         tr.style.removeProperty('display');
       }
 
-      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.groupCnt}_${sInfo.totalEntries}_${sInfo.incomplete}_${isDark}`;
+      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.groupCnt}_${sInfo.totalEntries}_${sInfo.colorTier}_${isDark}`;
       if (tr.dataset.trsbTpSig === sig) return;
       tr.dataset.trsbTpSig = sig;
 
-      // Row background & left status bar (Green for Complete, Red for Incomplete)
-      if (!sInfo.incomplete) {
-        tr.style.setProperty('background-color', isDark ? 'rgba(22, 163, 74, 0.14)' : '#f0fdf4', 'important');
-        tr.style.setProperty('border-left-color', '#16a34a', 'important');
-        tds[0].style.setProperty('border-left-color', '#16a34a', 'important');
-        tds[0].style.setProperty('color', isDark ? '#86efac' : '#166534', 'important');
-      } else {
-        tr.style.removeProperty('background-color');
-        tr.style.removeProperty('border-left-color');
-        tds[0].style.removeProperty('border-left-color');
-        tds[0].style.removeProperty('color');
-      }
+      // Apply exact 3-color CSS class to the entire row (colors ALL details of the student!)
+      tr.classList.remove('trsb-row-blue', 'trsb-row-black', 'trsb-row-red');
+      tr.style.removeProperty('background-color');
+      tr.style.removeProperty('border-left-color');
+      tds[0].style.removeProperty('border-left-color');
+      tds[0].style.removeProperty('color');
 
-      // Name column: update student name color & "X Arts programs registered" subtitle
+      const rowCls =
+        sInfo.colorTier === 'black'
+          ? 'trsb-row-black'
+          : (sInfo.colorTier === 'blue' ? 'trsb-row-blue' : 'trsb-row-red');
+      tr.classList.add(rowCls);
+
+      // Name column: update "X Arts programs registered" subtitle
       const nameTd = tds[nameCol];
-      const nameLink = nameTd.querySelector('a, button, span[onclick], [style*="underline"], strong, div:first-child');
-      if (nameLink && !sInfo.incomplete) {
-        nameLink.style.setProperty('color', isDark ? '#86efac' : '#15803d', 'important');
-      }
-
       const subLeaf = Array.from(nameTd.querySelectorAll('div, span, small, p')).find(el =>
         el.children.length === 0 && /\d+\s+(Arts|Sports)\s+programs?\s+registered/i.test(el.textContent || '')
       );
       if (subLeaf) {
-        const progTxt = `${sInfo.totalEntries} ${activeWing} program${sInfo.totalEntries === 1 ? '' : 's'} registered${sInfo.groupCnt > 0 ? ` (${sInfo.indTotal} Ind + ${sInfo.groupCnt} Grp)` : ''}`;
-        subLeaf.textContent = progTxt;
-        if (!sInfo.incomplete) {
-          subLeaf.style.setProperty('color', isDark ? '#a7f3d0' : '#166534', 'important');
-        }
+        subLeaf.textContent = `${sInfo.totalEntries} ${activeWing} program${sInfo.totalEntries === 1 ? '' : 's'} registered${sInfo.groupCnt > 0 ? ` (${sInfo.indTotal} Ind + ${sInfo.groupCnt} Grp)` : ''}`;
       }
+
+      const clearInlineColors = el => {
+        if (!el) return;
+        el.style.removeProperty('background-color');
+        el.style.removeProperty('color');
+        el.style.removeProperty('-webkit-text-fill-color');
+        el.style.removeProperty('border-color');
+      };
 
       // Stage column
       if (stageCol >= 0 && tds[stageCol]) {
         const pill = tds[stageCol].querySelector('span, div') || tds[stageCol];
         pill.textContent = `${sInfo.stageCnt}/${sInfo.lim.maxStage}`;
-        const tone = sInfo.stageMaxed ? 'max' : (sInfo.stageCnt > 0 && sInfo.stageCnt >= sInfo.lim.minStage ? 'ok' : 'err');
-        stylePill(pill, tone);
+        clearInlineColors(pill);
+        pill.classList.add('trsb-pill');
       }
 
       // Non-Stage column
       if (nsCol >= 0 && tds[nsCol]) {
         const pill = tds[nsCol].querySelector('span, div') || tds[nsCol];
         pill.textContent = `${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}`;
-        const tone = sInfo.nonStageMaxed ? 'max' : (sInfo.nonStageCnt > 0 && sInfo.nonStageCnt >= sInfo.lim.minNonStage ? 'ok' : 'err');
-        stylePill(pill, tone);
+        clearInlineColors(pill);
+        pill.classList.add('trsb-pill');
       }
 
       // Sports column
       if (sportsCol >= 0 && tds[sportsCol]) {
         const pill = tds[sportsCol].querySelector('span, div') || tds[sportsCol];
         pill.textContent = `${sInfo.sportsCnt}/${sInfo.lim.maxSports}`;
-        const tone = sInfo.sportsMaxed ? 'max' : (sInfo.sportsCnt > 0 && sInfo.sportsCnt >= sInfo.lim.minSports ? 'ok' : 'err');
-        stylePill(pill, tone);
+        clearInlineColors(pill);
+        pill.classList.add('trsb-pill');
       }
 
       // Total column (Individual total + optional Grp badge)
@@ -917,14 +1141,15 @@
         totCell.querySelector('.trsb-tp-grp')?.remove();
         const pill = totCell.querySelector('span, div') || totCell;
         pill.textContent = String(sInfo.indTotal);
-        stylePill(pill, sInfo.totalMaxed ? 'max' : (sInfo.incomplete ? 'err' : 'ok'));
+        clearInlineColors(pill);
+        pill.classList.add('trsb-pill');
 
         if (sInfo.groupCnt > 0) {
           const gp = document.createElement('span');
-          gp.className = 'trsb-tp-grp';
+          gp.className = 'trsb-tp-grp trsb-pill';
           gp.textContent = `+${sInfo.groupCnt} Grp`;
           gp.title = 'Group / Team / General / Kulliya programs';
-          gp.style.cssText = 'display:inline-block;margin-left:4px;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;background:#f3e8ff;color:#6b21a8;border:1px solid #d8b4fe;white-space:nowrap;';
+          gp.style.cssText = 'display:inline-block;margin-left:4px;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;white-space:nowrap;';
           totCell.appendChild(gp);
         }
       }
@@ -933,7 +1158,8 @@
       if (statusCol >= 0 && tds[statusCol]) {
         const pill = tds[statusCol].querySelector('span, div') || tds[statusCol];
         pill.textContent = buildStatusRequirementText(sInfo);
-        stylePill(pill, sInfo.incomplete ? 'err' : 'ok');
+        clearInlineColors(pill);
+        pill.classList.add('trsb-pill');
       }
     });
   }
@@ -945,6 +1171,9 @@
     const photo = getStudentPhoto(p);
     const initials = String(p.name || '?').trim().slice(0, 2).toUpperCase();
     const isDark = document.body.classList.contains('fest-dark');
+
+    const tierBg = sInfo.colorTier === 'black' ? '#e2e8f0' : (sInfo.colorTier === 'blue' ? '#dbeafe' : '#fee2e2');
+    const tierClr = sInfo.colorTier === 'black' ? '#000000' : (sInfo.colorTier === 'blue' ? '#1d4ed8' : '#b91c1c');
 
     const wrap = document.createElement('div');
     wrap.id = 'trsbStuModal';
@@ -966,14 +1195,14 @@
         <div style="padding:15px 20px;border-bottom:1px solid ${isDark ? '#1e293b' : '#e2e8f0'};display:flex;justify-content:space-between;align-items:center;gap:10px;">
           <div style="display:flex;align-items:center;gap:12px;">
             ${photo
-              ? `<img src="${esc(photo)}" style="width:50px;height:50px;border-radius:12px;object-fit:cover;border:1.5px solid #86efac;" />`
-              : `<span style="width:50px;height:50px;border-radius:12px;background:#e0e7ff;color:#3730a3;display:inline-flex;align-items:center;justify-content:center;font-weight:900;font-size:17px;">${esc(initials)}</span>`
+              ? `<img src="${esc(photo)}" style="width:50px;height:50px;border-radius:12px;object-fit:cover;border:1.5px solid ${tierClr};" />`
+              : `<span style="width:50px;height:50px;border-radius:12px;background:${tierBg};color:${tierClr};display:inline-flex;align-items:center;justify-content:center;font-weight:900;font-size:17px;">${esc(initials)}</span>`
             }
             <div>
-              <div style="font-size:11.5px;font-weight:800;color:#4f46e5;">
+              <div style="font-size:11.5px;font-weight:800;color:${isDark ? '#93c5fd' : tierClr};">
                 #${esc(getAdmNo(p))} • ${esc(sInfo.cat ? sInfo.cat.name : '—')}${getStudentClass(p) ? ' • ' + esc(getStudentClass(p)) : ''}
               </div>
-              <h3 style="margin:2px 0 0;font-size:18px;font-weight:900;">${esc(p.name)}</h3>
+              <h3 style="margin:2px 0 0;font-size:18px;font-weight:900;color:${isDark ? '#f8fafc' : tierClr};">${esc(p.name)}</h3>
             </div>
           </div>
           <button type="button" id="trsbStuX" style="border:none;background:#e2e8f0;color:#0f172a;width:30px;height:30px;border-radius:999px;font-weight:900;cursor:pointer;">✕</button>
@@ -982,13 +1211,13 @@
         <div style="padding:16px 20px;overflow-y:auto;flex:1;">
           <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;">
             ${isSports
-              ? `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.incomplete ? '#fee2e2' : '#dcfce7'};color:${sInfo.incomplete ? '#b91c1c' : '#166534'};">⚽ Sports: ${sInfo.sportsCnt}/${sInfo.lim.maxSports}</span>`
-              : `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.stageMaxed ? '#fef3c7' : (sInfo.stageCnt >= sInfo.lim.minStage && sInfo.stageCnt > 0 ? '#dcfce7' : '#fee2e2')};color:${sInfo.stageMaxed ? '#92400e' : (sInfo.stageCnt >= sInfo.lim.minStage && sInfo.stageCnt > 0 ? '#166534' : '#b91c1c')};">🎭 Stage: ${sInfo.stageCnt}/${sInfo.lim.maxStage}</span>
-                 <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.nonStageMaxed ? '#fef3c7' : (sInfo.nonStageCnt >= sInfo.lim.minNonStage && sInfo.nonStageCnt > 0 ? '#dcfce7' : '#fee2e2')};color:${sInfo.nonStageMaxed ? '#92400e' : (sInfo.nonStageCnt >= sInfo.lim.minNonStage && sInfo.nonStageCnt > 0 ? '#166534' : '#b91c1c')};">✍️ Non-Stage: ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}</span>`
+              ? `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${tierBg};color:${tierClr};">⚽ Sports: ${sInfo.sportsCnt}/${sInfo.lim.maxSports}</span>`
+              : `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${tierBg};color:${tierClr};">🎭 Stage: ${sInfo.stageCnt}/${sInfo.lim.maxStage}</span>
+                 <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${tierBg};color:${tierClr};">✍️ Non-Stage: ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}</span>`
             }
-            <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.incomplete ? '#fee2e2' : '#dcfce7'};color:${sInfo.incomplete ? '#b91c1c' : '#166534'};">Ind. Total: ${sInfo.indTotal}</span>
-            ${sInfo.groupCnt > 0 ? `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:#f3e8ff;color:#6b21a8;">👥 Group / Gen: ${sInfo.groupCnt}</span>` : ''}
-            <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.incomplete ? '#fee2e2' : '#dcfce7'};color:${sInfo.incomplete ? '#b91c1c' : '#166534'};">${esc(buildStatusRequirementText(sInfo))}</span>
+            <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${tierBg};color:${tierClr};">Ind. Total: ${sInfo.indTotal}</span>
+            ${sInfo.groupCnt > 0 ? `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${tierBg};color:${tierClr};">👥 Group / Gen: ${sInfo.groupCnt}</span>` : ''}
+            <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${tierBg};color:${tierClr};">${esc(buildStatusRequirementText(sInfo))}</span>
           </div>
 
           <div style="font-size:12.5px;font-weight:900;margin-bottom:9px;">
@@ -1050,7 +1279,7 @@
       const t = el.textContent || '';
       if (t.length < 12 || t.length > 900) return false;
       const hasAdmBadge = /#[A-Za-z0-9_-]{1,12}/.test(t);
-      const hasStatusPill = /(Stage:\s*\d+|Sports:\s*\d+|Incomplete|Complete|Registered)/i.test(t);
+      const hasStatusPill = /(Stage:\s*\d+|Sports:\s*\d+|Incomplete|Complete|Minimum\s+Met|Limit\s+Full|Registered)/i.test(t);
       const hasNestedCandidate = Array.from(el.children).some(c =>
         /#[A-Za-z0-9_-]{1,12}/.test(c.textContent || '') && /(Stage:\s*\d+|Sports:\s*\d+)/i.test(c.textContent || '')
       );
@@ -1064,11 +1293,12 @@
       const sInfo = stats.stuStatsByAdm[admKey];
       if (!sInfo) return;
 
-      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.groupCnt}_${sInfo.totalEntries}_${sInfo.incomplete}`;
+      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.groupCnt}_${sInfo.totalEntries}_${sInfo.colorTier}`;
       if (card.dataset.trsbSig === sig) return;
       card.dataset.trsbSig = sig;
 
-      card.style.borderLeftColor = sInfo.incomplete ? '#dc2626' : '#16a34a';
+      card.style.borderLeftColor =
+        sInfo.colorTier === 'black' ? '#000000' : (sInfo.colorTier === 'blue' ? '#2563eb' : '#dc2626');
 
       const leafEls = Array.from(card.querySelectorAll('span, div')).filter(el => el.children.length === 0);
       leafEls.forEach(el => {
@@ -1079,20 +1309,23 @@
           el.textContent = `✍️ NS: ${sInfo.nonStageCnt}`;
         } else if (isSports && /Sports:\s*\d+/i.test(txt)) {
           el.textContent = `⚽ Sports: ${sInfo.sportsCnt}`;
-        } else if (/^(🔴\s*|✅\s*)?(Incomplete|Complete)$/i.test(txt)) {
-          if (sInfo.incomplete) {
+        } else if (/^(🔴\s*|✅\s*|🔵\s*|⚫\s*)?(Incomplete|Complete|Minimum\s+Met|Limit\s+Full)$/i.test(txt)) {
+          if (sInfo.colorTier === 'red') {
             el.textContent = '🔴 Incomplete';
             stylePill(el, 'err');
+          } else if (sInfo.colorTier === 'black') {
+            el.textContent = '⚫ Limit Full';
+            stylePill(el, 'black');
           } else {
-            el.textContent = '✅ Complete';
-            stylePill(el, 'ok');
+            el.textContent = '🔵 Minimum Met';
+            stylePill(el, 'blue');
           }
         }
       });
 
       card.querySelector('.trsb-grp-pill')?.remove();
       if (sInfo.groupCnt > 0) {
-        const statusEl = leafEls.find(el => /(Incomplete|Complete)/i.test(el.textContent || ''));
+        const statusEl = leafEls.find(el => /(Incomplete|Complete|Minimum\s+Met|Limit\s+Full)/i.test(el.textContent || ''));
         if (statusEl && statusEl.parentElement) {
           const gp = document.createElement('span');
           gp.className = 'trsb-grp-pill';
@@ -1146,6 +1379,7 @@
   async function runAllViewsReconcile() {
     if (isLoginScreenVisible() || isReconcilingDom) return;
     patchSupabaseClientFetch();
+    injectBridgeStyles();
 
     const teamInfo = await resolveActiveTeamAndPin();
     if (!teamInfo) return;
@@ -1176,15 +1410,14 @@
   // =========================================================
   function boot() {
     patchSupabaseClientFetch();
+    injectBridgeStyles();
     scheduleAllViewsReconcile(350);
     setTimeout(() => { patchSupabaseClientFetch(); runAllViewsReconcile(); }, 1100);
     setTimeout(runAllViewsReconcile, 2400);
 
-    // Intercept clicks on student names inside Team Participants so live registered programs always open!
     document.addEventListener('click', e => {
       const tr = e.target && e.target.closest('tr[data-trsb-tp-adm]');
       if (tr && lastComputedStats) {
-        // Ignore clicks on Edit/Delete/Photo buttons if any
         if (e.target.closest('button') && !/^[A-Za-z\s.'-]{2,}$/.test((e.target.closest('button').textContent || '').trim())) {
           return;
         }
