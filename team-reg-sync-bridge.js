@@ -1,9 +1,9 @@
-// team-reg-sync-bridge.js - Universal Secure RPC Read Bridge & Live Sync for Team Portal
-// Fixes 0-count / "No Arts programs registered yet" across Team Portal:
-// 1) Search (Candidate counts & registered programs list)
-// 2) My Dashboard (Category-wise Summary Entries & Incomplete counts + KPIs)
-// 3) Team Participants / Members & Alerts (Live Stage / Non-Stage / Total / Status sync)
-// Keeps public.registrations 100% locked under RLS by routing reads through verified Supabase RPC!
+// team-reg-sync-bridge.js - Universal Secure RPC Read Bridge & Live UI Reconciler for Team Portal
+// Guarantees 100% live counts & registered programs across ALL Team Portal screens:
+// 1) My Dashboard -> Top KPI Cards (ARTS/SPORTS REGISTRATIONS, Song/Topic count, INCOMPLETE STUDENTS) + Category-wise Summary
+// 2) Team Participants -> Live Stage / Non-Stage / Total / Grp / Status / Incomplete count + Click-for-Details Popup
+// 3) Search -> Live Candidate Stage / NS / Grp / Complete status + Registered Programs list with timestamps
+// Keeps public.registrations locked under RLS by reading exclusively through verified Supabase RPC!
 (function () {
   const path = window.location.pathname.toLowerCase();
   if (!path.includes('team') || path.includes('admin')) return;
@@ -13,6 +13,8 @@
   const activeWing = window.ACTIVE_FEST_WING === 'Sports' ? 'Sports' : 'Arts';
   const isSports = activeWing === 'Sports';
   const origFetch = window.fetch.bind(window);
+  let isReconcilingDom = false;
+  let lastComputedStats = null;
 
   // Capture PIN at Team Login so RPC always authenticates smoothly
   document.addEventListener('input', e => {
@@ -41,6 +43,16 @@
 
   function getAdmNo(p) {
     return String((p && (p.admission_no || p.chest_no)) || '').trim();
+  }
+
+  function getStudentClass(p) {
+    if (!p) return '';
+    return String(p.class_name || p.student_class || p.class || p.std || p.division || '').trim();
+  }
+
+  function getStudentPhoto(p) {
+    if (!p) return '';
+    return String(p.photo_url || p.photo || p.avatar_url || '').trim();
   }
 
   function getItemType(item) {
@@ -95,8 +107,25 @@
     const d = new Date(raw);
     if (Number.isNaN(d.getTime())) return '';
     return d.toLocaleString('en-IN', {
-      day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true
+      day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true
     });
+  }
+
+  function stylePill(el, tone) {
+    if (!el) return;
+    if (tone === 'ok') {
+      el.style.setProperty('background-color', '#dcfce7', 'important');
+      el.style.setProperty('color', '#166534', 'important');
+      el.style.setProperty('border-color', '#86efac', 'important');
+    } else if (tone === 'max') {
+      el.style.setProperty('background-color', '#fef3c7', 'important');
+      el.style.setProperty('color', '#92400e', 'important');
+      el.style.setProperty('border-color', '#f59e0b', 'important');
+    } else {
+      el.style.setProperty('background-color', '#fee2e2', 'important');
+      el.style.setProperty('color', '#b91c1c', 'important');
+      el.style.setProperty('border-color', '#fecaca', 'important');
+    }
   }
 
   // =========================================================
@@ -113,9 +142,8 @@
     catsById: {},
     itemsById: {},
     partsById: {},
-    regByWing: {},       // wing -> { ts, rows, promise }
+    regByWing: {},
     dataVersion: 0,
-    lastParticipantsSyncVersion: -1,
     initialTeamEventDispatched: false
   };
 
@@ -212,7 +240,6 @@
       if (found) return found;
     }
 
-    // Check sessionStorage / localStorage JSON objects
     for (const store of [sessionStorage, localStorage]) {
       try {
         for (let i = 0; i < store.length; i++) {
@@ -235,7 +262,6 @@
       } catch (_) {}
     }
 
-    // DOM text matching fallback
     const bodyText = String((document.body && document.body.innerText) || '');
     const codeMatch = bodyText.match(/Code:\s*([A-Za-z0-9_-]{2,20})/i);
     if (codeMatch && codeMatch[1]) {
@@ -284,7 +310,7 @@
   }
 
   // =========================================================
-  // 2. SECURE RPC REGISTRATIONS FETCHER (WITH SHORT CACHE & DEDUP)
+  // 2. SECURE RPC REGISTRATIONS FETCHER
   // =========================================================
   function normalizeRegRow(r, fallbackWing) {
     const out = Object.assign({}, r);
@@ -328,7 +354,6 @@
         p_wing: w
       };
 
-      // Try all-teams read-only RPC first (covers View Other Teams + own team), then fall back to own-team RPC
       try {
         const res = await rawRpcPost('team_get_all_registrations', params);
         if (Array.isArray(res)) raw = res;
@@ -354,12 +379,11 @@
   }
 
   // =========================================================
-  // 3. POSTGREST QUERY FILTER & EMBEDDED-JOIN ENGINE
+  // 3. POSTGREST QUERY FILTER & FETCH / SUPABASE BRIDGE
   // =========================================================
   function applyPostgrestQuery(rows, params) {
     let out = rows.slice();
 
-    // 1) Column filters: eq., neq., in.(...), is.null, not.is.null
     params.forEach((val, key) => {
       if (['select', 'order', 'limit', 'offset', 'columns', 'apikey'].includes(key)) return;
       const v = String(val || '').trim();
@@ -379,7 +403,6 @@
       }
     });
 
-    // 2) Ordering
     const orderParam = params.get('order');
     if (orderParam) {
       const [col, dir] = orderParam.split('.');
@@ -392,13 +415,11 @@
       });
     }
 
-    // 3) Offset & Limit
     const offset = parseInt(params.get('offset') || '0', 10);
     if (Number.isFinite(offset) && offset > 0) out = out.slice(offset);
     const limit = parseInt(params.get('limit') || '0', 10);
     if (Number.isFinite(limit) && limit > 0) out = out.slice(0, limit);
 
-    // 4) Embedded relation joins if requested in select= (e.g. items(*), participants(*), teams(*))
     const sel = String(params.get('select') || '');
     const needItems = /\bitems\s*(?:!inner)?\s*\(/i.test(sel);
     const needParts = /\bparticipants\s*(?:!inner)?\s*\(/i.test(sel);
@@ -417,16 +438,12 @@
     return out;
   }
 
-  // =========================================================
-  // 4. UNIVERSAL FETCH + SUPABASE CLIENT INTERCEPTOR
-  // =========================================================
   async function bridgedFetch(input, init) {
     const rawUrl = typeof input === 'string'
       ? input
       : (input instanceof URL ? input.toString() : (input && input.url ? input.url : ''));
     const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
 
-    // Detect our own RPC write mutations so all other Team Portal views sync immediately!
     if (method === 'POST' && /\/rest\/v1\/rpc\/team_(add|remove|update)_registration/i.test(rawUrl)) {
       const res = await origFetch(input, init);
       if (res.ok) {
@@ -435,15 +452,13 @@
           const info = await resolveActiveTeamAndPin();
           if (info) {
             await fetchRegistrationsViaRpc(info, activeWing, true);
-            window.dispatchEvent(new CustomEvent('fp:team-detected'));
-            scheduleAllViewsReconcile();
+            scheduleAllViewsReconcile(100);
           }
         }, 120);
       }
       return res;
     }
 
-    // Intercept GET / HEAD on /rest/v1/registrations -> serve via Secure RPC!
     if ((method === 'GET' || method === 'HEAD') && /\/rest\/v1\/registrations(\?|$)/i.test(rawUrl)) {
       if (!isLoginScreenVisible()) {
         try {
@@ -475,7 +490,6 @@
   }
   bridgedFetch.__trsbWrapped = true;
 
-  // Patch both window.fetch AND Supabase JS client's internal fetch reference
   window.fetch = bridgedFetch;
   function patchSupabaseClientFetch() {
     if (typeof window.db !== 'undefined' && window.db) {
@@ -490,8 +504,7 @@
   patchSupabaseClientFetch();
 
   // =========================================================
-  // 5. LIVE STATS COMPUTATION & STALE-VIEW RECONCILIATION
-  //    (Guarantees Search, My Dashboard & Team Participants NEVER show stale 0s)
+  // 4. LIVE TEAM STATS ENGINE
   // =========================================================
   function computeLiveTeamStats(team, allRpcRows) {
     const myTeamId = String(team.id);
@@ -509,7 +522,15 @@
     });
 
     const regsByPartId = {};
+    let topicRequired = 0;
+    let topicSubmitted = 0;
+
     myRegs.forEach(r => {
+      const it = wingItemsById[String(r.item_id)];
+      if (it && it.requires_item_details) {
+        topicRequired++;
+        if (String(r.item_title || '').trim()) topicSubmitted++;
+      }
       const pk = String(r.participant_id || '');
       if (!pk) return;
       if (!regsByPartId[pk]) regsByPartId[pk] = [];
@@ -559,6 +580,11 @@
       });
 
       const indTotal = isSports ? sportsCnt : (stageCnt + nonStageCnt);
+      const stageMaxed = !isSports && stageCnt >= lim.maxStage;
+      const nonStageMaxed = !isSports && nonStageCnt >= lim.maxNonStage;
+      const sportsMaxed = isSports && sportsCnt >= lim.maxSports;
+      const totalMaxed = lim.maxTotal > 0 && indTotal >= lim.maxTotal;
+
       let incomplete = false;
       if (isSports) {
         incomplete = lim.minSports > 0 ? sportsCnt < lim.minSports : sportsCnt === 0;
@@ -574,6 +600,7 @@
         p, cat, lim, regs, progList,
         stageCnt, nonStageCnt, sportsCnt, groupCnt, indTotal,
         totalEntries: progList.length,
+        stageMaxed, nonStageMaxed, sportsMaxed, totalMaxed,
         incomplete
       };
       stuStatsById[pid] = info;
@@ -586,7 +613,6 @@
       }
     });
 
-    // Count wing entries per category (by item category, falling back to student's category)
     myRegs.forEach(r => {
       const it = wingItemsById[String(r.item_id)];
       const part = cache.partsById[String(r.participant_id)];
@@ -595,9 +621,12 @@
     });
 
     return {
+      team,
       totalStudents: teamParts.length,
       totalEntries: myRegs.length,
       totalIncomplete,
+      topicRequired,
+      topicSubmitted,
       stuStatsById,
       stuStatsByAdm,
       catStatsById,
@@ -605,36 +634,80 @@
     };
   }
 
-  // A) Sync "Team Participants (Members & Alerts)" via its native Sync button once per data version
-  function reconcileTeamParticipantsView(stats) {
-    const syncBtn = Array.from(document.querySelectorAll('button')).find(b => {
-      if (b.offsetParent === null) return false;
-      if (b.closest('#tprStudioRoot') || b.closest('#rvhOtherTeamsRoot')) return false;
-      if (!/^(🔄\s*)?Sync$/i.test((b.textContent || '').trim())) return false;
-      const box = b.closest('section, div[id*="Studio" i], div[id*="Team" i], main') || b.parentElement?.parentElement;
-      return Boolean(box && /Team\s+Participants/i.test(box.textContent || ''));
-    });
+  // =========================================================
+  // 5A. RECONCILE "My Dashboard" — TOP KPI CARDS + CATEGORY-WISE SUMMARY
+  // =========================================================
+  function findKpiCardFromLabel(labelEl) {
+    let cur = labelEl.parentElement;
+    let steps = 0;
+    while (cur && cur !== document.body && steps++ < 4) {
+      const txt = (cur.textContent || '').trim();
+      const hasMultipleCards =
+        /TEAM\s+STUDENTS/i.test(txt) && /INCOMPLETE\s+STUDENTS/i.test(txt);
+      if (hasMultipleCards) return null;
 
-    if (!syncBtn) return;
-
-    const container = syncBtn.closest('section, div[id*="Studio" i], main') || syncBtn.parentElement?.parentElement;
-    const txt = (container && container.textContent) || '';
-    const looksStale =
-      stats.totalEntries > 0 &&
-      (
-        new RegExp(`\\(${stats.totalStudents}\\s+incomplete\\)`, 'i').test(txt) ||
-        cache.lastParticipantsSyncVersion !== cache.dataVersion
+      const numEl = Array.from(cur.querySelectorAll('div, span, p, h1, h2, h3, strong')).find(el =>
+        el !== labelEl &&
+        el.children.length === 0 &&
+        /^\d+$/.test((el.textContent || '').trim())
       );
-
-    if (looksStale && cache.lastParticipantsSyncVersion !== cache.dataVersion) {
-      cache.lastParticipantsSyncVersion = cache.dataVersion;
-      try { syncBtn.click(); } catch (_) {}
+      if (numEl) return { card: cur, numEl };
+      cur = cur.parentElement;
     }
+    return null;
   }
 
-  // B) Reconcile "My Dashboard -> Category-wise Summary" & KPI Cards
   function reconcileDashboardView(stats) {
-    // 1. Category-wise Summary table
+    // 1) Top KPI Cards: ARTS/SPORTS REGISTRATIONS + INCOMPLETE STUDENTS
+    const allLeaves = Array.from(document.querySelectorAll('div, span, p, h2, h3, h4')).filter(el =>
+      el.offsetParent !== null &&
+      el.children.length === 0 &&
+      !el.closest('#tprStudioRoot') &&
+      !el.closest('#rvhOtherTeamsRoot')
+    );
+
+    allLeaves.forEach(el => {
+      const txt = (el.textContent || '').trim();
+      if (!txt || txt.length > 42) return;
+
+      // Card: ARTS REGISTRATIONS / SPORTS REGISTRATIONS
+      if (/^(ARTS|SPORTS)\s+REGISTRATIONS$/i.test(txt) || /^(ARTS|SPORTS|TOTAL)\s+ENTRIES$/i.test(txt)) {
+        const hit = findKpiCardFromLabel(el);
+        if (hit) {
+          const desired = String(stats.totalEntries);
+          if (hit.numEl.textContent.trim() !== desired) {
+            hit.numEl.textContent = desired;
+          }
+          // Also update "0/0 Song/Topic submitted" sub-line inside this card
+          const subEl = Array.from(hit.card.querySelectorAll('div, span, p')).find(s =>
+            s.children.length === 0 && /Song\/Topic\s+submitted/i.test(s.textContent || '')
+          );
+          if (subEl) {
+            const subDesired = `${stats.topicSubmitted}/${stats.topicRequired} Song/Topic submitted`;
+            if (subEl.textContent.trim() !== subDesired) subEl.textContent = subDesired;
+          }
+        }
+      }
+
+      // Card: INCOMPLETE STUDENTS
+      if (/^INCOMPLETE\s+STUDENTS$/i.test(txt)) {
+        const hit = findKpiCardFromLabel(el);
+        if (hit) {
+          const desired = String(stats.totalIncomplete);
+          if (hit.numEl.textContent.trim() !== desired) {
+            hit.numEl.textContent = desired;
+          }
+          if (stats.totalIncomplete === 0) {
+            hit.numEl.style.setProperty('color', '#16a34a', 'important');
+            hit.card.style.setProperty('border-color', '#86efac', 'important');
+          } else {
+            hit.numEl.style.setProperty('color', '#dc2626', 'important');
+          }
+        }
+      }
+    });
+
+    // 2) Category-wise Summary Table
     const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, div')).filter(el =>
       el.offsetParent !== null &&
       el.children.length <= 3 &&
@@ -643,7 +716,7 @@
     );
 
     headings.forEach(h => {
-      const card = h.closest('section, div') && (h.parentElement?.querySelector('table') ? h.parentElement : h.parentElement?.parentElement);
+      const card = h.parentElement?.querySelector('table') ? h.parentElement : h.parentElement?.parentElement;
       const tbl = card && card.querySelector('table');
       if (!tbl || tbl.offsetParent === null) return;
 
@@ -662,57 +735,303 @@
         if (!cStat) return;
 
         if (entCol >= 0) {
-          const curVal = String(tds[entCol].textContent || '').trim();
-          if (curVal !== String(cStat.entries)) {
-            tds[entCol].textContent = String(cStat.entries);
+          const desiredEnt = String(cStat.entries);
+          if (tds[entCol].textContent.trim() !== desiredEnt) {
+            tds[entCol].textContent = desiredEnt;
           }
         }
         if (incCol >= 0) {
           const cell = tds[incCol];
           const pill = cell.querySelector('span, div') || cell;
-          const desired = String(cStat.incomplete);
-          if (pill.textContent.trim() !== desired) {
-            pill.textContent = desired;
-            if (cStat.incomplete === 0) {
-              pill.style.backgroundColor = '#dcfce7';
-              pill.style.color = '#166534';
-            } else {
-              pill.style.backgroundColor = '#fee2e2';
-              pill.style.color = '#b91c1c';
-            }
+          const desiredInc = String(cStat.incomplete);
+          if (pill.textContent.trim() !== desiredInc) {
+            pill.textContent = desiredInc;
           }
+          stylePill(pill, cStat.incomplete === 0 ? 'ok' : 'err');
         }
       });
     });
-
-    // 2. Top Dashboard KPI cards (Entries / Incomplete Students)
-    if (stats.totalEntries > 0) {
-      const allCards = Array.from(document.querySelectorAll('main div')).filter(d =>
-        d.offsetParent !== null &&
-        !d.closest('#tprStudioRoot') &&
-        !d.closest('#rvhOtherTeamsRoot') &&
-        d.children.length >= 2 &&
-        d.children.length <= 5 &&
-        (d.textContent || '').length < 110
-      );
-
-      allCards.forEach(card => {
-        const txt = (card.textContent || '').trim();
-        const numEl = Array.from(card.querySelectorAll('div, span, p, h2, h3')).find(el =>
-          el.children.length === 0 && /^\d+$/.test((el.textContent || '').trim())
-        );
-        if (!numEl) return;
-
-        if (/(Arts|Sports|Total)\s+Entries|Registered\s+Entries/i.test(txt) && numEl.textContent.trim() === '0') {
-          numEl.textContent = String(stats.totalEntries);
-        } else if (/Incomplete\s*(Students|Members)?/i.test(txt) && numEl.textContent.trim() === String(stats.totalStudents)) {
-          numEl.textContent = String(stats.totalIncomplete);
-        }
-      });
-    }
   }
 
-  // C) Reconcile "Search — <TEAM>" Candidate Cards (live counts + registered programs list)
+  // =========================================================
+  // 5B. RECONCILE "Team Participants (Members & Alerts)" — DIRECT LIVE TABLE + POPUP
+  // =========================================================
+  function buildStatusRequirementText(sInfo) {
+    if (!sInfo.incomplete) return '✅ Complete';
+    if (isSports) {
+      return `🔴 Sports ${sInfo.sportsCnt}/${Math.max(1, sInfo.lim.minSports)}`;
+    }
+    const missing = [];
+    if (sInfo.lim.minStage > 0 && sInfo.stageCnt < sInfo.lim.minStage) {
+      missing.push(`Stage ${sInfo.stageCnt}/${sInfo.lim.minStage}`);
+    }
+    if (sInfo.lim.minNonStage > 0 && sInfo.nonStageCnt < sInfo.lim.minNonStage) {
+      missing.push(`Non-Stage ${sInfo.nonStageCnt}/${sInfo.lim.minNonStage}`);
+    }
+    return missing.length ? `🔴 ${missing.join(', ')}` : '🔴 Not Registered';
+  }
+
+  function reconcileTeamParticipantsView(stats) {
+    const tpHeading = Array.from(document.querySelectorAll('h1, h2, h3, div')).find(el =>
+      el.offsetParent !== null &&
+      !el.closest('#tprStudioRoot') &&
+      !el.closest('#rvhOtherTeamsRoot') &&
+      el.children.length <= 3 &&
+      /Team\s+Participants\s*\(\d+\s*\/\s*\d+\)/i.test((el.textContent || '').trim()) &&
+      (el.textContent || '').trim().length < 95
+    );
+    if (!tpHeading) return;
+
+    // Locate the enclosing container holding both the subtitle and the table
+    let panel = tpHeading.parentElement;
+    let steps = 0;
+    while (panel && panel !== document.body && !panel.querySelector('table') && steps++ < 6) {
+      panel = panel.parentElement;
+    }
+    if (!panel) return;
+
+    // 1) Update "(68 incomplete)" in the subtitle right below the heading
+    const subEls = Array.from(panel.querySelectorAll('p, div, span')).filter(el =>
+      el.offsetParent !== null &&
+      !el.closest('table') &&
+      /\(\d+\s+incomplete\)/i.test(el.textContent || '') &&
+      (el.textContent || '').length < 220
+    );
+    subEls.forEach(el => {
+      // Update only the deepest text node containing "(XX incomplete)" so colored <span>RED</span> stays intact
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (/\(\d+\s+incomplete\)/i.test(node.nodeValue || '')) {
+          const updated = node.nodeValue.replace(/\(\d+\s+incomplete\)/i, `(${stats.totalIncomplete} incomplete)`);
+          if (node.nodeValue !== updated) node.nodeValue = updated;
+        }
+      }
+    });
+
+    // 2) Reconcile every student row in the Team Participants table
+    const tbl = panel.querySelector('table');
+    if (!tbl) return;
+
+    const ths = Array.from(tbl.querySelectorAll('thead th')).map(th => (th.textContent || '').trim().toUpperCase());
+    const admCol = ths.findIndex(t => t.includes('ADMISSION') || t.includes('ADM'));
+    const nameCol = ths.findIndex(t => t.includes('STUDENT') || t.includes('NAME'));
+    const stageCol = ths.findIndex(t => t.includes('STAGE') && !t.includes('NON-STAGE'));
+    const nsCol = ths.findIndex(t => t.includes('NON-STAGE'));
+    const sportsCol = ths.findIndex(t => t.includes('SPORTS'));
+    const totCol = ths.findIndex(t => t.includes('TOTAL'));
+    const statusCol = ths.findIndex(t => t.includes('STATUS'));
+
+    if (admCol < 0 || nameCol < 0) return;
+
+    const isDark = document.body.classList.contains('fest-dark');
+
+    // Check active status filter dropdown (if user selected Incomplete / Complete)
+    const statusSel = Array.from(panel.querySelectorAll('select')).find(sel =>
+      /All\s+Status/i.test(sel.textContent || '')
+    );
+    const statusFilterVal = statusSel ? String(statusSel.value || '').toLowerCase() : '';
+
+    Array.from(tbl.querySelectorAll('tbody tr')).forEach(tr => {
+      const tds = Array.from(tr.querySelectorAll('td'));
+      if (tds.length <= Math.max(admCol, nameCol)) return;
+
+      const admRaw = (tds[admCol].textContent || '').trim().replace(/^#/, '');
+      if (!admRaw) return;
+      const admKey = admRaw.toLowerCase();
+      const sInfo = stats.stuStatsByAdm[admKey];
+      if (!sInfo) return;
+
+      tr.dataset.trsbTpAdm = admKey;
+
+      // Respect Status filter dropdown if user selected "incomplete"
+      if (statusFilterVal === 'incomplete' && !sInfo.incomplete) {
+        tr.style.setProperty('display', 'none', 'important');
+        return;
+      } else if (tr.style.display === 'none' && statusFilterVal !== 'incomplete') {
+        tr.style.removeProperty('display');
+      }
+
+      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.groupCnt}_${sInfo.totalEntries}_${sInfo.incomplete}_${isDark}`;
+      if (tr.dataset.trsbTpSig === sig) return;
+      tr.dataset.trsbTpSig = sig;
+
+      // Row background & left status bar (Green for Complete, Red for Incomplete)
+      if (!sInfo.incomplete) {
+        tr.style.setProperty('background-color', isDark ? 'rgba(22, 163, 74, 0.14)' : '#f0fdf4', 'important');
+        tr.style.setProperty('border-left-color', '#16a34a', 'important');
+        tds[0].style.setProperty('border-left-color', '#16a34a', 'important');
+        tds[0].style.setProperty('color', isDark ? '#86efac' : '#166534', 'important');
+      } else {
+        tr.style.removeProperty('background-color');
+        tr.style.removeProperty('border-left-color');
+        tds[0].style.removeProperty('border-left-color');
+        tds[0].style.removeProperty('color');
+      }
+
+      // Name column: update student name color & "X Arts programs registered" subtitle
+      const nameTd = tds[nameCol];
+      const nameLink = nameTd.querySelector('a, button, span[onclick], [style*="underline"], strong, div:first-child');
+      if (nameLink && !sInfo.incomplete) {
+        nameLink.style.setProperty('color', isDark ? '#86efac' : '#15803d', 'important');
+      }
+
+      const subLeaf = Array.from(nameTd.querySelectorAll('div, span, small, p')).find(el =>
+        el.children.length === 0 && /\d+\s+(Arts|Sports)\s+programs?\s+registered/i.test(el.textContent || '')
+      );
+      if (subLeaf) {
+        const progTxt = `${sInfo.totalEntries} ${activeWing} program${sInfo.totalEntries === 1 ? '' : 's'} registered${sInfo.groupCnt > 0 ? ` (${sInfo.indTotal} Ind + ${sInfo.groupCnt} Grp)` : ''}`;
+        subLeaf.textContent = progTxt;
+        if (!sInfo.incomplete) {
+          subLeaf.style.setProperty('color', isDark ? '#a7f3d0' : '#166534', 'important');
+        }
+      }
+
+      // Stage column
+      if (stageCol >= 0 && tds[stageCol]) {
+        const pill = tds[stageCol].querySelector('span, div') || tds[stageCol];
+        pill.textContent = `${sInfo.stageCnt}/${sInfo.lim.maxStage}`;
+        const tone = sInfo.stageMaxed ? 'max' : (sInfo.stageCnt > 0 && sInfo.stageCnt >= sInfo.lim.minStage ? 'ok' : 'err');
+        stylePill(pill, tone);
+      }
+
+      // Non-Stage column
+      if (nsCol >= 0 && tds[nsCol]) {
+        const pill = tds[nsCol].querySelector('span, div') || tds[nsCol];
+        pill.textContent = `${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}`;
+        const tone = sInfo.nonStageMaxed ? 'max' : (sInfo.nonStageCnt > 0 && sInfo.nonStageCnt >= sInfo.lim.minNonStage ? 'ok' : 'err');
+        stylePill(pill, tone);
+      }
+
+      // Sports column
+      if (sportsCol >= 0 && tds[sportsCol]) {
+        const pill = tds[sportsCol].querySelector('span, div') || tds[sportsCol];
+        pill.textContent = `${sInfo.sportsCnt}/${sInfo.lim.maxSports}`;
+        const tone = sInfo.sportsMaxed ? 'max' : (sInfo.sportsCnt > 0 && sInfo.sportsCnt >= sInfo.lim.minSports ? 'ok' : 'err');
+        stylePill(pill, tone);
+      }
+
+      // Total column (Individual total + optional Grp badge)
+      if (totCol >= 0 && tds[totCol]) {
+        const totCell = tds[totCol];
+        totCell.querySelector('.trsb-tp-grp')?.remove();
+        const pill = totCell.querySelector('span, div') || totCell;
+        pill.textContent = String(sInfo.indTotal);
+        stylePill(pill, sInfo.totalMaxed ? 'max' : (sInfo.incomplete ? 'err' : 'ok'));
+
+        if (sInfo.groupCnt > 0) {
+          const gp = document.createElement('span');
+          gp.className = 'trsb-tp-grp';
+          gp.textContent = `+${sInfo.groupCnt} Grp`;
+          gp.title = 'Group / Team / General / Kulliya programs';
+          gp.style.cssText = 'display:inline-block;margin-left:4px;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:800;background:#f3e8ff;color:#6b21a8;border:1px solid #d8b4fe;white-space:nowrap;';
+          totCell.appendChild(gp);
+        }
+      }
+
+      // Status column
+      if (statusCol >= 0 && tds[statusCol]) {
+        const pill = tds[statusCol].querySelector('span, div') || tds[statusCol];
+        pill.textContent = buildStatusRequirementText(sInfo);
+        stylePill(pill, sInfo.incomplete ? 'err' : 'ok');
+      }
+    });
+  }
+
+  // Live Student Detail Popup when clicking a student name inside Team Participants
+  function openLiveStudentPopup(sInfo) {
+    document.getElementById('trsbStuModal')?.remove();
+    const p = sInfo.p;
+    const photo = getStudentPhoto(p);
+    const initials = String(p.name || '?').trim().slice(0, 2).toUpperCase();
+    const isDark = document.body.classList.contains('fest-dark');
+
+    const wrap = document.createElement('div');
+    wrap.id = 'trsbStuModal';
+    wrap.setAttribute('style', [
+      'position:fixed !important',
+      'inset:0 !important',
+      'z-index:2147483647 !important',
+      'background:rgba(2,6,23,0.78) !important',
+      'backdrop-filter:blur(6px) !important',
+      'display:flex !important',
+      'align-items:center !important',
+      'justify-content:center !important',
+      'padding:16px !important',
+      'font-family:"Plus Jakarta Sans",system-ui,sans-serif !important'
+    ].join(';'));
+
+    wrap.innerHTML = `
+      <div style="background:${isDark ? '#0f172a' : '#ffffff'};color:${isDark ? '#f8fafc' : '#0f172a'};width:100%;max-width:540px;max-height:90vh;display:flex;flex-direction:column;border-radius:22px;overflow:hidden;box-shadow:0 28px 68px rgba(0,0,0,0.55);border:1px solid ${isDark ? '#334155' : '#e2e8f0'};">
+        <div style="padding:15px 20px;border-bottom:1px solid ${isDark ? '#1e293b' : '#e2e8f0'};display:flex;justify-content:space-between;align-items:center;gap:10px;">
+          <div style="display:flex;align-items:center;gap:12px;">
+            ${photo
+              ? `<img src="${esc(photo)}" style="width:50px;height:50px;border-radius:12px;object-fit:cover;border:1.5px solid #86efac;" />`
+              : `<span style="width:50px;height:50px;border-radius:12px;background:#e0e7ff;color:#3730a3;display:inline-flex;align-items:center;justify-content:center;font-weight:900;font-size:17px;">${esc(initials)}</span>`
+            }
+            <div>
+              <div style="font-size:11.5px;font-weight:800;color:#4f46e5;">
+                #${esc(getAdmNo(p))} • ${esc(sInfo.cat ? sInfo.cat.name : '—')}${getStudentClass(p) ? ' • ' + esc(getStudentClass(p)) : ''}
+              </div>
+              <h3 style="margin:2px 0 0;font-size:18px;font-weight:900;">${esc(p.name)}</h3>
+            </div>
+          </div>
+          <button type="button" id="trsbStuX" style="border:none;background:#e2e8f0;color:#0f172a;width:30px;height:30px;border-radius:999px;font-weight:900;cursor:pointer;">✕</button>
+        </div>
+
+        <div style="padding:16px 20px;overflow-y:auto;flex:1;">
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;">
+            ${isSports
+              ? `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.incomplete ? '#fee2e2' : '#dcfce7'};color:${sInfo.incomplete ? '#b91c1c' : '#166534'};">⚽ Sports: ${sInfo.sportsCnt}/${sInfo.lim.maxSports}</span>`
+              : `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.stageMaxed ? '#fef3c7' : (sInfo.stageCnt >= sInfo.lim.minStage && sInfo.stageCnt > 0 ? '#dcfce7' : '#fee2e2')};color:${sInfo.stageMaxed ? '#92400e' : (sInfo.stageCnt >= sInfo.lim.minStage && sInfo.stageCnt > 0 ? '#166534' : '#b91c1c')};">🎭 Stage: ${sInfo.stageCnt}/${sInfo.lim.maxStage}</span>
+                 <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.nonStageMaxed ? '#fef3c7' : (sInfo.nonStageCnt >= sInfo.lim.minNonStage && sInfo.nonStageCnt > 0 ? '#dcfce7' : '#fee2e2')};color:${sInfo.nonStageMaxed ? '#92400e' : (sInfo.nonStageCnt >= sInfo.lim.minNonStage && sInfo.nonStageCnt > 0 ? '#166534' : '#b91c1c')};">✍️ Non-Stage: ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}</span>`
+            }
+            <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.incomplete ? '#fee2e2' : '#dcfce7'};color:${sInfo.incomplete ? '#b91c1c' : '#166534'};">Ind. Total: ${sInfo.indTotal}</span>
+            ${sInfo.groupCnt > 0 ? `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:#f3e8ff;color:#6b21a8;">👥 Group / Gen: ${sInfo.groupCnt}</span>` : ''}
+            <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.incomplete ? '#fee2e2' : '#dcfce7'};color:${sInfo.incomplete ? '#b91c1c' : '#166534'};">${esc(buildStatusRequirementText(sInfo))}</span>
+          </div>
+
+          <div style="font-size:12.5px;font-weight:900;margin-bottom:9px;">
+            Registered ${activeWing} Programs (${sInfo.progList.length}):
+          </div>
+          ${sInfo.progList.length === 0
+            ? `<div style="padding:14px;border-radius:12px;background:#fef2f2;color:#b91c1c;font-size:12.5px;font-weight:700;">No ${activeWing} programs registered yet.</div>`
+            : `<div style="display:flex;flex-direction:column;gap:7px;">
+                 ${sInfo.progList.map(({ reg, item, isGrp }, i) => {
+                   const ts = formatRegTs(reg);
+                   return `
+                     <div style="padding:9px 12px;border-radius:12px;background:${isDark ? '#1e293b' : '#f8fafc'};border:1px solid ${isDark ? '#334155' : '#e2e8f0'};">
+                       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                         <div style="font-weight:900;font-size:13px;">
+                           ${i + 1}. ${item.item_code ? `<span style="color:#4f46e5;">[${esc(item.item_code)}]</span> ` : ''}${esc(item.name)}
+                         </div>
+                         <span style="padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:800;background:${isGrp ? '#f3e8ff' : (isNonStageItem(item) ? '#fef3c7' : '#dbeafe')};color:${isGrp ? '#6b21a8' : (isNonStageItem(item) ? '#92400e' : '#1d4ed8')};white-space:nowrap;">
+                           ${isGrp ? '👥 ' + esc(getItemType(item)) : (isSports ? '⚽ Sports' : (isNonStageItem(item) ? '✍️ Non-Stage' : '🎭 Stage'))}
+                         </span>
+                       </div>
+                       ${reg.item_title ? `<div style="font-size:11.5px;font-weight:700;margin-top:3px;">🎵 ${esc(reg.item_title)}</div>` : ''}
+                       ${ts ? `<div style="font-size:10.5px;opacity:0.72;font-weight:700;margin-top:3px;">🕒 Registered: ${esc(ts)}</div>` : ''}
+                     </div>
+                   `;
+                 }).join('')}
+               </div>`
+          }
+        </div>
+
+        <div style="padding:12px 20px;border-top:1px solid ${isDark ? '#1e293b' : '#e2e8f0'};display:flex;justify-content:flex-end;">
+          <button type="button" id="trsbStuCloseBtn" style="border:none;background:linear-gradient(135deg,#4f46e5,#6d28d9);color:#ffffff;padding:8px 18px;border-radius:10px;font-weight:800;cursor:pointer;">Close</button>
+        </div>
+      </div>
+    `;
+    wrap.addEventListener('click', e => { if (e.target === wrap) wrap.remove(); });
+    document.body.appendChild(wrap);
+    document.getElementById('trsbStuX').onclick = () => wrap.remove();
+    document.getElementById('trsbStuCloseBtn').onclick = () => wrap.remove();
+  }
+
+  // =========================================================
+  // 5C. RECONCILE "Search — <TEAM>" CANDIDATE CARDS
+  // =========================================================
   function reconcileSearchView(stats) {
     const searchHeading = Array.from(document.querySelectorAll('h1, h2, h3, div')).find(el =>
       el.offsetParent !== null &&
@@ -726,7 +1045,6 @@
     const searchBox = searchHeading.closest('section, main') || searchHeading.parentElement?.parentElement;
     if (!searchBox) return;
 
-    // Locate candidate cards inside Search view
     const candidates = Array.from(searchBox.querySelectorAll('div')).filter(el => {
       if (el.offsetParent === null) return false;
       const t = el.textContent || '';
@@ -750,10 +1068,8 @@
       if (card.dataset.trsbSig === sig) return;
       card.dataset.trsbSig = sig;
 
-      // Update left border color
       card.style.borderLeftColor = sInfo.incomplete ? '#dc2626' : '#16a34a';
 
-      // Update Stage / NS / Sports / Incomplete pills inside this card
       const leafEls = Array.from(card.querySelectorAll('span, div')).filter(el => el.children.length === 0);
       leafEls.forEach(el => {
         const txt = (el.textContent || '').trim();
@@ -766,17 +1082,14 @@
         } else if (/^(🔴\s*|✅\s*)?(Incomplete|Complete)$/i.test(txt)) {
           if (sInfo.incomplete) {
             el.textContent = '🔴 Incomplete';
-            el.style.backgroundColor = '#fee2e2';
-            el.style.color = '#b91c1c';
+            stylePill(el, 'err');
           } else {
             el.textContent = '✅ Complete';
-            el.style.backgroundColor = '#dcfce7';
-            el.style.color = '#166534';
+            stylePill(el, 'ok');
           }
         }
       });
 
-      // Add a compact Grp pill if student has Group/General/Kulliya entries
       card.querySelector('.trsb-grp-pill')?.remove();
       if (sInfo.groupCnt > 0) {
         const statusEl = leafEls.find(el => /(Incomplete|Complete)/i.test(el.textContent || ''));
@@ -789,7 +1102,6 @@
         }
       }
 
-      // Replace "No Arts/Sports programs registered yet." with the live registered programs list!
       const noProgEl = Array.from(card.querySelectorAll('div, p, span')).find(el =>
         el.children.length === 0 && /No\s+(Arts|Sports)?\s*programs?\s+registered\s+yet/i.test((el.textContent || '').trim())
       );
@@ -832,7 +1144,7 @@
   }
 
   async function runAllViewsReconcile() {
-    if (isLoginScreenVisible()) return;
+    if (isLoginScreenVisible() || isReconcilingDom) return;
     patchSupabaseClientFetch();
 
     const teamInfo = await resolveActiveTeamAndPin();
@@ -841,20 +1153,26 @@
     const rpcRows = await fetchRegistrationsViaRpc(teamInfo, activeWing, false);
     if (!Array.isArray(rpcRows)) return;
 
-    // One-time trigger after first successful RPC load so early-booted modules refresh via our bridge
     if (!cache.initialTeamEventDispatched && rpcRows.length > 0) {
       cache.initialTeamEventDispatched = true;
       window.dispatchEvent(new CustomEvent('fp:team-detected'));
     }
 
     const stats = computeLiveTeamStats(teamInfo.team, rpcRows);
-    reconcileTeamParticipantsView(stats);
-    reconcileDashboardView(stats);
-    reconcileSearchView(stats);
+    lastComputedStats = stats;
+
+    isReconcilingDom = true;
+    try {
+      reconcileDashboardView(stats);
+      reconcileTeamParticipantsView(stats);
+      reconcileSearchView(stats);
+    } finally {
+      isReconcilingDom = false;
+    }
   }
 
   // =========================================================
-  // 6. BOOTSTRAP & LISTENERS
+  // 6. BOOTSTRAP & EVENT LISTENERS
   // =========================================================
   function boot() {
     patchSupabaseClientFetch();
@@ -862,17 +1180,37 @@
     setTimeout(() => { patchSupabaseClientFetch(); runAllViewsReconcile(); }, 1100);
     setTimeout(runAllViewsReconcile, 2400);
 
-    // Re-sync whenever user navigates sidebar tabs (My Dashboard, Team Participants, Search, etc.)
+    // Intercept clicks on student names inside Team Participants so live registered programs always open!
     document.addEventListener('click', e => {
+      const tr = e.target && e.target.closest('tr[data-trsb-tp-adm]');
+      if (tr && lastComputedStats) {
+        // Ignore clicks on Edit/Delete/Photo buttons if any
+        if (e.target.closest('button') && !/^[A-Za-z\s.'-]{2,}$/.test((e.target.closest('button').textContent || '').trim())) {
+          return;
+        }
+        const td = e.target.closest('td');
+        const tds = Array.from(tr.querySelectorAll('td'));
+        if (td && tds.indexOf(td) === 1) {
+          const sInfo = lastComputedStats.stuStatsByAdm[tr.dataset.trsbTpAdm];
+          if (sInfo) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            openLiveStudentPopup(sInfo);
+            return;
+          }
+        }
+      }
+
       const btn = e.target && e.target.closest('button');
       if (!btn) return;
-      if (btn.closest('aside, nav, [class*="sidebar" i]')) {
+      if (btn.closest('aside, nav, [class*="sidebar" i]') || /Sync/i.test((btn.textContent || '').trim())) {
+        if (/Sync/i.test((btn.textContent || '').trim())) invalidateRegCache();
         scheduleAllViewsReconcile(160);
         setTimeout(runAllViewsReconcile, 550);
       }
     }, true);
 
-    // Re-sync live as user types in Team Portal Search box
     document.addEventListener('input', e => {
       const el = e.target;
       if (el && el.tagName === 'INPUT' && !el.closest('#tprStudioRoot') && el.type !== 'password') {
@@ -880,16 +1218,22 @@
       }
     }, true);
 
+    document.addEventListener('change', e => {
+      const el = e.target;
+      if (el && el.tagName === 'SELECT' && !el.closest('#tprStudioRoot')) {
+        scheduleAllViewsReconcile(120);
+      }
+    }, true);
+
     window.addEventListener('fp:team-detected', () => {
       scheduleAllViewsReconcile(250);
     });
 
-    // Lightweight DOM watcher for newly opened tabs / rendered tables
     let obsTimer = null;
     const obs = new MutationObserver(() => {
-      if (isLoginScreenVisible()) return;
+      if (isLoginScreenVisible() || isReconcilingDom) return;
       clearTimeout(obsTimer);
-      obsTimer = setTimeout(runAllViewsReconcile, 260);
+      obsTimer = setTimeout(runAllViewsReconcile, 220);
     });
     if (document.body) obs.observe(document.body, { childList: true, subtree: true });
   }
