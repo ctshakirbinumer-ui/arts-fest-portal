@@ -428,6 +428,7 @@ const db = window.supabase.createClient(
     'smart-share-hub.js',
     'admin-menu-organizer.js',
     'admin-min-alerts.js',
+    'admin-reg-allteams-fix.js',
     'theme-contrast-fix.js'
   ];
 
