@@ -1,9 +1,12 @@
 // team-reg-sync-bridge.js - Universal Secure RPC Read Bridge & Live UI Reconciler for Team Portal
-// Guarantees 100% live counts, registered programs & 3-Color Status Coding across ALL Team Portal screens:
-// 1) My Dashboard -> Top KPI Cards (ARTS/SPORTS REGISTRATIONS, Song/Topic count, INCOMPLETE STUDENTS) + Category-wise Summary
-// 2) Team Participants -> Live counts + Full-Row 3-Color Coding (Blue = Minimum Reached, Black = Limit Reached, Red = Below Minimum) + Click-for-Details Popup
-// 3) Search -> Live Candidate Stage / NS / Grp / Complete status + Registered Programs list with timestamps
-// Keeps public.registrations locked under RLS by reading exclusively through verified Supabase RPC!
+// Features:
+// 1) Specific Per-Item Minimum Shortfall Alerts (Stage vs Non-Stage vs Sports):
+//    - Shows exact alert badge right next to the student's name (e.g. "⚠️ Non-Stage Min Not Met (1/2 • Need 1)")
+//    - Highlights ONLY the missing item pill in sharp Red ("⚠️ 1/5 • Min 2") while showing the met item in Blue/OK ("✓ 3/5")
+//    - Works across Team Participants, Program Registration Live Student Cards, Search & Student Detail Popup
+//    - Adds clickable quick-filters: All | Below Min | Stage Min Short | NS Min Short | Min Met | Limit Full
+// 2) Keeps 3-Color Full-Row Coding (Blue = Min Reached, Black = Limit Full, Red = Below Min) & Dashboard Live Sync
+// 3) Keeps public.registrations locked under RLS by reading exclusively through verified Supabase RPC!
 (function () {
   const path = window.location.pathname.toLowerCase();
   if (!path.includes('team') || path.includes('admin')) return;
@@ -15,8 +18,8 @@
   const origFetch = window.fetch.bind(window);
   let isReconcilingDom = false;
   let lastComputedStats = null;
+  let tpQuickFilter = 'all'; // 'all' | 'incomplete' | 'stage_short' | 'ns_short' | 'blue' | 'black'
 
-  // Capture PIN at Team Login so RPC always authenticates smoothly
   document.addEventListener('input', e => {
     const el = e.target;
     if (el && el.tagName === 'INPUT' && el.type === 'password' && el.value) {
@@ -141,8 +144,50 @@
     }
   }
 
+  // Exact per-item minimum shortfall summary helpers
+  function buildNameShortfallBadgeText(sInfo) {
+    if (!sInfo || !sInfo.incomplete) return '';
+    if (isSports) {
+      if (sInfo.sportsShort) {
+        return `⚠️ Sports Min Not Met (${sInfo.sportsCnt}/${sInfo.lim.minSports} • Need ${sInfo.sportsNeed})`;
+      }
+      return '⚠️ No Sports Program Registered';
+    }
+    if (sInfo.stageShort && sInfo.nsShort) {
+      return `⚠️ Stage (${sInfo.stageCnt}/${sInfo.lim.minStage}) & Non-Stage (${sInfo.nonStageCnt}/${sInfo.lim.minNonStage}) Min Not Met`;
+    }
+    if (sInfo.stageShort) {
+      return `⚠️ Stage Min Not Met (${sInfo.stageCnt}/${sInfo.lim.minStage} • Need ${sInfo.stageNeed})`;
+    }
+    if (sInfo.nsShort) {
+      return `⚠️ Non-Stage Min Not Met (${sInfo.nonStageCnt}/${sInfo.lim.minNonStage} • Need ${sInfo.nsNeed})`;
+    }
+    return '⚠️ No Individual Program Registered';
+  }
+
+  function buildStatusRequirementText(sInfo) {
+    if (!sInfo.incomplete) {
+      return sInfo.isLimitReached ? '⚫ Limit Full' : '🔵 Minimum Met';
+    }
+    if (isSports) {
+      return sInfo.sportsShort
+        ? `🔴 Sports Min Short: ${sInfo.sportsCnt}/${sInfo.lim.minSports} (Need ${sInfo.sportsNeed})`
+        : '🔴 Not Registered';
+    }
+    if (sInfo.stageShort && sInfo.nsShort) {
+      return `🔴 Stage ${sInfo.stageCnt}/${sInfo.lim.minStage} (-${sInfo.stageNeed}) • NS ${sInfo.nonStageCnt}/${sInfo.lim.minNonStage} (-${sInfo.nsNeed})`;
+    }
+    if (sInfo.stageShort) {
+      return `🔴 Stage Min Short: ${sInfo.stageCnt}/${sInfo.lim.minStage} (Need ${sInfo.stageNeed})`;
+    }
+    if (sInfo.nsShort) {
+      return `🔴 Non-Stage Min Short: ${sInfo.nonStageCnt}/${sInfo.lim.minNonStage} (Need ${sInfo.nsNeed})`;
+    }
+    return '🔴 Not Registered';
+  }
+
   // =========================================================
-  // 0. 3-COLOR ROW STYLES FOR TEAM PARTICIPANTS (BLUE / BLACK / RED)
+  // 0. 3-COLOR ROW + SPECIFIC ITEM SHORTFALL ALERT STYLES
   // =========================================================
   function injectBridgeStyles() {
     let style = document.getElementById('trsbColorStyles');
@@ -150,28 +195,76 @@
       style = document.createElement('style');
       style.id = 'trsbColorStyles';
       style.textContent = `
-        /* Compact Color Legend inside Team Participants */
+        /* Clickable Filter & Color Legend Strip inside Team Participants */
         .trsb-legend-bar {
           display: flex;
           flex-wrap: wrap;
-          gap: 8px;
+          gap: 7px;
           align-items: center;
-          margin: 6px 0 10px;
+          margin: 8px 0 11px;
           font-size: 11.5px;
           font-weight: 800;
           font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
         }
-        .trsb-lg-pill {
+        html body button.trsb-lg-btn[type="button"] {
           display: inline-flex;
           align-items: center;
           gap: 5px;
-          padding: 3px 10px;
+          padding: 4.5px 11px;
           border-radius: 999px;
+          font-size: 11.5px;
+          font-weight: 800;
+          cursor: pointer;
           white-space: nowrap;
+          transition: transform 0.12s ease, box-shadow 0.12s ease;
         }
-        .trsb-lg-red { background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; }
-        .trsb-lg-blue { background: #dbeafe; color: #1d4ed8; border: 1px solid #93c5fd; }
-        .trsb-lg-black { background: #e2e8f0; color: #000000; border: 1px solid #475569; }
+        html body button.trsb-lg-btn[type="button"]:hover { transform: translateY(-1px); }
+        html body button.trsb-lg-btn.active[type="button"] {
+          box-shadow: 0 0 0 2.5px #4f46e5 !important;
+          transform: translateY(-1px);
+        }
+        html body button.trsb-lg-all[type="button"] { background: #f1f5f9 !important; color: #334155 !important; -webkit-text-fill-color: #334155 !important; border: 1px solid #cbd5e1 !important; }
+        html body button.trsb-lg-red[type="button"] { background: #fee2e2 !important; color: #b91c1c !important; -webkit-text-fill-color: #b91c1c !important; border: 1px solid #fca5a5 !important; }
+        html body button.trsb-lg-warn[type="button"] { background: #fff1f2 !important; color: #9f1239 !important; -webkit-text-fill-color: #9f1239 !important; border: 1.5px solid #e11d48 !important; }
+        html body button.trsb-lg-blue[type="button"] { background: #dbeafe !important; color: #1d4ed8 !important; -webkit-text-fill-color: #1d4ed8 !important; border: 1px solid #93c5fd !important; }
+        html body button.trsb-lg-black[type="button"] { background: #e2e8f0 !important; color: #000000 !important; -webkit-text-fill-color: #000000 !important; border: 1px solid #475569 !important; }
+
+        /* High-Visibility Shortfall Alert Badge next to Student Name */
+        .trsb-name-alert {
+          display: inline-flex !important;
+          align-items: center;
+          gap: 4px;
+          margin-left: 6px;
+          padding: 2px 8px;
+          border-radius: 999px;
+          font-size: 10.5px;
+          font-weight: 900;
+          background-color: #dc2626 !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+          border: 1px solid #991b1b !important;
+          white-space: nowrap;
+          vertical-align: middle;
+          line-height: 1.35;
+        }
+
+        /* Compact Shortfall Alert Line inside Program Registration right-side cards */
+        .trsb-tpr-short-bar {
+          margin: 0 0 7px;
+          padding: 4px 8px;
+          border-radius: 8px;
+          font-size: 10.8px;
+          font-weight: 900;
+          background: #fee2e2;
+          color: #991b1b;
+          border: 1px solid #f87171;
+          line-height: 1.3;
+        }
+        body.fest-dark .trsb-tpr-short-bar {
+          background: rgba(220, 38, 38, 0.28);
+          color: #fecaca;
+          border-color: #ef4444;
+        }
 
         /* 1) BLUE ROW — Minimum Reached (not at full limit yet) */
         html body tr.trsb-row-blue,
@@ -235,7 +328,7 @@
           color: #b91c1c !important;
           -webkit-text-fill-color: #b91c1c !important;
         }
-        html body tr.trsb-row-red td *,
+        html body tr.trsb-row-red td *:not(.trsb-name-alert):not(.trsb-pill-met):not(.trsb-pill-short),
         html body tr.trsb-row-red td a,
         html body tr.trsb-row-red td button {
           color: #b91c1c !important;
@@ -246,6 +339,30 @@
           color: #b91c1c !important;
           -webkit-text-fill-color: #b91c1c !important;
           border: 1px solid #fca5a5 !important;
+        }
+
+        /* SPECIFIC PER-ITEM OVERRIDES INSIDE RED ROW:
+           - Met item (e.g. Stage 3/5 when min 2 is met) shows CLEAR BLUE/OK
+           - Shortfall item (e.g. Non-Stage 1/5 when min 2 is NOT met) shows SHARP CRIMSON WARNING */
+        html body tr.trsb-row-red td .trsb-pill-met {
+          background-color: #dbeafe !important;
+          color: #1d4ed8 !important;
+          -webkit-text-fill-color: #1d4ed8 !important;
+          border: 1.5px solid #60a5fa !important;
+          font-weight: 900 !important;
+        }
+        html body tr.trsb-row-red td .trsb-pill-short {
+          background-color: #dc2626 !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
+          border: 1.5px solid #991b1b !important;
+          font-weight: 900 !important;
+          box-shadow: 0 2px 8px rgba(220, 38, 38, 0.32) !important;
+        }
+        html body tr.trsb-row-red td .trsb-name-alert {
+          background-color: #dc2626 !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
         }
 
         /* Dark Mode Readable Variants */
@@ -296,7 +413,7 @@
           color: #fca5a5 !important;
           -webkit-text-fill-color: #fca5a5 !important;
         }
-        html body.fest-dark tr.trsb-row-red td *,
+        html body.fest-dark tr.trsb-row-red td *:not(.trsb-name-alert):not(.trsb-pill-met):not(.trsb-pill-short),
         html body.fest-dark tr.trsb-row-red td a,
         html body.fest-dark tr.trsb-row-red td button {
           color: #fca5a5 !important;
@@ -306,6 +423,18 @@
           background-color: rgba(220, 38, 38, 0.28) !important;
           color: #fecaca !important;
           -webkit-text-fill-color: #fecaca !important;
+          border-color: #f87171 !important;
+        }
+        html body.fest-dark tr.trsb-row-red td .trsb-pill-met {
+          background-color: rgba(37, 99, 235, 0.35) !important;
+          color: #dbeafe !important;
+          -webkit-text-fill-color: #dbeafe !important;
+          border-color: #60a5fa !important;
+        }
+        html body.fest-dark tr.trsb-row-red td .trsb-pill-short {
+          background-color: #dc2626 !important;
+          color: #ffffff !important;
+          -webkit-text-fill-color: #ffffff !important;
           border-color: #f87171 !important;
         }
       `;
@@ -689,7 +818,7 @@
   patchSupabaseClientFetch();
 
   // =========================================================
-  // 4. LIVE TEAM STATS ENGINE
+  // 4. LIVE TEAM STATS ENGINE (WITH PER-ITEM MINIMUM SHORTFALLS)
   // =========================================================
   function computeLiveTeamStats(team, allRpcRows) {
     const myTeamId = String(team.id);
@@ -734,6 +863,8 @@
     });
 
     let totalIncomplete = 0;
+    let totalStageShort = 0;
+    let totalNsShort = 0;
     let totalMinMet = 0;
     let totalLimitReached = 0;
 
@@ -772,24 +903,33 @@
       const sportsMaxed = isSports && sportsCnt >= lim.maxSports;
       const totalMaxed = lim.maxTotal > 0 && indTotal >= lim.maxTotal;
 
-      // Full Limit Reached:
-      // - Sports: reached maxSports or maxTotal
-      // - Arts: reached BOTH maxStage & maxNonStage, OR reached maxTotal (if configured)
+      const stageShort = !isSports && lim.minStage > 0 && stageCnt < lim.minStage;
+      const stageNeed = stageShort ? (lim.minStage - stageCnt) : 0;
+      const stageMet = !isSports && ((lim.minStage > 0 && stageCnt >= lim.minStage) || (lim.minStage === 0 && stageCnt > 0));
+
+      const nsShort = !isSports && lim.minNonStage > 0 && nonStageCnt < lim.minNonStage;
+      const nsNeed = nsShort ? (lim.minNonStage - nonStageCnt) : 0;
+      const nsMet = !isSports && ((lim.minNonStage > 0 && nonStageCnt >= lim.minNonStage) || (lim.minNonStage === 0 && nonStageCnt > 0));
+
+      const sportsShort = isSports && lim.minSports > 0 && sportsCnt < lim.minSports;
+      const sportsNeed = sportsShort ? (lim.minSports - sportsCnt) : 0;
+      const sportsMet = isSports && ((lim.minSports > 0 && sportsCnt >= lim.minSports) || (lim.minSports === 0 && sportsCnt > 0));
+
       const isLimitReached = isSports
         ? (sportsMaxed || totalMaxed)
         : ((stageMaxed && nonStageMaxed) || totalMaxed);
 
       let incomplete = false;
       if (isSports) {
-        incomplete = lim.minSports > 0 ? sportsCnt < lim.minSports : sportsCnt === 0;
+        incomplete = lim.minSports > 0 ? sportsShort : sportsCnt === 0;
       } else {
         const hasMin = lim.minStage > 0 || lim.minNonStage > 0;
-        incomplete = hasMin
-          ? (stageCnt < lim.minStage || nonStageCnt < lim.minNonStage)
-          : (indTotal === 0);
+        incomplete = hasMin ? (stageShort || nsShort) : (indTotal === 0);
       }
 
-      // 3-State Color Tier: 'red' (below min), 'black' (limit full), 'blue' (min met)
+      if (stageShort) totalStageShort++;
+      if (nsShort) totalNsShort++;
+
       let colorTier = 'blue';
       if (incomplete) {
         colorTier = 'red';
@@ -807,6 +947,9 @@
         stageCnt, nonStageCnt, sportsCnt, groupCnt, indTotal,
         totalEntries: progList.length,
         stageMaxed, nonStageMaxed, sportsMaxed, totalMaxed,
+        stageShort, stageNeed, stageMet,
+        nsShort, nsNeed, nsMet,
+        sportsShort, sportsNeed, sportsMet,
         isLimitReached,
         incomplete,
         colorTier
@@ -833,6 +976,8 @@
       totalStudents: teamParts.length,
       totalEntries: myRegs.length,
       totalIncomplete,
+      totalStageShort,
+      totalNsShort,
       totalMinMet,
       totalLimitReached,
       topicRequired,
@@ -883,9 +1028,7 @@
         const hit = findKpiCardFromLabel(el);
         if (hit) {
           const desired = String(stats.totalEntries);
-          if (hit.numEl.textContent.trim() !== desired) {
-            hit.numEl.textContent = desired;
-          }
+          if (hit.numEl.textContent.trim() !== desired) hit.numEl.textContent = desired;
           const subEl = Array.from(hit.card.querySelectorAll('div, span, p')).find(s =>
             s.children.length === 0 && /Song\/Topic\s+submitted/i.test(s.textContent || '')
           );
@@ -900,9 +1043,7 @@
         const hit = findKpiCardFromLabel(el);
         if (hit) {
           const desired = String(stats.totalIncomplete);
-          if (hit.numEl.textContent.trim() !== desired) {
-            hit.numEl.textContent = desired;
-          }
+          if (hit.numEl.textContent.trim() !== desired) hit.numEl.textContent = desired;
           if (stats.totalIncomplete === 0) {
             hit.numEl.style.setProperty('color', '#16a34a', 'important');
             hit.card.style.setProperty('border-color', '#86efac', 'important');
@@ -941,17 +1082,13 @@
 
         if (entCol >= 0) {
           const desiredEnt = String(cStat.entries);
-          if (tds[entCol].textContent.trim() !== desiredEnt) {
-            tds[entCol].textContent = desiredEnt;
-          }
+          if (tds[entCol].textContent.trim() !== desiredEnt) tds[entCol].textContent = desiredEnt;
         }
         if (incCol >= 0) {
           const cell = tds[incCol];
           const pill = cell.querySelector('span, div') || cell;
           const desiredInc = String(cStat.incomplete);
-          if (pill.textContent.trim() !== desiredInc) {
-            pill.textContent = desiredInc;
-          }
+          if (pill.textContent.trim() !== desiredInc) pill.textContent = desiredInc;
           stylePill(pill, cStat.incomplete === 0 ? 'ok' : 'err');
         }
       });
@@ -959,24 +1096,16 @@
   }
 
   // =========================================================
-  // 5B. RECONCILE "Team Participants" — 3-COLOR FULL-ROW CODING
-  //     BLUE = Minimum Reached | BLACK = Limit Reached | RED = Below Minimum
+  // 5B. RECONCILE "Team Participants" — 3-COLOR CODING + PER-ITEM SHORTFALL ALERTS
   // =========================================================
-  function buildStatusRequirementText(sInfo) {
-    if (!sInfo.incomplete) {
-      return sInfo.isLimitReached ? '⚫ Limit Full' : '🔵 Minimum Met';
-    }
-    if (isSports) {
-      return `🔴 Sports ${sInfo.sportsCnt}/${Math.max(1, sInfo.lim.minSports)}`;
-    }
-    const missing = [];
-    if (sInfo.lim.minStage > 0 && sInfo.stageCnt < sInfo.lim.minStage) {
-      missing.push(`Stage ${sInfo.stageCnt}/${sInfo.lim.minStage}`);
-    }
-    if (sInfo.lim.minNonStage > 0 && sInfo.nonStageCnt < sInfo.lim.minNonStage) {
-      missing.push(`Non-Stage ${sInfo.nonStageCnt}/${sInfo.lim.minNonStage}`);
-    }
-    return missing.length ? `🔴 ${missing.join(', ')}` : '🔴 Not Registered';
+  function matchesQuickFilter(sInfo, f) {
+    if (f === 'all') return true;
+    if (f === 'incomplete') return sInfo.incomplete;
+    if (f === 'stage_short') return sInfo.stageShort;
+    if (f === 'ns_short') return sInfo.nsShort;
+    if (f === 'blue') return sInfo.colorTier === 'blue';
+    if (f === 'black') return sInfo.colorTier === 'black';
+    return true;
   }
 
   function reconcileTeamParticipantsView(stats) {
@@ -999,7 +1128,7 @@
     }
     if (!panel) return;
 
-    // 1) Update "(XX incomplete)" in the subtitle
+    // 1) Update "(XX incomplete)" in subtitle
     const subEls = Array.from(panel.querySelectorAll('p, div, span')).filter(el =>
       el.offsetParent !== null &&
       !el.closest('table') &&
@@ -1017,7 +1146,7 @@
       }
     });
 
-    // 2) Add / update compact 3-color legend right below the subtitle
+    // 2) Clickable Color Legend + Specific Stage / Non-Stage Shortfall Filter Bar
     let legend = panel.querySelector('.trsb-legend-bar');
     if (!legend && subEls[0]) {
       legend = document.createElement('div');
@@ -1025,18 +1154,30 @@
       subEls[0].insertAdjacentElement('afterend', legend);
     }
     if (legend) {
-      const lgHtml = `
-        <span class="trsb-lg-pill trsb-lg-red">🔴 Below Minimum (${stats.totalIncomplete})</span>
-        <span class="trsb-lg-pill trsb-lg-blue">🔵 Minimum Reached (${stats.totalMinMet})</span>
-        <span class="trsb-lg-pill trsb-lg-black">⚫ Limit Reached (${stats.totalLimitReached})</span>
-      `;
-      if (legend.dataset.trsbLgSig !== `${stats.totalIncomplete}_${stats.totalMinMet}_${stats.totalLimitReached}`) {
-        legend.dataset.trsbLgSig = `${stats.totalIncomplete}_${stats.totalMinMet}_${stats.totalLimitReached}`;
-        legend.innerHTML = lgHtml;
+      const lgSig = `${stats.totalStudents}_${stats.totalIncomplete}_${stats.totalStageShort}_${stats.totalNsShort}_${stats.totalMinMet}_${stats.totalLimitReached}_${tpQuickFilter}`;
+      if (legend.dataset.trsbLgSig !== lgSig) {
+        legend.dataset.trsbLgSig = lgSig;
+        legend.innerHTML = `
+          <button type="button" class="trsb-lg-btn trsb-lg-all ${tpQuickFilter === 'all' ? 'active' : ''}" data-trsb-qf="all">👥 All (${stats.totalStudents})</button>
+          <button type="button" class="trsb-lg-btn trsb-lg-red ${tpQuickFilter === 'incomplete' ? 'active' : ''}" data-trsb-qf="incomplete">🔴 Below Min (${stats.totalIncomplete})</button>
+          ${!isSports ? `
+            <button type="button" class="trsb-lg-btn trsb-lg-warn ${tpQuickFilter === 'stage_short' ? 'active' : ''}" data-trsb-qf="stage_short">🎭 Stage Min Short (${stats.totalStageShort})</button>
+            <button type="button" class="trsb-lg-btn trsb-lg-warn ${tpQuickFilter === 'ns_short' ? 'active' : ''}" data-trsb-qf="ns_short">✍️ Non-Stage Min Short (${stats.totalNsShort})</button>
+          ` : ''}
+          <button type="button" class="trsb-lg-btn trsb-lg-blue ${tpQuickFilter === 'blue' ? 'active' : ''}" data-trsb-qf="blue">🔵 Min Reached (${stats.totalMinMet})</button>
+          <button type="button" class="trsb-lg-btn trsb-lg-black ${tpQuickFilter === 'black' ? 'active' : ''}" data-trsb-qf="black">⚫ Limit Full (${stats.totalLimitReached})</button>
+        `;
+        legend.querySelectorAll('[data-trsb-qf]').forEach(b => {
+          b.onclick = () => {
+            tpQuickFilter = b.dataset.trsbQf;
+            legend.dataset.trsbLgSig = '';
+            runAllViewsReconcile();
+          };
+        });
       }
     }
 
-    // 3) Reconcile every student row in the Team Participants table
+    // 3) Reconcile every student row
     const tbl = panel.querySelector('table');
     if (!tbl) return;
 
@@ -1052,7 +1193,6 @@
     if (admCol < 0 || nameCol < 0) return;
 
     const isDark = document.body.classList.contains('fest-dark');
-
     const statusSel = Array.from(panel.querySelectorAll('select')).find(sel =>
       /All\s+Status/i.test(sel.textContent || '')
     );
@@ -1070,18 +1210,19 @@
 
       tr.dataset.trsbTpAdm = admKey;
 
-      if (statusFilterVal === 'incomplete' && !sInfo.incomplete) {
+      const hideByDropdown = statusFilterVal === 'incomplete' && !sInfo.incomplete;
+      const hideByQuick = !matchesQuickFilter(sInfo, tpQuickFilter);
+      if (hideByDropdown || hideByQuick) {
         tr.style.setProperty('display', 'none', 'important');
         return;
-      } else if (tr.style.display === 'none' && statusFilterVal !== 'incomplete') {
+      } else if (tr.style.display === 'none') {
         tr.style.removeProperty('display');
       }
 
-      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.groupCnt}_${sInfo.totalEntries}_${sInfo.colorTier}_${isDark}`;
+      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.groupCnt}_${sInfo.totalEntries}_${sInfo.colorTier}_${sInfo.stageShort}_${sInfo.nsShort}_${isDark}`;
       if (tr.dataset.trsbTpSig === sig) return;
       tr.dataset.trsbTpSig = sig;
 
-      // Apply exact 3-color CSS class to the entire row (colors ALL details of the student!)
       tr.classList.remove('trsb-row-blue', 'trsb-row-black', 'trsb-row-red');
       tr.style.removeProperty('background-color');
       tr.style.removeProperty('border-left-color');
@@ -1094,8 +1235,29 @@
           : (sInfo.colorTier === 'blue' ? 'trsb-row-blue' : 'trsb-row-red');
       tr.classList.add(rowCls);
 
-      // Name column: update "X Arts programs registered" subtitle
+      // Name column: show specific per-item minimum shortfall alert RIGHT NEXT TO THE STUDENT'S NAME!
       const nameTd = tds[nameCol];
+      nameTd.querySelector('.trsb-name-alert')?.remove();
+
+      const alertTxt = buildNameShortfallBadgeText(sInfo);
+      if (alertTxt) {
+        const nameAnchor =
+          nameTd.querySelector('a, button, span[onclick], strong') ||
+          Array.from(nameTd.querySelectorAll('div, span')).find(el =>
+            el.children.length === 0 &&
+            (el.textContent || '').trim().length > 0 &&
+            !/programs?\s+registered/i.test(el.textContent || '')
+          );
+        const badge = document.createElement('span');
+        badge.className = 'trsb-name-alert';
+        badge.textContent = alertTxt;
+        if (nameAnchor && nameAnchor.parentElement) {
+          nameAnchor.insertAdjacentElement('afterend', badge);
+        } else {
+          nameTd.appendChild(badge);
+        }
+      }
+
       const subLeaf = Array.from(nameTd.querySelectorAll('div, span, small, p')).find(el =>
         el.children.length === 0 && /\d+\s+(Arts|Sports)\s+programs?\s+registered/i.test(el.textContent || '')
       );
@@ -1103,46 +1265,65 @@
         subLeaf.textContent = `${sInfo.totalEntries} ${activeWing} program${sInfo.totalEntries === 1 ? '' : 's'} registered${sInfo.groupCnt > 0 ? ` (${sInfo.indTotal} Ind + ${sInfo.groupCnt} Grp)` : ''}`;
       }
 
-      const clearInlineColors = el => {
+      const resetPill = el => {
         if (!el) return;
         el.style.removeProperty('background-color');
         el.style.removeProperty('color');
         el.style.removeProperty('-webkit-text-fill-color');
         el.style.removeProperty('border-color');
+        el.classList.remove('trsb-pill-met', 'trsb-pill-short');
+        el.classList.add('trsb-pill');
       };
 
-      // Stage column
+      // STAGE column: specifically mark short vs met!
       if (stageCol >= 0 && tds[stageCol]) {
         const pill = tds[stageCol].querySelector('span, div') || tds[stageCol];
-        pill.textContent = `${sInfo.stageCnt}/${sInfo.lim.maxStage}`;
-        clearInlineColors(pill);
-        pill.classList.add('trsb-pill');
+        resetPill(pill);
+        if (sInfo.stageShort) {
+          pill.textContent = `⚠️ ${sInfo.stageCnt}/${sInfo.lim.maxStage} • Min ${sInfo.lim.minStage}`;
+          pill.classList.add('trsb-pill-short');
+        } else if (sInfo.incomplete && sInfo.stageMet) {
+          pill.textContent = `✓ ${sInfo.stageCnt}/${sInfo.lim.maxStage}`;
+          pill.classList.add('trsb-pill-met');
+        } else {
+          pill.textContent = `${sInfo.stageCnt}/${sInfo.lim.maxStage}`;
+        }
       }
 
-      // Non-Stage column
+      // NON-STAGE column: specifically mark short vs met!
       if (nsCol >= 0 && tds[nsCol]) {
         const pill = tds[nsCol].querySelector('span, div') || tds[nsCol];
-        pill.textContent = `${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}`;
-        clearInlineColors(pill);
-        pill.classList.add('trsb-pill');
+        resetPill(pill);
+        if (sInfo.nsShort) {
+          pill.textContent = `⚠️ ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage} • Min ${sInfo.lim.minNonStage}`;
+          pill.classList.add('trsb-pill-short');
+        } else if (sInfo.incomplete && sInfo.nsMet) {
+          pill.textContent = `✓ ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}`;
+          pill.classList.add('trsb-pill-met');
+        } else {
+          pill.textContent = `${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}`;
+        }
       }
 
-      // Sports column
+      // SPORTS column
       if (sportsCol >= 0 && tds[sportsCol]) {
         const pill = tds[sportsCol].querySelector('span, div') || tds[sportsCol];
-        pill.textContent = `${sInfo.sportsCnt}/${sInfo.lim.maxSports}`;
-        clearInlineColors(pill);
-        pill.classList.add('trsb-pill');
+        resetPill(pill);
+        if (sInfo.sportsShort) {
+          pill.textContent = `⚠️ ${sInfo.sportsCnt}/${sInfo.lim.maxSports} • Min ${sInfo.lim.minSports}`;
+          pill.classList.add('trsb-pill-short');
+        } else {
+          pill.textContent = `${sInfo.sportsCnt}/${sInfo.lim.maxSports}`;
+        }
       }
 
-      // Total column (Individual total + optional Grp badge)
+      // TOTAL column
       if (totCol >= 0 && tds[totCol]) {
         const totCell = tds[totCol];
         totCell.querySelector('.trsb-tp-grp')?.remove();
         const pill = totCell.querySelector('span, div') || totCell;
+        resetPill(pill);
         pill.textContent = String(sInfo.indTotal);
-        clearInlineColors(pill);
-        pill.classList.add('trsb-pill');
 
         if (sInfo.groupCnt > 0) {
           const gp = document.createElement('span');
@@ -1154,17 +1335,85 @@
         }
       }
 
-      // Status column
+      // STATUS column
       if (statusCol >= 0 && tds[statusCol]) {
         const pill = tds[statusCol].querySelector('span, div') || tds[statusCol];
+        resetPill(pill);
         pill.textContent = buildStatusRequirementText(sInfo);
-        clearInlineColors(pill);
-        pill.classList.add('trsb-pill');
+        if (sInfo.incomplete && (sInfo.stageShort || sInfo.nsShort || sInfo.sportsShort)) {
+          pill.classList.add('trsb-pill-short');
+        }
       }
     });
   }
 
-  // Live Student Detail Popup when clicking a student name inside Team Participants
+  // =========================================================
+  // 5C. ENHANCE "Program Registration" RIGHT-SIDE STUDENT CARDS (#tprStudioRoot)
+  // =========================================================
+  function reconcileProgramRegCards(stats) {
+    const tprRoot = document.getElementById('tprStudioRoot');
+    if (!tprRoot || tprRoot.offsetParent === null) return;
+
+    tprRoot.querySelectorAll('.tpr-stu-card[data-tpr-stu-card]').forEach(card => {
+      const pid = String(card.dataset.tprStuCard || '');
+      const sInfo = stats.stuStatsById[pid];
+      if (!sInfo) return;
+
+      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.stageShort}_${sInfo.nsShort}_${sInfo.incomplete}`;
+      if (card.dataset.trsbTprSig === sig) return;
+      card.dataset.trsbTprSig = sig;
+
+      card.querySelector('.trsb-tpr-short-bar')?.remove();
+      const alertTxt = buildNameShortfallBadgeText(sInfo);
+      if (alertTxt) {
+        const topEl = card.querySelector('.tpr-stu-top');
+        const bar = document.createElement('div');
+        bar.className = 'trsb-tpr-short-bar';
+        bar.textContent = alertTxt;
+        if (topEl) topEl.insertAdjacentElement('afterend', bar);
+        else card.insertBefore(bar, card.firstChild);
+      }
+
+      // Specifically mark which pill is short vs met inside the card
+      card.querySelectorAll('.tpr-cnt-pill').forEach(pill => {
+        const t = (pill.textContent || '').trim();
+        if (!isSports && /Stg:\s*\d+\/\d+/i.test(t)) {
+          if (sInfo.stageShort) {
+            pill.textContent = `⚠️ Stg: ${sInfo.stageCnt}/${sInfo.lim.maxStage} (Min ${sInfo.lim.minStage})`;
+            pill.style.setProperty('background-color', '#dc2626', 'important');
+            pill.style.setProperty('color', '#ffffff', 'important');
+            pill.style.setProperty('border-color', '#991b1b', 'important');
+          } else if (sInfo.stageMet) {
+            pill.textContent = `✓ Stg: ${sInfo.stageCnt}/${sInfo.lim.maxStage}`;
+            pill.style.setProperty('background-color', '#dbeafe', 'important');
+            pill.style.setProperty('color', '#1d4ed8', 'important');
+            pill.style.setProperty('border-color', '#60a5fa', 'important');
+          }
+        } else if (!isSports && /NS:\s*\d+\/\d+/i.test(t)) {
+          if (sInfo.nsShort) {
+            pill.textContent = `⚠️ NS: ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage} (Min ${sInfo.lim.minNonStage})`;
+            pill.style.setProperty('background-color', '#dc2626', 'important');
+            pill.style.setProperty('color', '#ffffff', 'important');
+            pill.style.setProperty('border-color', '#991b1b', 'important');
+          } else if (sInfo.nsMet) {
+            pill.textContent = `✓ NS: ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}`;
+            pill.style.setProperty('background-color', '#dbeafe', 'important');
+            pill.style.setProperty('color', '#1d4ed8', 'important');
+            pill.style.setProperty('border-color', '#60a5fa', 'important');
+          }
+        } else if (isSports && /Sprt:\s*\d+\/\d+/i.test(t)) {
+          if (sInfo.sportsShort) {
+            pill.textContent = `⚠️ Sprt: ${sInfo.sportsCnt}/${sInfo.lim.maxSports} (Min ${sInfo.lim.minSports})`;
+            pill.style.setProperty('background-color', '#dc2626', 'important');
+            pill.style.setProperty('color', '#ffffff', 'important');
+            pill.style.setProperty('border-color', '#991b1b', 'important');
+          }
+        }
+      });
+    });
+  }
+
+  // Live Student Detail Popup (with explicit shortfall alert banner!)
   function openLiveStudentPopup(sInfo) {
     document.getElementById('trsbStuModal')?.remove();
     const p = sInfo.p;
@@ -1174,6 +1423,7 @@
 
     const tierBg = sInfo.colorTier === 'black' ? '#e2e8f0' : (sInfo.colorTier === 'blue' ? '#dbeafe' : '#fee2e2');
     const tierClr = sInfo.colorTier === 'black' ? '#000000' : (sInfo.colorTier === 'blue' ? '#1d4ed8' : '#b91c1c');
+    const alertTxt = buildNameShortfallBadgeText(sInfo);
 
     const wrap = document.createElement('div');
     wrap.id = 'trsbStuModal';
@@ -1209,15 +1459,20 @@
         </div>
 
         <div style="padding:16px 20px;overflow-y:auto;flex:1;">
+          ${alertTxt ? `
+            <div style="margin-bottom:12px;padding:10px 13px;border-radius:12px;background:#dc2626;color:#ffffff;font-size:12.5px;font-weight:900;">
+              ${esc(alertTxt)}
+            </div>
+          ` : ''}
+
           <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;">
             ${isSports
-              ? `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${tierBg};color:${tierClr};">⚽ Sports: ${sInfo.sportsCnt}/${sInfo.lim.maxSports}</span>`
-              : `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${tierBg};color:${tierClr};">🎭 Stage: ${sInfo.stageCnt}/${sInfo.lim.maxStage}</span>
-                 <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${tierBg};color:${tierClr};">✍️ Non-Stage: ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}</span>`
+              ? `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.sportsShort ? '#dc2626' : tierBg};color:${sInfo.sportsShort ? '#ffffff' : tierClr};">⚽ Sports: ${sInfo.sportsCnt}/${sInfo.lim.maxSports}${sInfo.sportsShort ? ` (Min ${sInfo.lim.minSports})` : ''}</span>`
+              : `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.stageShort ? '#dc2626' : '#dbeafe'};color:${sInfo.stageShort ? '#ffffff' : '#1d4ed8'};">${sInfo.stageShort ? '⚠️' : '✓'} Stage: ${sInfo.stageCnt}/${sInfo.lim.maxStage}${sInfo.stageShort ? ` (Min ${sInfo.lim.minStage})` : ''}</span>
+                 <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${sInfo.nsShort ? '#dc2626' : '#dbeafe'};color:${sInfo.nsShort ? '#ffffff' : '#1d4ed8'};">${sInfo.nsShort ? '⚠️' : '✓'} Non-Stage: ${sInfo.nonStageCnt}/${sInfo.lim.maxNonStage}${sInfo.nsShort ? ` (Min ${sInfo.lim.minNonStage})` : ''}</span>`
             }
             <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${tierBg};color:${tierClr};">Ind. Total: ${sInfo.indTotal}</span>
-            ${sInfo.groupCnt > 0 ? `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${tierBg};color:${tierClr};">👥 Group / Gen: ${sInfo.groupCnt}</span>` : ''}
-            <span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:${tierBg};color:${tierClr};">${esc(buildStatusRequirementText(sInfo))}</span>
+            ${sInfo.groupCnt > 0 ? `<span style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:800;background:#f3e8ff;color:#6b21a8;">👥 Group / Gen: ${sInfo.groupCnt}</span>` : ''}
           </div>
 
           <div style="font-size:12.5px;font-weight:900;margin-bottom:9px;">
@@ -1259,7 +1514,7 @@
   }
 
   // =========================================================
-  // 5C. RECONCILE "Search — <TEAM>" CANDIDATE CARDS
+  // 5D. RECONCILE "Search — <TEAM>" CANDIDATE CARDS (WITH PER-ITEM SHORTFALL)
   // =========================================================
   function reconcileSearchView(stats) {
     const searchHeading = Array.from(document.querySelectorAll('h1, h2, h3, div')).find(el =>
@@ -1277,9 +1532,9 @@
     const candidates = Array.from(searchBox.querySelectorAll('div')).filter(el => {
       if (el.offsetParent === null) return false;
       const t = el.textContent || '';
-      if (t.length < 12 || t.length > 900) return false;
+      if (t.length < 12 || t.length > 1000) return false;
       const hasAdmBadge = /#[A-Za-z0-9_-]{1,12}/.test(t);
-      const hasStatusPill = /(Stage:\s*\d+|Sports:\s*\d+|Incomplete|Complete|Minimum\s+Met|Limit\s+Full|Registered)/i.test(t);
+      const hasStatusPill = /(Stage:\s*\d+|Sports:\s*\d+|Incomplete|Complete|Minimum\s+Met|Limit\s+Full|Short)/i.test(t);
       const hasNestedCandidate = Array.from(el.children).some(c =>
         /#[A-Za-z0-9_-]{1,12}/.test(c.textContent || '') && /(Stage:\s*\d+|Sports:\s*\d+)/i.test(c.textContent || '')
       );
@@ -1293,7 +1548,7 @@
       const sInfo = stats.stuStatsByAdm[admKey];
       if (!sInfo) return;
 
-      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.groupCnt}_${sInfo.totalEntries}_${sInfo.colorTier}`;
+      const sig = `${sInfo.stageCnt}_${sInfo.nonStageCnt}_${sInfo.sportsCnt}_${sInfo.groupCnt}_${sInfo.totalEntries}_${sInfo.colorTier}_${sInfo.stageShort}_${sInfo.nsShort}`;
       if (card.dataset.trsbSig === sig) return;
       card.dataset.trsbSig = sig;
 
@@ -1304,15 +1559,37 @@
       leafEls.forEach(el => {
         const txt = (el.textContent || '').trim();
         if (!isSports && /Stage:\s*\d+/i.test(txt)) {
-          el.textContent = `🎭 Stage: ${sInfo.stageCnt}`;
+          if (sInfo.stageShort) {
+            el.textContent = `⚠️ Stage: ${sInfo.stageCnt} (Min ${sInfo.lim.minStage})`;
+            el.style.setProperty('background-color', '#dc2626', 'important');
+            el.style.setProperty('color', '#ffffff', 'important');
+          } else {
+            el.textContent = `✓ Stage: ${sInfo.stageCnt}`;
+            stylePill(el, 'blue');
+          }
         } else if (!isSports && /\bNS:\s*\d+/i.test(txt)) {
-          el.textContent = `✍️ NS: ${sInfo.nonStageCnt}`;
+          if (sInfo.nsShort) {
+            el.textContent = `⚠️ NS: ${sInfo.nonStageCnt} (Min ${sInfo.lim.minNonStage})`;
+            el.style.setProperty('background-color', '#dc2626', 'important');
+            el.style.setProperty('color', '#ffffff', 'important');
+          } else {
+            el.textContent = `✓ NS: ${sInfo.nonStageCnt}`;
+            stylePill(el, 'blue');
+          }
         } else if (isSports && /Sports:\s*\d+/i.test(txt)) {
-          el.textContent = `⚽ Sports: ${sInfo.sportsCnt}`;
-        } else if (/^(🔴\s*|✅\s*|🔵\s*|⚫\s*)?(Incomplete|Complete|Minimum\s+Met|Limit\s+Full)$/i.test(txt)) {
+          if (sInfo.sportsShort) {
+            el.textContent = `⚠️ Sports: ${sInfo.sportsCnt} (Min ${sInfo.lim.minSports})`;
+            el.style.setProperty('background-color', '#dc2626', 'important');
+            el.style.setProperty('color', '#ffffff', 'important');
+          } else {
+            el.textContent = `✓ Sports: ${sInfo.sportsCnt}`;
+            stylePill(el, 'blue');
+          }
+        } else if (/^(🔴\s*|✅\s*|🔵\s*|⚫\s*)?(Incomplete|Complete|Minimum\s+Met|Limit\s+Full|Stage|Non-Stage)/i.test(txt) && !/Stage:\s*\d+|NS:\s*\d+/i.test(txt)) {
           if (sInfo.colorTier === 'red') {
-            el.textContent = '🔴 Incomplete';
-            stylePill(el, 'err');
+            el.textContent = buildStatusRequirementText(sInfo);
+            el.style.setProperty('background-color', '#dc2626', 'important');
+            el.style.setProperty('color', '#ffffff', 'important');
           } else if (sInfo.colorTier === 'black') {
             el.textContent = '⚫ Limit Full';
             stylePill(el, 'black');
@@ -1323,9 +1600,23 @@
         }
       });
 
+      // Specific shortfall alert pill right next to the student name in Search card
+      card.querySelector('.trsb-search-name-alert')?.remove();
+      const alertTxt = buildNameShortfallBadgeText(sInfo);
+      if (alertTxt) {
+        const headerRow = card.firstElementChild;
+        if (headerRow) {
+          const alertBar = document.createElement('div');
+          alertBar.className = 'trsb-search-name-alert';
+          alertBar.textContent = alertTxt;
+          alertBar.style.cssText = 'margin:6px 0 2px;display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:900;background:#dc2626;color:#ffffff;';
+          headerRow.insertAdjacentElement('afterend', alertBar);
+        }
+      }
+
       card.querySelector('.trsb-grp-pill')?.remove();
       if (sInfo.groupCnt > 0) {
-        const statusEl = leafEls.find(el => /(Incomplete|Complete|Minimum\s+Met|Limit\s+Full)/i.test(el.textContent || ''));
+        const statusEl = leafEls.find(el => /(Incomplete|Complete|Minimum\s+Met|Limit\s+Full|Short)/i.test(el.textContent || ''));
         if (statusEl && statusEl.parentElement) {
           const gp = document.createElement('span');
           gp.className = 'trsb-grp-pill';
@@ -1399,6 +1690,7 @@
     try {
       reconcileDashboardView(stats);
       reconcileTeamParticipantsView(stats);
+      reconcileProgramRegCards(stats);
       reconcileSearchView(stats);
     } finally {
       isReconcilingDom = false;
