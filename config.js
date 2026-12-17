@@ -430,7 +430,8 @@ const db = window.supabase.createClient(
     'admin-menu-organizer.js',
     'admin-min-alerts.js',
     'admin-reg-allteams-fix.js',
-    'theme-contrast-fix.js'
+    'theme-contrast-fix.js',
+    'admin-smooth-performance.js'
   ];
 
   let done = 0;
