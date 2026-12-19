@@ -431,6 +431,7 @@ const db = window.supabase.createClient(
     'admin-min-alerts.js',
     'admin-reg-allteams-fix.js',
     'theme-contrast-fix.js',
+    'reg-codes-searchable-select.js',
     'admin-smooth-performance.js'
   ];
 
