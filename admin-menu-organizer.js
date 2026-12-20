@@ -969,8 +969,22 @@
   }
 
   // =========================================================
-  // 7. BOOTSTRAP & LIVE COORDINATION
+  // 7. BOOTSTRAP & LIVE COORDINATION (LOW-CPU, SCROLL-AWARE)
   // =========================================================
+  function allWidgetsAdopted() {
+    const compHost = document.getElementById('amComplianceHost');
+    const judgSec = document.getElementById('section-judging-list');
+    const atSec = document.getElementById('section-all-teams-programs');
+    const statusHost = document.getElementById('amStatusHost');
+    const statusSec = document.getElementById('section-participants-status');
+    return Boolean(
+      compHost && compHost.children.length > 0 &&
+      judgSec && judgSec.children.length > 0 && !judgSec.querySelector('.am-empty-box') &&
+      atSec && atSec.children.length > 0 && !atSec.querySelector('.am-empty-box') &&
+      (!statusSec || (statusHost && statusSec.parentElement === statusHost))
+    );
+  }
+
   function runFullSync() {
     injectStyles();
     installTeamsAntiFlickerObserver();
@@ -986,9 +1000,8 @@
 
   function boot() {
     runFullSync();
-    setTimeout(runFullSync, 500);
-    setTimeout(runFullSync, 1400);
-    setTimeout(runFullSync, 2600);
+    setTimeout(runFullSync, 700);
+    setTimeout(() => { if (!allWidgetsAdopted()) runFullSync(); }, 1800);
 
     document.addEventListener('click', e => {
       if (state.isHydratingStatus) return;
@@ -1019,7 +1032,14 @@
     let obsTimer = null;
     const obs = new MutationObserver(() => {
       if (state.isHydratingStatus) return;
+      if (typeof window.__aspShouldYield === 'function' && window.__aspShouldYield()) return;
       installTeamsAntiFlickerObserver();
+
+      // Skip heavy DOM scans once sidebar buttons & widgets are already in place!
+      if (document.getElementById('amAllTeamsNavBtn') && document.getElementById('amJudgingNavBtn') && allWidgetsAdopted()) {
+        return;
+      }
+
       clearTimeout(obsTimer);
       obsTimer = setTimeout(() => {
         ensureAllNewSidebarMenus();
@@ -1029,15 +1049,15 @@
           const navBtn = document.getElementById(navId);
           if (navBtn) setSidebarHighlight(navBtn);
         }
-      }, 200);
+      }, 300);
     });
     if (document.body) obs.observe(document.body, { childList: true, subtree: true });
 
     if (typeof db !== 'undefined' && db.auth) {
       db.auth.onAuthStateChange((_e, session) => {
         if (session) {
-          setTimeout(runFullSync, 500);
-          setTimeout(runFullSync, 1600);
+          setTimeout(runFullSync, 650);
+          setTimeout(() => { if (!allWidgetsAdopted()) runFullSync(); }, 1800);
         }
       });
     }

@@ -2132,19 +2132,23 @@
   }
 
   // =========================================================
-  // 8. MOUNTING & COORDINATION WITH admin-menu-organizer.js
+  // 8. LAZY ON-DEMAND MOUNTING (RENDERS ONLY WHEN TAB IS VISIBLE!)
   // =========================================================
+  function isVisible(el) {
+    return Boolean(el && el.offsetParent !== null && getComputedStyle(el).display !== 'none');
+  }
+
   function mountAndRenderBoth(opts = {}) {
     if (isRendering) return;
     isRendering = true;
     try {
       injectStyles();
 
-      // 1) Mount inside 6. Registration & Codes -> replaces ONLY broken Admin Quick Slot Registration
+      // 1) Mount inside 6. Registration & Codes -> render ONLY when section is visible!
       const regSec = findRegistrationsSection();
       if (regSec) {
         const legacyQuick = findBrokenQuickRegLegacyRoot(regSec);
-        if (legacyQuick) {
+        if (legacyQuick && legacyQuick.getAttribute('data-araf-legacy-hidden') !== '1') {
           legacyQuick.setAttribute('data-araf-legacy-hidden', '1');
         }
         let qRoot = document.getElementById('arafQuickRegRoot');
@@ -2152,22 +2156,23 @@
           qRoot = document.createElement('div');
           qRoot.id = 'arafQuickRegRoot';
           qRoot.className = 'araf-wrap';
-          if (legacyQuick && legacyQuick.parentElement) {
-            legacyQuick.insertAdjacentElement('afterend', qRoot);
-          } else {
-            regSec.appendChild(qRoot);
-          }
+          if (legacyQuick && legacyQuick.parentElement) legacyQuick.insertAdjacentElement('afterend', qRoot);
+          else regSec.appendChild(qRoot);
         }
-        if (st.loaded) renderQuickSlotReg(qRoot, opts);
+        if (st.loaded && isVisible(regSec)) {
+          renderQuickSlotReg(qRoot, opts);
+        }
       }
 
-      // 2) Mount inside 7. Arts/Sports Programs & All-Teams Participants (#section-all-teams-programs)
+      // 2) Mount inside 7. Arts/Sports Programs & All-Teams -> render ONLY when section is visible!
       const atSec = document.getElementById('section-all-teams-programs');
       if (atSec) {
         Array.from(atSec.children).forEach(ch => {
           if (ch.id === 'arafAllTeamsRoot') return;
           if (ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') return;
-          ch.setAttribute('data-araf-legacy-hidden', '1');
+          if (ch.getAttribute('data-araf-legacy-hidden') !== '1') {
+            ch.setAttribute('data-araf-legacy-hidden', '1');
+          }
         });
         let aRoot = document.getElementById('arafAllTeamsRoot');
         if (!aRoot) {
@@ -2176,7 +2181,9 @@
           aRoot.className = 'araf-wrap';
           atSec.appendChild(aRoot);
         }
-        if (st.loaded) renderAllTeamsHub(aRoot);
+        if (st.loaded && isVisible(atSec)) {
+          renderAllTeamsHub(aRoot);
+        }
       }
     } finally {
       isRendering = false;
@@ -2185,38 +2192,26 @@
 
   function boot() {
     injectStyles();
-    loadAllAdminData(false);
-    setTimeout(() => loadAllAdminData(false), 900);
-    setTimeout(() => mountAndRenderBoth(), 1800);
+    // Defer initial background data fetch slightly so login & first menu click stay 100% instant
+    setTimeout(() => loadAllAdminData(false), 1200);
 
     document.addEventListener('click', e => {
       const btn = e.target && e.target.closest('button');
       if (!btn) return;
-      if (btn.id === 'amAllTeamsNavBtn' || /Registration\s*&?\s*Codes/i.test((btn.textContent || '').trim())) {
+      const isTargetNav =
+        btn.id === 'amAllTeamsNavBtn' ||
+        /Registration\s*&?\s*Codes/i.test((btn.textContent || '').trim());
+      if (isTargetNav) {
         setTimeout(() => {
           if (!st.loaded || st.items.length === 0) loadAllAdminData(true);
           else mountAndRenderBoth();
-        }, 120);
+        }, 60);
       }
     }, true);
 
-    let obsTimer = null;
-    const obs = new MutationObserver(() => {
-      if (isRendering) return;
-      clearTimeout(obsTimer);
-      obsTimer = setTimeout(() => {
-        const regSec = findRegistrationsSection();
-        const atSec = document.getElementById('section-all-teams-programs');
-        const needQuick = regSec && (!document.getElementById('arafQuickRegRoot') || findBrokenQuickRegLegacyRoot(regSec)?.getAttribute('data-araf-legacy-hidden') !== '1');
-        const needAt = atSec && (!document.getElementById('arafAllTeamsRoot') || Array.from(atSec.children).some(c => c.id !== 'arafAllTeamsRoot' && c.tagName !== 'SCRIPT' && c.tagName !== 'STYLE' && c.getAttribute('data-araf-legacy-hidden') !== '1'));
-        if (needQuick || needAt) mountAndRenderBoth();
-      }, 220);
-    });
-    if (document.body) obs.observe(document.body, { childList: true, subtree: true });
-
     if (typeof db !== 'undefined' && db.auth) {
       db.auth.onAuthStateChange((_e, session) => {
-        if (session) setTimeout(() => loadAllAdminData(true), 450);
+        if (session) setTimeout(() => loadAllAdminData(true), 1000);
       });
     }
   }
