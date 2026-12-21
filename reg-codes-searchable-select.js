@@ -1,7 +1,7 @@
 // reg-codes-searchable-select.js
 // Upgrades "1. Select Competition Item" & "2. Participant (Admission No)" inside
 // Admin Portal -> 6. Registration & Codes -> "Program Registration & Code Letters"
-// with a unified Type-to-Search + Full Dropdown Combobox (100% synced with native <select> & + Register).
+// with a unified Type-to-Search + Full Dropdown Combobox (100% English UI & synced with native <select>).
 (function () {
   if (!window.location.pathname.toLowerCase().includes('admin')) return;
   if (window.__rcsModuleLoaded) return;
@@ -33,7 +33,6 @@
       style = document.createElement('style');
       style.id = 'rcsComboStyles';
       style.textContent = `
-        /* Keep native <select> alive & synced in DOM without disturbing flex/grid layout */
         select.rcs-native-select {
           position: fixed !important;
           left: -9999px !important;
@@ -149,7 +148,6 @@
         }
         .rcs-clear-btn.rcs-hidden { display: none !important; }
 
-        /* Floating Portal Menu (Attached to body so NEVER clipped by card overflow!) */
         .rcs-portal-menu {
           position: fixed;
           z-index: 2147483000;
@@ -294,12 +292,11 @@
 
       if (!itemSel && (/Select\s+Competition\s+Item/i.test(combined) || /^Select\s+Item$/i.test(firstOpt.trim()))) {
         itemSel = sel;
-      } else if (!partSel && (/Participant\s*\(\s*Admission\s*No\s*\)/i.test(combined) || /Select\s+an\s+item\s+first|Select\s+Participant/i.test(firstOpt.trim()))) {
+      } else if (!partSel && (/(?:Participant|മത്സരാർത്ഥി)\s*\(\s*Admission\s*No\s*\)/i.test(combined) || /Select\s+an\s+item\s+first|Select\s+Participant/i.test(firstOpt.trim()))) {
         partSel = sel;
       }
     });
 
-    // Fallback: locate the two selects sharing the form row with the "+ Register" button
     const regBtn = Array.from(box.querySelectorAll('button')).find(b =>
       !b.closest('#arafQuickRegRoot') && /^\+?\s*Register$/i.test((b.textContent || '').trim())
     );
@@ -322,7 +319,7 @@
   }
 
   // =========================================================
-  // 3. SEARCHABLE DROPDOWN COMBOBOX BUILDER
+  // 3. SEARCHABLE DROPDOWN COMBOBOX BUILDER (100% ENGLISH)
   // =========================================================
   function highlightMatches(label, tokens) {
     if (!tokens.length) return esc(label);
@@ -337,7 +334,6 @@
 
     const isParticipant = config.role === 'participant';
 
-    // Hide native select out of visual layout while keeping it live for native JS
     sel.classList.add('rcs-native-select');
 
     const combo = document.createElement('div');
@@ -372,7 +368,6 @@
 
     sel.insertAdjacentElement('afterend', combo);
 
-    // Floating dropdown menu attached to document.body
     const menu = document.createElement('div');
     menu.className = 'rcs-portal-menu';
     menu.innerHTML = `
@@ -425,11 +420,8 @@
     }
 
     function syncFromSelect() {
-      const opts = getAllValidOptions();
       const selLabel = getSelectedOptionLabel();
       inp.placeholder = getPlaceholderText();
-
-      // Disable input only if native <select> is explicitly disabled
       inp.disabled = Boolean(sel.disabled);
 
       if (!isOpen || !isFiltering) {
@@ -520,7 +512,7 @@
         filteredOpts = [];
         activeIdx = -1;
         barCount.textContent = isParticipant ? '0 Participants' : '0 Items';
-        menuList.innerHTML = `<div class="rcs-empty">${isParticipant ? 'ആദ്യം 1. Select Competition Item തിരഞ്ഞെടുക്കുക.' : 'ഇനങ്ങൾ ഒന്നും ലഭ്യമല്ല.'}</div>`;
+        menuList.innerHTML = `<div class="rcs-empty">${isParticipant ? 'Please select 1. Select Competition Item first.' : 'No items available.'}</div>`;
         positionMenu();
         return;
       }
@@ -532,7 +524,7 @@
 
       if (!filteredOpts.length) {
         activeIdx = -1;
-        menuList.innerHTML = `<div class="rcs-empty">"${esc(q)}" — ഫലങ്ങളൊന്നും കണ്ടെത്തിയില്ല.</div>`;
+        menuList.innerHTML = `<div class="rcs-empty">No results found for "${esc(q)}".</div>`;
         positionMenu();
         return;
       }
@@ -545,7 +537,6 @@
         activeIdx = selIdx >= 0 ? selIdx : 0;
       }
 
-      // Render up to 350 items cleanly (instant rendering, zero lag)
       const slice = filteredOpts.slice(0, 350);
       menuList.innerHTML = slice.map((o, idx) => {
         const isSel = o.value === curVal;
@@ -557,7 +548,7 @@
           </div>
         `;
       }).join('') + (filteredOpts.length > 350
-        ? `<div class="rcs-empty" style="padding:8px;">കൂടുതൽ കാണാൻ ടൈപ്പ് ചെയ്ത് തിരയുക (+${filteredOpts.length - 350} more)</div>`
+        ? `<div class="rcs-empty" style="padding:8px;">Type to search more (+${filteredOpts.length - 350} more)</div>`
         : '');
 
       positionMenu();
@@ -623,7 +614,6 @@
       openMenu(false);
     }
 
-    // Input interactions
     inp.addEventListener('focus', () => {
       openMenu(false);
       setTimeout(() => {
@@ -645,10 +635,7 @@
     inp.addEventListener('keydown', e => {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        if (!isOpen) {
-          openMenu(false);
-          return;
-        }
+        if (!isOpen) { openMenu(false); return; }
         const items = menuList.querySelectorAll('.rcs-opt');
         if (!items.length) return;
         activeIdx = (activeIdx + 1) % items.length;
@@ -656,10 +643,7 @@
         items[activeIdx].scrollIntoView({ block: 'nearest' });
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        if (!isOpen) {
-          openMenu(false);
-          return;
-        }
+        if (!isOpen) { openMenu(false); return; }
         const items = menuList.querySelectorAll('.rcs-opt');
         if (!items.length) return;
         activeIdx = activeIdx <= 0 ? items.length - 1 : activeIdx - 1;
@@ -701,7 +685,6 @@
       }
     });
 
-    // Click option inside floating menu
     menuList.addEventListener('mousedown', e => e.preventDefault());
     menuList.addEventListener('click', e => {
       const optEl = e.target && e.target.closest('.rcs-opt[data-rcs-idx]');
@@ -711,7 +694,6 @@
       if (opt) applySelection(opt);
     });
 
-    // Close when clicking outside
     document.addEventListener('mousedown', e => {
       if (!isOpen) return;
       if (combo.contains(e.target) || menu.contains(e.target)) return;
@@ -721,7 +703,6 @@
     window.addEventListener('scroll', positionMenu, { capture: true, passive: true });
     window.addEventListener('resize', positionMenu, { passive: true });
 
-    // Sync whenever native JS changes <select> options, attributes, or value
     sel.addEventListener('change', syncFromSelect);
 
     const optObs = new MutationObserver(() => {
@@ -729,7 +710,6 @@
     });
     optObs.observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
 
-    // Hook programmatic `sel.value = ...` on this specific <select> instance only
     try {
       const protoDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
       if (protoDesc && protoDesc.get && protoDesc.set) {
@@ -772,7 +752,6 @@
         role: 'item',
         regBtn,
         onSelect: () => {
-          // Wait briefly for native JS to populate Participant options, then sync participant box
           setTimeout(() => {
             const pApi = partSel && enhancedSelects.get(partSel);
             if (pApi) pApi.syncFromSelect();

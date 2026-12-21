@@ -1,6 +1,7 @@
 // reg-timer-ticker.js
 // 1) Scheduled Registration Auto-Close Timer (Admin sets Date & Time -> Live Countdown -> Automatic DB & UI Lock on expiry)
 // 2) Live Breaking News Scrolling Ticker (Admin publishes/edits/toggles -> Instant TV-style bottom ticker on Team & Public Portals)
+// 3) 100% English Admin UI Labels (including automatic English conversion for native Malayalam headings/empty states)
 (function () {
   if (window.__rttModuleLoaded) return;
   window.__rttModuleLoaded = true;
@@ -157,6 +158,50 @@
   }
 
   // =========================================================
+  // 0. ADMIN NATIVE MALAYALAM UI -> ENGLISH CONVERTER
+  //    Cleanly replaces native Malayalam UI headings, labels & empty messages
+  //    in 5. Participants and 6. Registration & Codes (never touches user data!)
+  // =========================================================
+  const NATIVE_ML_UI_REPLACEMENTS = [
+    [/മത്സരാർത്ഥികളുടെ\s+രജിസ്ട്രേഷൻ\s*\(\s*Participants\s*&\s*Admission\s*No\s*\)/g, 'Participant Registration (Participants & Admission No)'],
+    [/മത്സരാർത്ഥികളുടെ\s+രജിസ്ട്രേഷൻ/g, 'Participant Registration'],
+    [/2\.\s*മത്സരാർത്ഥി\s*\(\s*Admission\s*No\s*\)/g, '2. Participant (Admission No)'],
+    [/മത്സരാർത്ഥി\s*\(\s*Admission\s*No\s*\)/g, 'Participant (Admission No)'],
+    [/രജിസ്ട്രേഷനുകൾ\s+ഒന്നും\s+കണ്ടെത്തിയില്ല\.?/g, 'No registrations found.']
+  ];
+
+  function translateNativeAdminUiToEnglish() {
+    if (!isAdminPage || !document.body) return;
+    const targets = document.querySelectorAll(
+      '#section-participants h1, #section-participants h2, #section-participants h3, #section-participants label, ' +
+      '#section-registrations h1, #section-registrations h2, #section-registrations h3, #section-registrations label, #section-registrations td, ' +
+      '#section-registration h1, #section-registration h2, #section-registration h3, #section-registration label, #section-registration td, ' +
+      '#section-codes h1, #section-codes h2, #section-codes h3, #section-codes label, #section-codes td, ' +
+      'main h1, main h2, main h3, main label, main td'
+    );
+
+    for (let i = 0; i < targets.length; i++) {
+      const el = targets[i];
+      if (!el || el.closest('#rttAdminNewsHost, #rttNewsModalWrap, #arafAllTeamsRoot, #arafQuickRegRoot')) continue;
+      const raw = el.textContent || '';
+      if (!/[\u0D00-\u0D7F]/.test(raw)) continue;
+
+      // Only modify leaf text nodes matching our exact UI labels
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        let val = node.nodeValue || '';
+        if (!/[\u0D00-\u0D7F]/.test(val)) continue;
+        let next = val;
+        for (let r = 0; r < NATIVE_ML_UI_REPLACEMENTS.length; r++) {
+          next = next.replace(NATIVE_ML_UI_REPLACEMENTS[r][0], NATIVE_ML_UI_REPLACEMENTS[r][1]);
+        }
+        if (next !== val) node.nodeValue = next;
+      }
+    }
+  }
+
+  // =========================================================
   // 1. REALTIME BROADCAST HELPERS
   // =========================================================
   function connectBroadcastChannels() {
@@ -229,7 +274,7 @@
         if (closedCnt > 0) {
           pingAllPortals('auto_closed', true);
           if (announce) {
-            notify('⏰ നിശ്ചിത സമയം അവസാനിച്ചു! രജിസ്ട്രേഷൻ ഓട്ടോമാറ്റിക്കായി ലോക്ക് ചെയ്തു.', true);
+            notify('⏰ Deadline reached! Registration has been automatically locked.', true);
           }
           if (isAdminPage && typeof window.loadTeams === 'function') {
             try { window.loadTeams(); } catch (_) {}
@@ -281,6 +326,7 @@
 
     if (isAdminPage) {
       mountAdminPanels();
+      translateNativeAdminUiToEnglish();
     } else if (isTeamPage) {
       renderTeamCountdownBanner();
       renderBottomTicker();
@@ -298,7 +344,6 @@
       style = document.createElement('style');
       style.id = 'rttAllStyles';
       style.textContent = `
-        /* ====== TV-STYLE BOTTOM BREAKING NEWS TICKER (TEAM & PUBLIC PORTALS) ====== */
         body.rtt-has-ticker {
           padding-bottom: 52px !important;
         }
@@ -463,7 +508,6 @@
           font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
         }
 
-        /* ====== TEAM PORTAL LIVE COUNTDOWN STRIP ====== */
         #rttTeamCountdownBar {
           margin: 10px 0 14px;
           padding: 11px 16px;
@@ -512,7 +556,6 @@
         #rttTeamCountdownBar.warn .rtt-cd-clock { background: #b45309; }
         #rttTeamCountdownBar.urgent .rtt-cd-clock { background: #dc2626; }
 
-        /* ====== ADMIN MANAGEMENT CARDS & MODAL ====== */
         .rtt-admin-card {
           margin: 14px 0 18px;
           padding: 18px 20px;
@@ -545,7 +588,7 @@
         }
         .rtt-form-grid {
           display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+          grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
           gap: 10px;
           margin-bottom: 12px;
         }
@@ -691,7 +734,6 @@
         .rtt-pill.green { background: #dcfce7; color: #166534; }
         .rtt-pill.slate { background: #e2e8f0; color: #334155; }
 
-        /* Quick Floating Breaking News Button in Admin Header */
         html body button#rttQuickNewsBtn[type="button"] {
           border: none !important;
           background: linear-gradient(135deg, #dc2626, #b91c1c) !important;
@@ -893,7 +935,6 @@
       return myTid && String(s.team_id) === String(myTid);
     });
     if (!list.length) return null;
-    // Prefer soonest upcoming deadline
     list.sort((a, b) => Date.parse(a.close_at) - Date.parse(b.close_at));
     return list[0];
   }
@@ -955,7 +996,7 @@
   }
 
   // =========================================================
-  // 7. ADMIN PANEL UI: AUTO-CLOSE TIMER CARD (IN "2. Teams & Pin")
+  // 7. ADMIN PANEL UI: AUTO-CLOSE TIMER CARD (IN "2. Teams & Pin") — 100% ENGLISH
   // =========================================================
   function renderAdminTimerCard(host) {
     if (!host) return;
@@ -972,23 +1013,23 @@
       <div class="rtt-admin-card">
         <h3 class="rtt-card-title">⏰ ${activeWing} Registration Auto-Close Timer (Date &amp; Time)</h3>
         <p class="rtt-card-sub">
-          നിശ്ചിത തീയതിയും സമയവും സെറ്റ് ചെയ്താൽ, ആ സമയം കഴിയുന്ന നിമിഷം തന്നെ ടീമുകളുടെ രജിസ്ട്രേഷൻ ഓട്ടോമാറ്റിക്കായി ക്ലോസ് (Lock) ആകും.
+          Set a scheduled closing date and time — team registration will automatically lock the exact moment the timer expires.
         </p>
 
         <div class="rtt-form-grid">
           <div>
-            <label class="rtt-lbl">Target Team (ടീം തിരഞ്ഞെടുക്കുക)</label>
+            <label class="rtt-lbl">Target Team</label>
             <select id="rttTargetTeamSel" class="rtt-sel">
-              <option value="">🌐 All Teams (എല്ലാ ടീമുകൾക്കും)</option>
+              <option value="">🌐 All Teams</option>
               ${state.teams.map(t => `<option value="${esc(t.id)}" ${prevTeam === String(t.id) ? 'selected' : ''}>🚩 ${esc(t.name)}${t.code ? ' (' + esc(t.code) + ')' : ''}</option>`).join('')}
             </select>
           </div>
           <div>
-            <label class="rtt-lbl">Auto-Close Date &amp; Time (ക്ലോസ് ആകേണ്ട സമയം)</label>
+            <label class="rtt-lbl">Auto-Close Date &amp; Time</label>
             <input id="rttCloseAtInp" class="rtt-inp" type="datetime-local" value="${esc(prevDt)}" />
           </div>
           <div>
-            <label class="rtt-lbl">Optional Note (ടീമുകൾക്ക് കാണാനുള്ള കുറിപ്പ്)</label>
+            <label class="rtt-lbl">Optional Note (Visible to Teams)</label>
             <input id="rttScheduleNote" class="rtt-inp" type="text" value="${esc(prevNote)}"
               placeholder="e.g. Final deadline — register before closing" />
           </div>
@@ -1069,7 +1110,6 @@
       </div>
     `;
 
-    // Bind presets
     host.querySelectorAll('[data-rtt-preset]').forEach(btn => {
       btn.onclick = () => {
         const inp = host.querySelector('#rttCloseAtInp');
@@ -1087,10 +1127,10 @@
 
     async function saveSchedule(openTeamsFirst) {
       const rawDt = host.querySelector('#rttCloseAtInp')?.value;
-      if (!rawDt) { notify('ദയവായി ക്ലോസ് ആകേണ്ട തീയതിയും സമയവും തിരഞ്ഞെടുക്കുക.', true); return; }
+      if (!rawDt) { notify('Please select a closing date and time.', true); return; }
       const targetDate = new Date(rawDt);
       if (Number.isNaN(targetDate.getTime()) || targetDate.getTime() <= serverNowMs() + 10000) {
-        notify('ദയവായി ഇപ്പോഴത്തെ സമയത്തിന് ശേഷമുള്ള ഭാവി സമയം തിരഞ്ഞെടുക്കുക.', true);
+        notify('Please select a future date and time.', true);
         return;
       }
 
@@ -1102,11 +1142,10 @@
       const lockStudents = Boolean(host.querySelector('#rttChkStudents')?.checked);
 
       if (!lockStage && !lockNonStage && !lockSports && !lockStudents) {
-        notify('കുറഞ്ഞത് ഒരു ഓപ്ഷനെങ്കിലും (Stage / Non-Stage / Sports / Students) ടിക്ക് ചെയ്യുക.', true);
+        notify('Please check at least one option (Stage / Non-Stage / Sports / Students).', true);
         return;
       }
 
-      // 1) If "Open Registration & Start Timer", unlock the selected controls first!
       if (openTeamsFirst) {
         const openRes = await restRequest('rpc/admin_open_teams_for_schedule', {
           method: 'POST',
@@ -1121,12 +1160,11 @@
           }
         });
         if (!openRes.ok) {
-          notify('ടീമുകൾ ഓപ്പൺ ചെയ്യാൻ കഴിഞ്ഞില്ല: ' + (openRes.error || 'SQL run ചെയ്തോ എന്ന് പരിശോധിക്കുക'), true);
+          notify('Could not open teams: ' + (openRes.error || 'Please verify SQL setup in Supabase.'), true);
           return;
         }
       }
 
-      // 2) Replace any previous active schedule for the exact same wing + team scope
       const dupes = state.schedules.filter(s =>
         s.is_active && !s.auto_closed &&
         String(s.wing || 'Arts').toLowerCase() === activeWing.toLowerCase() &&
@@ -1136,7 +1174,6 @@
         await restRequest(`fest_reg_schedules?id=eq.${encodeURIComponent(old.id)}`, { method: 'DELETE', useAuth: true });
       }
 
-      // 3) Insert new schedule
       const ins = await restRequest('fest_reg_schedules', {
         method: 'POST',
         useAuth: true,
@@ -1156,14 +1193,14 @@
       });
 
       if (!ins.ok) {
-        notify('ടൈമർ സേവ് ചെയ്യാൻ കഴിഞ്ഞില്ല (ഘട്ടം 1 SQL Supabase-ൽ Run ചെയ്തോ എന്ന് പരിശോധിക്കുക).', true);
+        notify('Could not save timer. Please verify SQL setup in Supabase.', true);
         return;
       }
 
       pingAllPortals('schedule_saved', openTeamsFirst);
       notify(openTeamsFirst
-        ? `✅ രജിസ്ട്രേഷൻ ഓപ്പൺ ആക്കി! ${formatDateTimeIN(targetDate.toISOString())}-ന് ഓട്ടോമാറ്റിക്കായി ക്ലോസ് ആകും.`
-        : `⏰ ഓട്ടോ-ക്ലോസ് ടൈമർ സെറ്റ് ചെയ്തു: ${formatDateTimeIN(targetDate.toISOString())}`);
+        ? `✅ Registration opened! It will auto-close on ${formatDateTimeIN(targetDate.toISOString())}.`
+        : `⏰ Auto-close timer set for ${formatDateTimeIN(targetDate.toISOString())}.`);
       if (openTeamsFirst && typeof window.loadTeams === 'function') {
         try { window.loadTeams(); } catch (_) {}
       }
@@ -1180,14 +1217,14 @@
           useAuth: true
         });
         pingAllPortals('schedule_deleted', false);
-        notify('ടൈമർ നീക്കം ചെയ്തു.');
+        notify('Timer removed.');
         await refreshAllData(true);
       };
     });
   }
 
   // =========================================================
-  // 8. ADMIN PANEL UI: BREAKING NEWS TICKER MANAGER
+  // 8. ADMIN PANEL UI: BREAKING NEWS TICKER MANAGER — 100% ENGLISH
   // =========================================================
   function renderBreakingNewsManager(host, isModal = false) {
     if (!host) return;
@@ -1210,7 +1247,7 @@
           <div>
             <h3 class="rtt-card-title">📢 Breaking News / Live Notification Ticker</h3>
             <p class="rtt-card-sub">
-              ഇവിടെ നൽകുന്ന അറിയിപ്പുകൾ ടീം പോർട്ടലിലും പബ്ലിക്ക് പോർട്ടലിലും ഏറ്റവും താഴെ വാർത്താ ടിക്കർ രൂപത്തിൽ തൽക്ഷണം ഓടിക്കൊണ്ടിരിക്കും.
+              Notifications published here will scroll live as a breaking news ticker at the bottom of the Team and Public portals.
               (Active Live: <strong>${activeCount}</strong>)
             </p>
           </div>
@@ -1219,7 +1256,7 @@
 
         <div class="rtt-form-grid">
           <div>
-            <label class="rtt-lbl">Badge Label (തലക്കെട്ട്)</label>
+            <label class="rtt-lbl">Badge Label</label>
             <input id="rttAnnBadge" class="rtt-inp" type="text" list="rttBadgePresets" value="${esc(badgeVal)}" placeholder="BREAKING NEWS" />
             <datalist id="rttBadgePresets">
               <option value="BREAKING NEWS"></option>
@@ -1227,7 +1264,7 @@
               <option value="IMPORTANT NOTICE"></option>
               <option value="RESULT ALERT"></option>
               <option value="STAGE CALL"></option>
-              <option value="അറിയിപ്പ്"></option>
+              <option value="ANNOUNCEMENT"></option>
             </datalist>
           </div>
           <div>
@@ -1240,7 +1277,7 @@
             </select>
           </div>
           <div>
-            <label class="rtt-lbl">Show On Portal (എവിടെ കാണിക്കണം)</label>
+            <label class="rtt-lbl">Show On Portal</label>
             <select id="rttAnnTarget" class="rtt-sel">
               <option value="both" ${targetVal === 'both' ? 'selected' : ''}>🌐 Both (Public &amp; Team Portals)</option>
               <option value="team" ${targetVal === 'team' ? 'selected' : ''}>👥 Team Portal Only</option>
@@ -1250,20 +1287,20 @@
           <div>
             <label class="rtt-lbl">Wing &amp; Optional Auto-Hide</label>
             <div style="display:flex;gap:6px;">
-              <select id="rttAnnWing" class="rtt-sel" style="flex:0.8;">
+              <select id="rttAnnWing" class="rtt-sel" style="flex:0 0 84px;min-width:84px;">
                 <option value="All" ${wingVal === 'All' ? 'selected' : ''}>All</option>
                 <option value="Arts" ${wingVal === 'Arts' ? 'selected' : ''}>Arts</option>
                 <option value="Sports" ${wingVal === 'Sports' ? 'selected' : ''}>Sports</option>
               </select>
-              <input id="rttAnnExpires" class="rtt-inp" type="datetime-local" value="${esc(expVal)}" title="Optional Auto-Hide Date & Time" style="flex:1.4;" />
+              <input id="rttAnnExpires" class="rtt-inp" type="datetime-local" value="${esc(expVal)}" title="Optional Auto-Hide Date & Time" style="flex:1;min-width:0;" />
             </div>
           </div>
         </div>
 
         <div style="margin-bottom:11px;">
-          <label class="rtt-lbl">Notification Message (മലയാളത്തിലോ ഇംഗ്ലീഷിലോ ടൈപ്പ് ചെയ്യുക)</label>
+          <label class="rtt-lbl">Notification Message</label>
           <input id="rttAnnMsg" class="rtt-inp" type="text" value="${esc(msgVal)}"
-            placeholder="ഉദാ: അറിയിപ്പ് — രജിസ്ട്രേഷൻ ഇന്ന് വൈകുന്നേരം 5 മണിക്ക് അവസാനിക്കും / ആലിയ വിഭാഗം ഫലം പ്രസിദ്ധീകരിച്ചു!" />
+            placeholder="e.g. Notice — Registration closes today at 5:00 PM / Aliya category results published!" />
         </div>
 
         <div class="rtt-btn-row">
@@ -1275,7 +1312,7 @@
 
         <div class="rtt-list">
           ${state.announcements.length === 0
-            ? `<div style="padding:14px;text-align:center;border:1.5px dashed #cbd5e1;border-radius:12px;font-size:12px;font-weight:700;opacity:0.7;">ഇപ്പോൾ ലൈവ് നോട്ടിഫിക്കേഷനുകൾ ഒന്നുമില്ല.</div>`
+            ? `<div style="padding:14px;text-align:center;border:1.5px dashed #cbd5e1;border-radius:12px;font-size:12px;font-weight:700;opacity:0.7;">No live notifications right now.</div>`
             : state.announcements.map(a => {
                 const expired = Boolean(a.expires_at && Date.parse(a.expires_at) <= serverNowMs());
                 const live = a.is_active && !expired;
@@ -1319,7 +1356,7 @@
 
     host.querySelector('#rttPublishAnnBtn').onclick = async () => {
       const msg = (host.querySelector('#rttAnnMsg')?.value || '').trim();
-      if (!msg) { notify('ദയവായി നോട്ടിഫിക്കേഷൻ മെസേജ് ടൈപ്പ് ചെയ്യുക.', true); return; }
+      if (!msg) { notify('Please enter a notification message.', true); return; }
 
       const badge_text = (host.querySelector('#rttAnnBadge')?.value || 'BREAKING NEWS').trim() || 'BREAKING NEWS';
       const badge_style = host.querySelector('#rttAnnStyle')?.value || 'red';
@@ -1344,13 +1381,13 @@
       }
 
       if (!res.ok) {
-        notify('നോട്ടിഫിക്കേഷൻ സേവ് ചെയ്യാൻ കഴിഞ്ഞില്ല (ഘട്ടം 1 SQL Supabase-ൽ Run ചെയ്തോ എന്ന് പരിശോധിക്കുക).', true);
+        notify('Could not save notification. Please verify SQL setup in Supabase.', true);
         return;
       }
 
       state.editingAnnId = null;
       pingAllPortals('announcement_updated', false);
-      notify('✅ ബ്രേക്കിംഗ് ന്യൂസ് ടിക്കർ ലൈവ് അപ്‌ഡേറ്റ് ചെയ്തു!');
+      notify('✅ Breaking news ticker updated live!');
       await refreshAllData(true);
       if (isModal) renderBreakingNewsManager(host, true);
     };
@@ -1364,7 +1401,7 @@
           body: { is_active: nextActive, updated_at: new Date().toISOString() }
         });
         pingAllPortals('announcement_toggled', false);
-        notify(nextActive ? '✅ നോട്ടിഫിക്കേഷൻ ലൈവ് ആക്കി!' : '⏸️ നോട്ടിഫിക്കേഷൻ താൽക്കാലികമായി നിർത്തി.');
+        notify(nextActive ? '✅ Notification is now live!' : '⏸️ Notification paused.');
         await refreshAllData(true);
         if (isModal) renderBreakingNewsManager(host, true);
       };
@@ -1379,14 +1416,14 @@
 
     host.querySelectorAll('[data-rtt-del-ann]').forEach(btn => {
       btn.onclick = async () => {
-        if (!confirm('ഈ നോട്ടിഫിക്കേഷൻ ഡിലീറ്റ് ചെയ്യണോ?')) return;
+        if (!confirm('Delete this notification?')) return;
         await restRequest(`fest_announcements?id=eq.${encodeURIComponent(btn.dataset.rttDelAnn)}`, {
           method: 'DELETE',
           useAuth: true
         });
         if (state.editingAnnId === btn.dataset.rttDelAnn) state.editingAnnId = null;
         pingAllPortals('announcement_deleted', false);
-        notify('🗑️ നോട്ടിഫിക്കേഷൻ ഡിലീറ്റ് ചെയ്തു.');
+        notify('🗑️ Notification deleted.');
         await refreshAllData(true);
         if (isModal) renderBreakingNewsManager(host, true);
       };
@@ -1411,7 +1448,6 @@
     if (!isAdminPage) return;
     injectStyles();
 
-    // 1) Mount Auto-Close Timer Card at the top of "2. Teams & Pin"
     const secTeams = document.getElementById('section-teams');
     if (secTeams) {
       let timerHost = document.getElementById('rttAdminTimerHost');
@@ -1423,7 +1459,6 @@
       renderAdminTimerCard(timerHost);
     }
 
-    // 2) Mount Breaking News Manager inside "1. Fest Info"
     const secFest =
       document.getElementById('section-fest-info') ||
       document.getElementById('section-fest') ||
@@ -1439,7 +1474,6 @@
       renderBreakingNewsManager(newsHost, false);
     }
 
-    // 3) Mount 1-click "📢 Breaking News" button in top wing switcher bar for instant access from ANY tab
     const wingBar = document.getElementById('festWingSwitcherBar');
     if (wingBar) {
       let qBtn = document.getElementById('rttQuickNewsBtn');
@@ -1462,7 +1496,6 @@
     setInterval(() => {
       const now = serverNowMs();
 
-      // Update Team Portal countdown clock & trigger auto-close on exact expiry
       if (isTeamPage) {
         const sc = getActiveScheduleForTeam();
         if (sc) {
@@ -1475,18 +1508,15 @@
             else renderTeamCountdownBanner();
           }
         }
-        // Auto-hide expired announcements on the second
         const hasExpiredAnn = state.announcements.some(a => a.is_active && a.expires_at && Date.parse(a.expires_at) <= now);
         if (hasExpiredAnn) renderBottomTicker();
       }
 
-      // Update Public Portal ticker expiry check
       if (isPublicPage) {
         const hasExpiredAnn = state.announcements.some(a => a.is_active && a.expires_at && Date.parse(a.expires_at) <= now);
         if (hasExpiredAnn) renderBottomTicker();
       }
 
-      // Update Admin Panel live countdown badges & trigger auto-close on exact expiry
       if (isAdminPage) {
         const badges = document.querySelectorAll('[data-rtt-admin-cd]');
         let expiredFound = false;
@@ -1513,9 +1543,30 @@
     refreshAllData(false);
     startOneSecondTick();
 
+    if (isAdminPage) {
+      translateNativeAdminUiToEnglish();
+      setTimeout(translateNativeAdminUiToEnglish, 600);
+      setTimeout(translateNativeAdminUiToEnglish, 1800);
+
+      // Re-apply English labels whenever Admin switches tabs or updates the registration table
+      document.addEventListener('click', e => {
+        const btn = e.target && e.target.closest('button');
+        if (!btn) return;
+        setTimeout(translateNativeAdminUiToEnglish, 120);
+        setTimeout(translateNativeAdminUiToEnglish, 450);
+      }, true);
+
+      let mlObsTimer = null;
+      const mlObs = new MutationObserver(() => {
+        if (typeof window.__aspShouldYield === 'function' && window.__aspShouldYield()) return;
+        clearTimeout(mlObsTimer);
+        mlObsTimer = setTimeout(translateNativeAdminUiToEnglish, 250);
+      });
+      if (document.body) mlObs.observe(document.body, { childList: true, subtree: true });
+    }
+
     setTimeout(() => { connectBroadcastChannels(); refreshAllData(false); }, 1200);
 
-    // Lightweight 15s fallback sync for announcements & timers
     setInterval(() => {
       if (!document.hidden) refreshAllData(false);
     }, 15000);
