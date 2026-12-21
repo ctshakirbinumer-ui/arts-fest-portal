@@ -395,6 +395,7 @@ const db = window.supabase.createClient(
   } catch (_) {}
 
   const scripts = [
+    'admin-smooth-performance.js',
     'team-reg-sync-bridge.js',
     'instant-lock-sync.js',
     'lang-en.js',
@@ -432,7 +433,7 @@ const db = window.supabase.createClient(
     'admin-reg-allteams-fix.js',
     'theme-contrast-fix.js',
     'reg-codes-searchable-select.js',
-    'admin-smooth-performance.js'
+    'reg-timer-ticker.js',
   ];
 
   let done = 0;
