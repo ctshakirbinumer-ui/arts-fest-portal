@@ -434,7 +434,8 @@ const db = window.supabase.createClient(
     'theme-contrast-fix.js',
     'reg-codes-searchable-select.js',
     'reg-timer-ticker.js',
-    'gallery-multi-uploader.js'
+    'gallery-multi-uploader.js',
+    'cert-poster-studio.js'
   ];
 
   let done = 0;
