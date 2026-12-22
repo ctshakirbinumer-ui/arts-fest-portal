@@ -1,16 +1,17 @@
 // cert-poster-studio.js
 // Complete Certificate & Winner Poster Studio for Admin, Team & Public Portals
-// Features:
-// 1) Admin Sidebar Menu ("15. Certificate & Poster"): Full Settings, Eligibility (Positions & Grades),
-//    5 Certificate Templates + 5 Poster Themes, Custom Background / Logo / Signatures Upload, Live Preview & Bulk Print PDF
-// 2) Team Portal Sidebar Menu ("Certificate & Poster"): Team-scoped winners for instant HD PNG/PDF download & WhatsApp Status share
-// 3) Public Portal ("Certificate & Poster" Button & Search Hub): Students & Parents search by Adm No / Name / Team / Program,
-//    optional local photo picker for posters, Status (9:16) / Square (1:1) / Portrait (4:5) & A4 Certificate downloads + Native Share!
+// Fixed: Strictly hidden on Admin & Team Login screens — appears ONLY after login inside each portal's menu
+// ("15. Certificate & Poster" in Admin Sidebar, "🏆 Certificate & Poster" in Team Sidebar, and Public Portal only).
 (function () {
   if (window.__cpsModuleLoaded) return;
   window.__cpsModuleLoaded = true;
 
   const path = window.location.pathname.toLowerCase();
+  const isLoginRoute = /(?:^|\/)(login|signin|sign-in|auth|portal-login)(?:\.html)?(?:\/|$)/i.test(path);
+
+  // Never run on dedicated Login pages (Admin Login / Team Leader Login)
+  if (isLoginRoute) return;
+
   const isAdminPage = path.includes('admin');
   const isTeamPage = path.includes('team') && !isAdminPage;
   const isPublicPage = !isAdminPage && !isTeamPage;
@@ -50,7 +51,7 @@
     eventMeta: '',
     logoUrl: '',
     // Certificate Design
-    certTemplate: 'royal_gold', // royal_gold | emerald | midnight_gold | modern_blue | burgundy
+    certTemplate: 'royal_gold',
     certBgUrl: '',
     certHeading: 'CERTIFICATE OF MERIT',
     certSubHeading: 'PROUDLY PRESENTED TO',
@@ -65,7 +66,7 @@
     sig2Title: 'Organizing Board',
     sig2Img: '',
     // Poster Design
-    posterTemplate: 'royal_purple', // royal_purple | emerald_champ | crimson_gold | midnight_neon | ivory_navy
+    posterTemplate: 'royal_purple',
     posterBgUrl: '',
     posterTagline: 'HEARTY CONGRATULATIONS!',
     posterFooter: '',
@@ -162,7 +163,7 @@
     loading: false,
     // Navigation state
     adminActive: false,
-    adminSubTab: 'settings', // 'settings' | 'winners'
+    adminSubTab: 'settings',
     teamActive: false,
     activeTeamId: '',
     // Filter state
@@ -176,6 +177,38 @@
   };
 
   const imgCache = new Map();
+
+  // =========================================================
+  // 0. LOGIN SCREEN GUARD & VISIBLE SIDEBAR DETECTOR
+  // =========================================================
+  function findVisibleSidebarContainer() {
+    const btns = Array.from(document.querySelectorAll('aside button, nav button, [id*="sidebar" i] button, [class*="sidebar" i] button'))
+      .filter(b => b.offsetParent !== null);
+    const anchor = btns.find(b =>
+      /Fest\s*Info|Teams\s*&\s*Pin|Gallery|Items|My\s*Dashboard|Program\s*Registration|Team\s*Participants|Schedule/i.test((b.textContent || '').trim())
+    );
+    return anchor ? anchor.parentElement : null;
+  }
+
+  function isLoginScreenVisible() {
+    if (isLoginRoute) return true;
+    // If Admin or Team sidebar is visibly rendered, user is logged in
+    if (findVisibleSidebarContainer()) return false;
+
+    const pwd = document.querySelector('input[type="password"]');
+    if (pwd && pwd.offsetParent !== null) return true;
+
+    const bodyTxt = (document.body && document.body.innerText) || '';
+    if (/Admin\s+Control\s+Login|Sign\s+In\s+to\s+Admin\s+Panel|Team\s+Leader\s+Login|Enter\s+Admin\s+Username/i.test(bodyTxt)) {
+      return true;
+    }
+    return false;
+  }
+
+  function removePublicWidgetsIfAny() {
+    document.getElementById('cpsPublicSection')?.remove();
+    document.getElementById('cpsPublicFab')?.remove();
+  }
 
   // =========================================================
   // 1. HELPERS & DATA NORMALIZERS
@@ -311,15 +344,12 @@
   }
 
   function isResultRowPublished(r, item) {
-    // Explicit false / draft checks on result row
     if (r.is_published === false || r.published === false) return false;
     const rSt = String(r.status || '').trim().toLowerCase();
     if (rSt && ['draft', 'pending', 'unpublished', 'hidden', 'review'].includes(rSt)) return false;
 
-    // Explicit true on result row overrides item fallback
     if (r.is_published === true || r.published === true || rSt === 'published' || rSt === 'approved') return true;
 
-    // Check item-level publication flags if present
     if (item) {
       if (item.result_published === false || item.is_published === false || item.published === false) return false;
       const iSt = String(item.result_status || '').trim().toLowerCase();
@@ -378,7 +408,6 @@
     return `${clean}.${ext}`;
   }
 
-  // Lazy-load jsPDF for direct 1-click PDF download
   async function ensureJsPDF() {
     if (window.jspdf && window.jspdf.jsPDF) return window.jspdf.jsPDF;
     await new Promise((resolve, reject) => {
@@ -391,10 +420,8 @@
     return window.jspdf.jsPDF;
   }
 
-  // Upload helper for Admin Logo / Signatures / Custom Backgrounds
   async function uploadAssetFile(file, prefix) {
     if (!file) return '';
-    // Resize large assets nicely for fast canvas rendering
     const imgUrl = URL.createObjectURL(file);
     let outBlob = file;
     let ext = 'png';
@@ -439,7 +466,6 @@
       }
     } catch (_) {}
 
-    // Guaranteed fallback to Data URL
     return new Promise((resolve, reject) => {
       const r = new FileReader();
       r.onload = () => resolve(String(r.result || ''));
@@ -448,7 +474,6 @@
     });
   }
 
-  // CORS-Safe Image Loader for HTML5 Canvas
   async function loadCanvasImage(url) {
     const clean = String(url || '').trim();
     if (!clean) return null;
@@ -467,7 +492,6 @@
       imgCache.set(clean, img);
       return img;
     } catch (_) {
-      // Fallback: fetch as blob to bypass restrictive header caching
       try {
         const r = await window.fetch(clean, { mode: 'cors' });
         if (r.ok) {
@@ -546,7 +570,6 @@
       list.push(wObj);
     });
 
-    // Sort: 1st -> 2nd -> 3rd -> Grade A+ -> A -> B -> Program Name
     const posRank = p => (p ? parseInt(p, 10) : 99);
     list.sort((a, b) =>
       posRank(a.pos) - posRank(b.pos) ||
@@ -558,9 +581,7 @@
   }
 
   function detectTeamPortalActiveTeam() {
-    if (!isTeamPage || !st.teams.length) return '';
-    const pwd = document.querySelector('input[type="password"]');
-    if (pwd && pwd.offsetParent !== null) return '';
+    if (!isTeamPage || !st.teams.length || isLoginScreenVisible()) return '';
 
     if (typeof window.fpDetectActiveTeam === 'function') {
       try {
@@ -586,6 +607,10 @@
   }
 
   async function loadAllData(force = false) {
+    if (isLoginScreenVisible()) {
+      removePublicWidgetsIfAny();
+      return;
+    }
     if (st.loading && !force) return;
     st.loading = true;
     try {
@@ -623,10 +648,17 @@
       buildWinnersList();
       st.loaded = true;
 
+      if (isLoginScreenVisible()) {
+        removePublicWidgetsIfAny();
+        return;
+      }
+
       if (isAdminPage) {
+        removePublicWidgetsIfAny();
         ensureAdminNavButton();
         if (st.adminActive) renderAdminSection();
       } else if (isTeamPage) {
+        removePublicWidgetsIfAny();
         st.activeTeamId = detectTeamPortalActiveTeam();
         ensureTeamNavButton();
         if (st.teamActive) renderTeamPortalSection();
@@ -704,13 +736,11 @@
 
   function drawCircularPhoto(ctx, img, cx, cy, radius, ringColor, fallbackText, fallbackBg) {
     ctx.save();
-    // Outer metallic ring
     ctx.beginPath();
     ctx.arc(cx, cy, radius + 10, 0, Math.PI * 2);
     ctx.fillStyle = ringColor;
     ctx.fill();
 
-    // Inner clip circle
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.clip();
@@ -752,7 +782,6 @@
       loadCanvasImage(st.cfg.sig2Img)
     ]);
 
-    // 1. Background
     if (bgImg) {
       ctx.drawImage(bgImg, 0, 0, W, H);
     } else {
@@ -762,7 +791,6 @@
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, W, H);
 
-      // Subtle watermark pattern in center
       ctx.save();
       ctx.globalAlpha = th.dark ? 0.045 : 0.05;
       ctx.strokeStyle = th.borderInner;
@@ -774,7 +802,6 @@
       }
       ctx.restore();
 
-      // Ornate Double Frame
       ctx.strokeStyle = th.borderOuter;
       ctx.lineWidth = 18;
       ctx.strokeRect(52, 52, W - 104, H - 104);
@@ -783,7 +810,6 @@
       ctx.lineWidth = 5;
       ctx.strokeRect(82, 82, W - 164, H - 164);
 
-      // Decorative Corner Brackets
       const drawCorner = (x, y, dx, dy) => {
         ctx.fillStyle = th.borderOuter;
         ctx.fillRect(x, y, dx * 95, dy * 12);
@@ -802,7 +828,6 @@
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    // 2. Top Logo & Institution / Fest Header
     let y = 175;
     if (logoImg) {
       const lh = 135;
@@ -832,13 +857,11 @@
       y += 28;
     }
 
-    // 3. Certificate Heading + Gold Divider
     ctx.fillStyle = th.title;
     ctx.font = '900 84px Georgia, "Times New Roman", serif';
     ctx.fillText((st.cfg.certHeading || 'CERTIFICATE OF MERIT').toUpperCase(), W / 2, y + 20);
     y += 84;
 
-    // Gold divider line
     const lineGrad = ctx.createLinearGradient(W / 2 - 360, y, W / 2 + 360, y);
     lineGrad.addColorStop(0, 'transparent');
     lineGrad.addColorStop(0.5, th.borderInner);
@@ -851,12 +874,10 @@
     ctx.stroke();
     y += 54;
 
-    // 4. Optional Student Photo on Right Side (if enabled & available)
     if (st.cfg.certShowPhoto && stuImg) {
       drawCircularPhoto(ctx, stuImg, W - 300, 620, 122, th.borderInner, '', th.badgeBg);
     }
 
-    // 5. Presented To & Student Name
     ctx.fillStyle = th.muted;
     ctx.font = '800 28px "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.fillText((st.cfg.certSubHeading || 'PROUDLY PRESENTED TO').toUpperCase(), W / 2, y);
@@ -869,7 +890,6 @@
     ctx.fillText(winner.studentName.toUpperCase(), W / 2, y);
     y += 54;
 
-    // Adm No & Team Subtitle
     const subParts = [];
     if (st.cfg.certShowAdmNo && winner.admNo) subParts.push(`Adm No: #${winner.admNo}`);
     if (winner.teamName && winner.teamName !== '—') subParts.push(`Team: ${winner.teamName}`);
@@ -883,7 +903,6 @@
       y += 30;
     }
 
-    // 6. Achievement Ribbon Badge (Position + Grade)
     const achText = buildAchievementText(winner);
     ctx.font = '900 36px "Plus Jakarta Sans", system-ui, sans-serif';
     const badgeW = Math.max(520, Math.min(1300, ctx.measureText(achText).width + 130));
@@ -895,7 +914,6 @@
     ctx.fillText(`🏆  ${achText}  🏆`, W / 2, y + 2);
     y += 88;
 
-    // 7. Body Statement
     const template = st.cfg.certBodyTemplate || DEFAULT_CFG.certBodyTemplate;
     const bodyStr = template
       .replace(/\{name\}/gi, winner.studentName)
@@ -911,7 +929,6 @@
     ctx.font = '600 36px "Plus Jakarta Sans", "Noto Sans Malayalam", system-ui, sans-serif';
     drawWrappedText(ctx, bodyStr, W / 2, y, W - 440, 52, 3);
 
-    // 8. Official Seal & Two Signatures at Bottom
     const sigY = H - 235;
     const drawSigBlock = (cx, name, title, sigImg) => {
       if (sigImg) {
@@ -942,7 +959,6 @@
       drawSigBlock(W - 520, st.cfg.sig2Name, st.cfg.sig2Title, sig2Img);
     }
 
-    // Center Gold Official Seal
     ctx.save();
     ctx.beginPath();
     ctx.arc(W / 2, sigY + 8, 78, 0, Math.PI * 2);
@@ -958,7 +974,6 @@
     ctx.fillText(winner.grade ? `GRADE ${winner.grade}` : 'OFFICIAL', W / 2, sigY + 36);
     ctx.restore();
 
-    // Verification Code Footer
     if (st.cfg.certShowVerifyCode) {
       ctx.fillStyle = th.muted;
       ctx.font = '700 21px ui-monospace, monospace';
@@ -968,7 +983,7 @@
 
   // B. RENDER SOCIAL / WHATSAPP STATUS WINNER POSTER (9:16, 1:1, or 4:5 HD)
   async function renderPosterCanvas(canvas, winner, opts = {}) {
-    const ratio = opts.ratio || '9:16'; // '9:16' | '1:1' | '4:5'
+    const ratio = opts.ratio || '9:16';
     const W = 1080;
     const H = ratio === '1:1' ? 1080 : (ratio === '4:5' ? 1350 : 1920);
     canvas.width = W;
@@ -985,13 +1000,11 @@
       st.cfg.posterShowPhoto ? loadCanvasImage(opts.localPhotoUrl || winner.photoUrl) : Promise.resolve(null)
     ]);
 
-    // 1. Background
     if (bgImg) {
       const scale = Math.max(W / bgImg.width, H / bgImg.height);
       const dw = bgImg.width * scale;
       const dh = bgImg.height * scale;
       ctx.drawImage(bgImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
-      // Soft readability overlay so text always pops clearly
       const ov = ctx.createLinearGradient(0, 0, 0, H);
       ov.addColorStop(0, 'rgba(2, 6, 23, 0.42)');
       ov.addColorStop(0.5, 'rgba(2, 6, 23, 0.25)');
@@ -1006,14 +1019,12 @@
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, W, H);
 
-      // Decorative Celebration Glows
       const glow = ctx.createRadialGradient(W / 2, H * 0.36, 40, W / 2, H * 0.36, W * 0.58);
       glow.addColorStop(0, th.isLight ? 'rgba(217,119,6,0.16)' : 'rgba(251,191,36,0.22)');
       glow.addColorStop(1, 'transparent');
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, W, H);
 
-      // Subtle Sparkles
       ctx.save();
       ctx.fillStyle = th.goldSoft;
       const dots = [
@@ -1028,7 +1039,6 @@
       });
       ctx.restore();
 
-      // Elegant Poster Frame
       ctx.strokeStyle = th.gold;
       ctx.lineWidth = 6;
       drawRoundedRect(ctx, 34, 34, W - 68, H - 68, 36);
@@ -1041,7 +1051,6 @@
     const isSquare = ratio === '1:1';
     const isStatus = ratio === '9:16';
 
-    // 2. Top Branding Header
     let y = isStatus ? 130 : (isSquare ? 84 : 102);
     if (logoImg) {
       const lh = isSquare ? 78 : 106;
@@ -1062,7 +1071,6 @@
       y += isSquare ? 42 : 58;
     }
 
-    // 3. Congratulations Banner Pill
     const tagText = (st.cfg.posterTagline || 'HEARTY CONGRATULATIONS!').toUpperCase();
     ctx.font = `900 ${isSquare ? 24 : 30}px "Plus Jakarta Sans", system-ui, sans-serif`;
     const tagW = Math.min(W - 140, ctx.measureText(tagText).width + 86);
@@ -1074,12 +1082,10 @@
     ctx.fillText(tagText, W / 2, y + 2);
     y += isStatus ? 160 : (isSquare ? 115 : 138);
 
-    // 4. Student Photo Circle + Floating Rank/Grade Medal
     const photoR = isStatus ? 210 : (isSquare ? 132 : 165);
     const initials = winner.studentName.slice(0, 2).toUpperCase();
     drawCircularPhoto(ctx, stuImg, W / 2, y + photoR * 0.42, photoR, th.gold, initials, '#312e81');
 
-    // Medal Circle overlapping bottom-right of photo
     const medalX = W / 2 + photoR * 0.74;
     const medalY = y + photoR * 0.42 + photoR * 0.72;
     const medalR = isSquare ? 54 : 70;
@@ -1103,7 +1109,6 @@
 
     y += photoR * 1.48 + (isStatus ? 75 : 46);
 
-    // 5. Glass Details Card
     const cardPadX = 68;
     const cardW = W - cardPadX * 2;
     const cardH = isStatus ? 560 : (isSquare ? 345 : 445);
@@ -1116,14 +1121,12 @@
 
     let cy = y + (isStatus ? 84 : (isSquare ? 56 : 70));
 
-    // Winner Name
     ctx.fillStyle = th.text;
     const nSize = winner.studentName.length > 20 ? (isSquare ? 42 : 52) : (isSquare ? 50 : 62);
     ctx.font = `900 ${nSize}px "Outfit", "Plus Jakarta Sans", system-ui, sans-serif`;
     ctx.fillText(winner.studentName.toUpperCase(), W / 2, cy);
     cy += isStatus ? 62 : (isSquare ? 42 : 50);
 
-    // Team & Adm No Line
     const metaBits = [];
     if (st.cfg.posterShowTeam && winner.teamName && winner.teamName !== '—') metaBits.push(`🚩 ${winner.teamName}`);
     if (st.cfg.posterShowAdmNo && winner.admNo) metaBits.push(`#${winner.admNo}`);
@@ -1135,7 +1138,6 @@
       cy += isStatus ? 82 : (isSquare ? 56 : 66);
     }
 
-    // Achievement Highlight Strip
     const achTxt = buildAchievementText(winner);
     ctx.font = `900 ${isSquare ? 28 : 36}px "Plus Jakarta Sans", system-ui, sans-serif`;
     const aw = Math.min(cardW - 70, Math.max(460, ctx.measureText(achTxt).width + 90));
@@ -1147,7 +1149,6 @@
     ctx.fillText(`🏆 ${achTxt}`, W / 2, cy + 2);
     cy += isStatus ? 92 : (isSquare ? 64 : 78);
 
-    // Competition Item Name
     ctx.fillStyle = th.text;
     ctx.font = `900 ${isSquare ? 34 : 44}px "Outfit", "Plus Jakarta Sans", system-ui, sans-serif`;
     const itemDisplay = winner.itemCode ? `[${winner.itemCode}] ${winner.itemName}` : winner.itemName;
@@ -1160,7 +1161,6 @@
       ctx.fillText(`${activeWing} Fest • ${winner.stageType} • ${winner.points} Points`, W / 2, cy);
     }
 
-    // 6. Footer Banner
     const footTxt = (st.cfg.posterFooter || `${brand.festName} Official Result Poster`).trim();
     ctx.fillStyle = th.muted;
     ctx.font = `700 ${isSquare ? 22 : 27}px "Plus Jakarta Sans", system-ui, sans-serif`;
@@ -1221,7 +1221,6 @@
           </div>
 
           <div class="cps-modal-body">
-            <!-- Left Controls -->
             <div class="cps-mod-controls">
               <div style="display:flex;gap:7px;">
                 ${canPoster ? `<button type="button" class="cps-btn ${mode === 'poster' ? 'primary' : ''}" data-cps-mm="poster" style="flex:1;">🎨 Winner Poster</button>` : ''}
@@ -1275,7 +1274,6 @@
               <div id="cpsModStatus" style="font-size:11.5px;font-weight:800;color:#059669;min-height:16px;"></div>
             </div>
 
-            <!-- Right HD Canvas Preview -->
             <div class="cps-mod-preview">
               <canvas id="cpsPreviewCanvas" class="cps-preview-canvas"></canvas>
             </div>
@@ -1331,7 +1329,6 @@
         renderModalShell();
       });
 
-      // 1) Download HD PNG
       document.getElementById('cpsDlPngBtn').onclick = () => {
         const canvas = document.getElementById('cpsPreviewCanvas');
         if (!canvas) return;
@@ -1346,7 +1343,6 @@
         notify('✅ HD PNG downloaded!');
       };
 
-      // 2) Download Print-Ready PDF
       document.getElementById('cpsDlPdfBtn').onclick = async e => {
         const btn = e.currentTarget;
         btn.disabled = true;
@@ -1385,7 +1381,6 @@
         }
       };
 
-      // 3) Share directly to WhatsApp / Status / Instagram
       document.getElementById('cpsShareStatusBtn').onclick = async () => {
         const canvas = document.getElementById('cpsPreviewCanvas');
         if (!canvas) return;
@@ -1395,7 +1390,6 @@
         const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
         const file = new File([blob], fname, { type: 'image/png' });
 
-        // Mobile native share -> goes directly into WhatsApp Status / Instagram Story / Chats!
         if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
           try {
             await navigator.share({ title: `${winner.studentName} — ${winner.itemName}`, text: caption, files: [file] });
@@ -1406,7 +1400,6 @@
           }
         }
 
-        // Desktop fallback: download HD PNG + copy caption + open WhatsApp Web
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -1421,7 +1414,6 @@
         window.open(`https://wa.me/?text=${encodeURIComponent(caption)}`, '_blank');
       };
 
-      // 4) Copy PNG Image directly to Clipboard
       document.getElementById('cpsCopyImgBtn').onclick = async () => {
         const canvas = document.getElementById('cpsPreviewCanvas');
         if (!canvas) return;
@@ -1439,7 +1431,6 @@
         }
       };
 
-      // 5) Copy Congratulations Text
       document.getElementById('cpsCopyTxtBtn').onclick = async () => {
         const txt = buildCongratsCaption(winner);
         try { await navigator.clipboard.writeText(txt); } catch (_) {}
@@ -1447,7 +1438,6 @@
         notify('✅ Caption copied!');
       };
 
-      // 6) Direct Print
       document.getElementById('cpsPrintBtn').onclick = () => {
         const canvas = document.getElementById('cpsPreviewCanvas');
         if (!canvas) return;
@@ -1467,7 +1457,6 @@
     renderModalShell();
   }
 
-  // Admin Bulk Print Certificates for filtered winners
   async function adminBulkPrintCertificates(winnersList) {
     const eligible = winnersList.filter(w => w.canCert);
     if (!eligible.length) { notify('No eligible winners in the current filter.', true); return; }
@@ -1659,7 +1648,6 @@
           border-radius: 8px;
         }
 
-        /* Winners Cards Grid */
         .cps-win-grid {
           display: grid;
           grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
@@ -1694,7 +1682,6 @@
         .cps-p-green { background: #dcfce7; color: #166534; }
         .cps-p-purple { background: #f3e8ff; color: #6b21a8; }
 
-        /* Studio Modal */
         #cpsStudioModal {
           position: fixed !important;
           inset: 0 !important;
@@ -1755,7 +1742,6 @@
           box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
         }
 
-        /* Public Portal Quick Button */
         #cpsPublicFab {
           position: fixed;
           left: 16px;
@@ -1794,7 +1780,6 @@
       if (st.filterPos && w.pos !== st.filterPos) return false;
       if (st.filterGrade && w.grade !== st.filterGrade) return false;
 
-      // Respect Public/Team feature toggles
       if (!isAdminPage) {
         const allowC = w.canCert && (isTeamPage ? st.cfg.enableCertTeam : st.cfg.enableCertPublic);
         const allowP = w.canPoster && (isTeamPage ? st.cfg.enablePosterTeam : st.cfg.enablePosterPublic);
@@ -1937,12 +1922,6 @@
   // =========================================================
   // 7. ADMIN PORTAL: "15. Certificate & Poster" SIDEBAR & SETTINGS UI
   // =========================================================
-  function findSidebarContainer() {
-    const btns = Array.from(document.querySelectorAll('aside button, nav button, [id*="sidebar" i] button, [class*="sidebar" i] button'));
-    const anchor = btns.find(b => /Fest\s*Info|Gallery|Items|My\s*Dashboard|Program\s*Registration/i.test((b.textContent || '').trim()));
-    return anchor ? anchor.parentElement : null;
-  }
-
   function applySingleIcon(btn, emoji, label) {
     const bcVal = getComputedStyle(btn, '::before').content;
     const hasPseudo = Boolean(bcVal && bcVal !== 'none' && bcVal !== 'normal' && bcVal !== '""' && bcVal !== "''");
@@ -1968,11 +1947,11 @@
   }
 
   function ensureAdminNavButton() {
-    if (!isAdminPage) return null;
+    if (!isAdminPage || isLoginScreenVisible()) return null;
     ensureAdminSection();
     let btn = document.getElementById('cpAdminNavBtn');
     if (btn) return btn;
-    const sb = findSidebarContainer();
+    const sb = findVisibleSidebarContainer();
     if (!sb) return null;
 
     const template = Array.from(sb.querySelectorAll('button')).find(b => /Items|Categories|Gallery/i.test((b.textContent || '').trim())) || sb.querySelector('button');
@@ -1985,10 +1964,13 @@
     btn.removeAttribute('data-section');
     btn.removeAttribute('data-target');
     btn.removeAttribute('data-er-is-gallery-btn');
-    btn.classList.remove(...SIDEBAR_ACTIVE_CLASSES, 'er-sb-active', 'ph-sb-active', 'pr-sb-active', 'sh-sb-active', 'am-sb-active', 'cps-sb-active', 'er-gallery-nav-btn');
+    btn.classList.remove(...SIDEBAR_ACTIVE_CLASSES, 'er-sb-active', 'ph-sb-active', 'pr-sb-active', 'sh-sb-active', 'am-sb-active', 'clw-sb-active', 'cps-sb-active', 'er-gallery-nav-btn');
     btn.title = '15. Certificate & Poster';
 
-    sb.appendChild(btn);
+    const wheelBtn = document.getElementById('cwAdminNavBtn');
+    if (wheelBtn && wheelBtn.parentElement === sb) sb.insertBefore(btn, wheelBtn);
+    else sb.appendChild(btn);
+
     applySingleIcon(btn, '🏆', '15. Certificate & Poster');
 
     btn.addEventListener('click', e => {
@@ -2012,19 +1994,19 @@
         ch.setAttribute('data-cp-hidden-section', '1');
       });
     }
-    sec.removeAttribute('data-am-hidden-section');
-    sec.removeAttribute('data-cp-hidden-section');
+    ['data-am-hidden-section', 'data-clw-hidden-section', 'data-er-hidden-section', 'data-ph-hidden-section', 'data-pr-hidden-section', 'data-sh-hidden-section', 'data-cp-hidden-section']
+      .forEach(a => sec.removeAttribute(a));
     sec.classList.remove('hidden');
     sec.style.display = 'block';
 
-    const sb = findSidebarContainer();
+    const sb = findVisibleSidebarContainer();
     const myBtn = document.getElementById('cpAdminNavBtn');
     if (sb && myBtn) {
       Array.from(sb.querySelectorAll('button')).forEach(b => {
         if (b === myBtn) {
           b.classList.add('cps-sb-active');
         } else {
-          b.classList.remove('cps-sb-active', 'am-sb-active', 'sh-sb-active', 'er-sb-active', 'ph-sb-active', 'pr-sb-active', ...SIDEBAR_ACTIVE_CLASSES);
+          b.classList.remove('cps-sb-active', 'clw-sb-active', 'am-sb-active', 'sh-sb-active', 'er-sb-active', 'ph-sb-active', 'pr-sb-active', ...SIDEBAR_ACTIVE_CLASSES);
         }
       });
     }
@@ -2086,12 +2068,10 @@
       return;
     }
 
-    // Settings Form
     const hasPos = (arr, v) => (arr || []).includes(v) ? 'checked' : '';
     const hasGrd = (arr, v) => (arr || []).includes(v) ? 'checked' : '';
 
     subHost.innerHTML = `
-      <!-- 1. PORTAL ACCESS & ELIGIBILITY -->
       <div class="cps-card">
         <h2 class="cps-title">⚙️ Certificate &amp; Poster Settings</h2>
         <p class="cps-sub">Control who can download Certificates &amp; Status Posters based on published result Positions &amp; Grades.</p>
@@ -2145,7 +2125,6 @@
         </div>
       </div>
 
-      <!-- 2. INSTITUTION & BRANDING -->
       <div class="cps-card">
         <h3 class="cps-title" style="font-size:16.5px;margin-bottom:12px;">🏛️ Institution &amp; Event Branding</h3>
         <div class="cps-grid-3">
@@ -2172,7 +2151,6 @@
         </div>
       </div>
 
-      <!-- 3. CERTIFICATE DESIGN & SIGNATURES -->
       <div class="cps-card">
         <h3 class="cps-title" style="font-size:16.5px;margin-bottom:12px;">🎓 Certificate Design &amp; Signatures</h3>
         <div class="cps-grid-3">
@@ -2241,7 +2219,6 @@
         </div>
       </div>
 
-      <!-- 4. WINNER POSTER / STATUS DESIGN -->
       <div class="cps-card">
         <h3 class="cps-title" style="font-size:16.5px;margin-bottom:12px;">🎨 Winner Poster &amp; WhatsApp Status Settings</h3>
         <div class="cps-grid-3">
@@ -2282,7 +2259,6 @@
       </div>
     `;
 
-    // Wire up asset uploaders
     const wireUpload = (btnId, inpId, targetInpId, prefix) => {
       const b = subHost.querySelector(`#${btnId}`);
       const f = subHost.querySelector(`#${inpId}`);
@@ -2380,12 +2356,10 @@
   }
 
   // =========================================================
-  // 8. TEAM PORTAL: "Certificate & Poster" SIDEBAR MENU
+  // 8. TEAM PORTAL: "Certificate & Poster" SIDEBAR MENU (AFTER LOGIN ONLY)
   // =========================================================
   function ensureTeamNavButton() {
-    if (!isTeamPage) return;
-    const pwd = document.querySelector('input[type="password"]');
-    if (pwd && pwd.offsetParent !== null) return;
+    if (!isTeamPage || isLoginScreenVisible()) return;
 
     const enabled = st.cfg.enableCertTeam || st.cfg.enablePosterTeam;
     const existing = document.getElementById('cpTeamNavBtn');
@@ -2396,7 +2370,7 @@
     }
     if (existing) return;
 
-    const sb = findSidebarContainer();
+    const sb = findVisibleSidebarContainer();
     if (!sb) return;
     const logoutBtn = Array.from(sb.querySelectorAll('button')).find(b => /Logout/i.test((b.textContent || '').trim()));
     const template = Array.from(sb.querySelectorAll('button')).find(b => /Schedule|Search|Team\s*Participants/i.test((b.textContent || '').trim())) || sb.querySelector('button');
@@ -2437,7 +2411,7 @@
     });
     host.style.display = 'block';
 
-    const sb = findSidebarContainer();
+    const sb = findVisibleSidebarContainer();
     const myBtn = document.getElementById('cpTeamNavBtn');
     if (sb && myBtn) {
       Array.from(sb.querySelectorAll('button')).forEach(b => {
@@ -2471,24 +2445,23 @@
   }
 
   // =========================================================
-  // 9. PUBLIC PORTAL: "Certificate & Poster" HUB + QUICK MENU BUTTON
+  // 9. PUBLIC PORTAL ONLY: "Certificate & Poster" HUB + QUICK BUTTON
+  //    (NEVER mounts on Admin/Team Login screens!)
   // =========================================================
   function mountPublicEntryPoints() {
-    if (!isPublicPage) return;
+    if (!isPublicPage || isLoginScreenVisible()) {
+      removePublicWidgetsIfAny();
+      return;
+    }
     injectStyles();
 
     const enabled = st.cfg.enableCertPublic || st.cfg.enablePosterPublic;
-    const existingSec = document.getElementById('cpsPublicSection');
-    const existingFab = document.getElementById('cpsPublicFab');
-
     if (!enabled) {
-      existingSec?.remove();
-      existingFab?.remove();
+      removePublicWidgetsIfAny();
       return;
     }
 
-    // 1) Mount interactive Certificate & Poster section on Public Portal
-    let sec = existingSec;
+    let sec = document.getElementById('cpsPublicSection');
     if (!sec) {
       sec = document.createElement('section');
       sec.id = 'cpsPublicSection';
@@ -2505,8 +2478,7 @@
       subtitle: 'Students, parents & team members — search your Admission No or Name to download your Certificate & WhatsApp Status Poster!'
     });
 
-    // 2) Mount Quick-Access Floating Button ("🏆 Certificate & Poster")
-    let fab = existingFab;
+    let fab = document.getElementById('cpsPublicFab');
     if (!fab) {
       fab = document.createElement('button');
       fab.id = 'cpsPublicFab';
@@ -2525,10 +2497,13 @@
   // 10. BOOTSTRAP
   // =========================================================
   function boot() {
-    injectStyles();
-    connectRealtime();
-
-    setTimeout(() => loadAllData(false), isAdminPage ? 1100 : 500);
+    if (isLoginScreenVisible()) {
+      removePublicWidgetsIfAny();
+    } else {
+      injectStyles();
+      connectRealtime();
+      setTimeout(() => loadAllData(false), isAdminPage ? 1100 : 500);
+    }
 
     if (isAdminPage) {
       setTimeout(ensureAdminNavButton, 600);
@@ -2543,7 +2518,14 @@
 
       if (typeof db !== 'undefined' && db.auth) {
         db.auth.onAuthStateChange((_e, session) => {
-          if (session) setTimeout(() => { connectRealtime(); loadAllData(true); }, 900);
+          if (session) {
+            setTimeout(() => {
+              injectStyles();
+              connectRealtime();
+              ensureAdminNavButton();
+              loadAllData(true);
+            }, 900);
+          }
         });
       }
     }
@@ -2560,9 +2542,36 @@
       }, true);
 
       window.addEventListener('fp:team-detected', () => {
-        setTimeout(() => { ensureTeamNavButton(); loadAllData(true); }, 350);
+        setTimeout(() => {
+          injectStyles();
+          connectRealtime();
+          ensureTeamNavButton();
+          loadAllData(true);
+        }, 350);
       });
     }
+
+    // Watch SPA transition from Login -> Logged-in Sidebar (or Login modal opening on Public page)
+    let obsTimer = null;
+    const obs = new MutationObserver(() => {
+      clearTimeout(obsTimer);
+      obsTimer = setTimeout(() => {
+        if (isLoginScreenVisible()) {
+          removePublicWidgetsIfAny();
+          return;
+        }
+        if (isAdminPage && !document.getElementById('cpAdminNavBtn')) {
+          injectStyles();
+          ensureAdminNavButton();
+          if (!st.loaded) loadAllData(false);
+        } else if (isTeamPage && !document.getElementById('cpTeamNavBtn')) {
+          injectStyles();
+          ensureTeamNavButton();
+          if (!st.loaded) loadAllData(false);
+        }
+      }, 260);
+    });
+    if (document.body) obs.observe(document.body, { childList: true, subtree: true });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
