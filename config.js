@@ -436,7 +436,8 @@ const db = window.supabase.createClient(
     'reg-timer-ticker.js',
     'gallery-multi-uploader.js',
     'cert-poster-studio.js',
-    'code-letter-wheel.js'
+    'code-letter-wheel.js',
+    'kalaprathibha-studio.js'
   ];
 
   let done = 0;
