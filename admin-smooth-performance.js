@@ -1,17 +1,12 @@
-// admin-smooth-performance.js - Admin Portal Instant Post-Login Menu Switching,
-// True 60fps Smooth Scrolling & Zero-Flicker Judging List
-// 1) Shared Admin GET Request Deduplicator & 8s Warm Cache -> kills the 30-40 duplicate post-login fetches!
-// 2) Scroll-Pause & Navigation-Priority Guards -> zero background JS runs while scrolling or clicking menus!
-// 3) True 60fps CSS -> NO content-visibility:auto on <tr> (eliminates scroll jumping!), NO <html> class toggling,
-//    NO heavy backdrop-filter / table-pill box-shadows, NO row hover transitions.
-// 4) Preserves 0ms Zero-Flicker Judging List contrast lock & pre-paint stabilizer.
+// admin-smooth-performance.js - Admin Portal Instant Menu Switching, True 60fps Smooth Scroll
+// & Global Zero-Flicker Shield (Eliminates disappearing/reappearing menu flashes across all 17 Admin menus!)
 (function () {
   if (!window.location.pathname.toLowerCase().includes('admin')) return;
   if (window.__aspModuleLoaded) return;
   window.__aspModuleLoaded = true;
 
   // =========================================================
-  // 1. GLOBAL SCROLL-PAUSE & NAV-PRIORITY GUARDS (SHARED BY ALL ADMIN SCRIPTS)
+  // 1. GLOBAL SCROLL-PAUSE & NAV-PRIORITY GUARDS
   // =========================================================
   let lastScrollPerfTs = 0;
   let navPriorityUntil = 0;
@@ -26,7 +21,6 @@
     return window.__aspIsScrollingNow() || window.__aspIsNavBusy();
   };
 
-  // Pure timestamp update only — ZERO DOM or class mutations during scroll!
   function markScrollActivity() {
     lastScrollPerfTs = performance.now();
   }
@@ -34,13 +28,24 @@
   window.addEventListener('wheel', markScrollActivity, { passive: true });
   window.addEventListener('touchmove', markScrollActivity, { passive: true });
 
-  // Give instant main-thread priority whenever user clicks any Admin sidebar menu button
+  // Atomic Pre-Switch Cleanup: prevents stale custom-section hide flags from colliding when switching menus!
+  const CUSTOM_HIDE_ATTRS = [
+    'data-am-hidden-section',
+    'data-cp-hidden-section',
+    'data-clw-hidden-section',
+    'data-kp-hidden-section'
+  ];
+
   document.addEventListener('click', e => {
     const btn = e.target && e.target.closest('button');
     if (!btn) return;
     const inSidebar = Boolean(btn.closest('aside, nav, [id*="sidebar" i], [class*="sidebar" i]'));
     if (inSidebar) {
-      navPriorityUntil = performance.now() + 480;
+      navPriorityUntil = performance.now() + 520;
+      // Clear stale hidden attributes from other custom sections atomically before the clicked menu opens
+      document.querySelectorAll('[data-am-hidden-section="1"],[data-cp-hidden-section="1"],[data-clw-hidden-section="1"],[data-kp-hidden-section="1"]').forEach(el => {
+        CUSTOM_HIDE_ATTRS.forEach(a => el.removeAttribute(a));
+      });
     }
     const txt = (btn.textContent || '').trim();
     if (/(Sync|Refresh|Save|Add|Delete|Remove|Generate|Lock|Unlock|Publish|Approve|Revoke|Arts\s+Fest|Sports\s+Meet)/i.test(txt)) {
@@ -49,8 +54,7 @@
   }, true);
 
   // =========================================================
-  // 2. SHARED ADMIN FETCH DEDUPLICATOR & 8-SECOND WARM READ CACHE
-  //    Turns 35+ duplicate post-login Supabase GETs into 6 single requests!
+  // 2. SHARED ADMIN FETCH DEDUPLICATOR & 8-SECOND WARM CACHE
   // =========================================================
   const CACHE_TTL_MS = 8000;
   const inFlightGets = new Map();
@@ -96,25 +100,18 @@
       : (input instanceof URL ? input.toString() : (input && input.url ? input.url : ''));
     const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
 
-    // Never touch Auth endpoints
-    if (/\/auth\/v1\//i.test(rawUrl)) {
-      return baseFetch(input, init);
-    }
+    if (/\/auth\/v1\//i.test(rawUrl)) return baseFetch(input, init);
 
     const isRestUrl = /\/rest\/v1\//i.test(rawUrl);
 
-    // Any write mutation immediately invalidates the warm cache
     if (isRestUrl && method !== 'GET' && method !== 'HEAD') {
       clearReadCache();
       return baseFetch(input, init);
     }
 
-    // Deduplicate & warmly cache identical Admin GET /rest/v1/* queries
     if (isRestUrl && method === 'GET') {
       const cacheMode = (init && init.cache) || (input && input.cache) || '';
-      if (cacheMode === 'no-store') {
-        return baseFetch(input, init);
-      }
+      if (cacheMode === 'no-store') return baseFetch(input, init);
 
       const hdrs = (init && init.headers) || (input && input.headers) || null;
       const rangeHdr = readHeaderValue(hdrs, 'range');
@@ -172,9 +169,7 @@
   function patchSupabaseClientFetch() {
     if (typeof window.db !== 'undefined' && window.db) {
       if (window.db.rest && window.db.rest.fetch && !window.db.rest.fetch.__aspWrapped) {
-        const prev = window.db.rest.fetch.bind(window.db.rest);
         window.db.rest.fetch = deduplicatedAdminFetch;
-        window.db.rest.fetch.__aspPrev = prev;
       }
       if (window.db.fetch && !window.db.fetch.__aspWrapped) {
         window.db.fetch = deduplicatedAdminFetch;
@@ -183,7 +178,6 @@
   }
   patchSupabaseClientFetch();
 
-  // Clear anon cache immediately when Admin signs in or signs out
   function bindAuthCacheReset() {
     if (window.__aspAuthResetBound) return;
     if (typeof db !== 'undefined' && db && db.auth && typeof db.auth.onAuthStateChange === 'function') {
@@ -196,8 +190,7 @@
   }
 
   // =========================================================
-  // 3. TRUE 60FPS SMOOTH SCROLL & ZERO-FLICKER CSS
-  //    (NO content-visibility:auto on <tr>! NO <html> class toggling!)
+  // 3. TRUE 60FPS SMOOTH SCROLL & GLOBAL ZERO-FLICKER CSS
   // =========================================================
   function injectPerformanceStyles() {
     let style = document.getElementById('aspPerfStyles');
@@ -205,7 +198,10 @@
       style = document.createElement('style');
       style.id = 'aspPerfStyles';
       style.textContent = `
-        /* A. Eliminate full-viewport fixed-background repaint on scroll */
+        /* A. Stable viewport scrollbar + zero fixed-background repaints */
+        html {
+          scrollbar-gutter: stable;
+        }
         html,
         html body {
           background-attachment: scroll !important;
@@ -219,8 +215,7 @@
           -webkit-backdrop-filter: none !important;
         }
 
-        /* B. Disable expensive backdrop-filter blur & heavy shadows on scrollable Admin containers
-              (preserves blur ONLY on modal overlays like #sshModalWrap) */
+        /* B. Disable heavy backdrop-filter blurs on scrollable Admin containers */
         html body aside,
         html body nav,
         html body header,
@@ -234,14 +229,25 @@
         html body .er-panel,
         html body .pr-panel,
         html body .sh-panel,
-        html body #amPartSubBar,
+        html body #amUnifiedPartCard,
         html body #festWingSwitcherBar,
         html body table {
           backdrop-filter: none !important;
           -webkit-backdrop-filter: none !important;
         }
 
-        /* C. Promote sticky sidebar & top header bar to dedicated GPU layers */
+        /* C. Kill fade/pop/slide animations on Admin sections & sidebar buttons (eliminates menu blinking!) */
+        html body main > section,
+        html body section[id^="section-"],
+        html body aside button,
+        html body nav button,
+        html body [id*="sidebar" i] button,
+        html body [class*="sidebar" i] button {
+          animation: none !important;
+          transition: none !important;
+        }
+
+        /* D. Promote sticky sidebar & top bar to GPU compositor layers */
         html body aside,
         html body [id*="sidebar" i],
         html body [class*="sidebar" i],
@@ -251,7 +257,6 @@
           will-change: transform;
         }
 
-        /* Contain inner scrollboxes so wheel scrolling never fights the outer page */
         html body aside,
         html body .araf-stu-list,
         html body #section-judging-list [style*="overflow-y"],
@@ -260,8 +265,7 @@
           overscroll-behavior: contain;
         }
 
-        /* D. Zero transition & zero box-shadow overhead inside large Admin tables!
-              (Fixes the exact 5-fps stutter seen on 273-row tables while scrolling!) */
+        /* E. Zero transition / box-shadow overhead inside large Admin tables */
         html body table tbody tr,
         html body table tbody tr td,
         html body table tbody tr td span,
@@ -272,17 +276,13 @@
           animation: none !important;
           box-shadow: none !important;
         }
-
-        /* Explicitly keep <tr> content-visibility normal so Chromium NEVER jumps scrollbar height! */
         html body tbody tr {
           content-visibility: visible !important;
         }
 
-        /* =========================================================
-           E. 0ms INSTANT CONTRAST LOCK FOR "8. Judging List"
-              Stops white-text flash completely when ticking checkboxes!
-           ========================================================= */
-        html body:not(.fest-dark) #section-judging-list {
+        /* F. 0ms INSTANT CONTRAST LOCK FOR ALL ADMIN SECTIONS (prevents white-text flash!) */
+        html body:not(.fest-dark) #section-judging-list,
+        html body:not(.fest-dark) #amUnifiedPartCard {
           color: #0f172a !important;
         }
         html body:not(.fest-dark) #section-judging-list h1,

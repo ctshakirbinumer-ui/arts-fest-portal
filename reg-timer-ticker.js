@@ -1,7 +1,7 @@
 // reg-timer-ticker.js
 // 1) Scheduled Registration Auto-Close Timer (Admin sets Date & Time -> Live Countdown -> Automatic DB & UI Lock on expiry)
 // 2) Live Breaking News Scrolling Ticker (Admin publishes/edits/toggles -> Instant TV-style bottom ticker on Team & Public Portals)
-// 3) 100% English Admin UI Labels (including automatic English conversion for native Malayalam headings/empty states)
+// 3) Zero-Flicker Signature-Guarded Admin Cards (never re-renders unless data actually changes!)
 (function () {
   if (window.__rttModuleLoaded) return;
   window.__rttModuleLoaded = true;
@@ -40,6 +40,8 @@
     editingAnnId: null,
     tickerMinimized: false,
     tickerLastSig: '',
+    lastTimerRenderSig: '',
+    lastNewsRenderSig: '',
     closingInFlight: false,
     rtChannel: null,
     lockRtChannel: null
@@ -159,8 +161,6 @@
 
   // =========================================================
   // 0. ADMIN NATIVE MALAYALAM UI -> ENGLISH CONVERTER
-  //    Cleanly replaces native Malayalam UI headings, labels & empty messages
-  //    in 5. Participants and 6. Registration & Codes (never touches user data!)
   // =========================================================
   const NATIVE_ML_UI_REPLACEMENTS = [
     [/മത്സരാർത്ഥികളുടെ\s+രജിസ്ട്രേഷൻ\s*\(\s*Participants\s*&\s*Admission\s*No\s*\)/g, 'Participant Registration (Participants & Admission No)'],
@@ -172,25 +172,18 @@
 
   function translateNativeAdminUiToEnglish() {
     if (!isAdminPage || !document.body) return;
-    const targets = document.querySelectorAll(
-      '#section-participants h1, #section-participants h2, #section-participants h3, #section-participants label, ' +
-      '#section-registrations h1, #section-registrations h2, #section-registrations h3, #section-registrations label, #section-registrations td, ' +
-      '#section-registration h1, #section-registration h2, #section-registration h3, #section-registration label, #section-registration td, ' +
-      '#section-codes h1, #section-codes h2, #section-codes h3, #section-codes label, #section-codes td, ' +
-      'main h1, main h2, main h3, main label, main td'
-    );
-
+    const targets = document.querySelectorAll('main h1, main h2, main h3, main label, main td');
     for (let i = 0; i < targets.length; i++) {
       const el = targets[i];
-      if (!el || el.closest('#rttAdminNewsHost, #rttNewsModalWrap, #arafAllTeamsRoot, #arafQuickRegRoot')) continue;
+      if (!el || el.offsetParent === null) continue;
+      if (el.closest('#rttAdminNewsHost, #rttNewsModalWrap, #arafAllTeamsRoot, #arafQuickRegRoot')) continue;
       const raw = el.textContent || '';
       if (!/[\u0D00-\u0D7F]/.test(raw)) continue;
 
-      // Only modify leaf text nodes matching our exact UI labels
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       let node;
       while ((node = walker.nextNode())) {
-        let val = node.nodeValue || '';
+        const val = node.nodeValue || '';
         if (!/[\u0D00-\u0D7F]/.test(val)) continue;
         let next = val;
         for (let r = 0; r < NATIVE_ML_UI_REPLACEMENTS.length; r++) {
@@ -210,15 +203,9 @@
       try {
         state.rtChannel = db
           .channel(RT_CHANNEL, { config: { broadcast: { self: false } } })
-          .on('broadcast', { event: 'rtt_changed' }, () => {
-            refreshAllData();
-          })
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'fest_reg_schedules' }, () => {
-            refreshAllData();
-          })
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'fest_announcements' }, () => {
-            refreshAllData();
-          })
+          .on('broadcast', { event: 'rtt_changed' }, () => refreshAllData())
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'fest_reg_schedules' }, () => refreshAllData())
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'fest_announcements' }, () => refreshAllData())
           .subscribe(status => {
             if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
               state.rtChannel = null;
@@ -242,7 +229,6 @@
     if (state.rtChannel) {
       try { state.rtChannel.send({ type: 'broadcast', event: 'rtt_changed', payload }); } catch (_) {}
     }
-
     if (alsoPingLocks) {
       try { if (bcLock) bcLock.postMessage(payload); } catch (_) {}
       try { localStorage.setItem(LS_LOCK_PING, JSON.stringify(payload)); } catch (_) {}
@@ -253,12 +239,8 @@
     }
   }
 
-  if (bcRtt) {
-    bcRtt.onmessage = () => refreshAllData();
-  }
-  window.addEventListener('storage', e => {
-    if (e.key === LS_RTT_PING) refreshAllData();
-  });
+  if (bcRtt) bcRtt.onmessage = () => refreshAllData();
+  window.addEventListener('storage', e => { if (e.key === LS_RTT_PING) refreshAllData(); });
 
   // =========================================================
   // 2. SERVER-VERIFIED AUTO-CLOSE TRIGGER
@@ -292,7 +274,7 @@
   // =========================================================
   // 3. SHARED DATA LOADER
   // =========================================================
-  async function refreshAllData(skipAutoCloseCheck = false) {
+  async function refreshAllData(skipAutoCloseCheck = false, forceRender = false) {
     const reqs = [
       restRequest('fest_announcements?select=*&order=sort_order.asc,created_at.desc')
     ];
@@ -303,12 +285,8 @@
 
     const [annRes, schRes, tmRes] = await Promise.all(reqs);
 
-    if (annRes && annRes.ok && Array.isArray(annRes.data)) {
-      state.announcements = annRes.data;
-    }
-    if (schRes && schRes.ok && Array.isArray(schRes.data)) {
-      state.schedules = schRes.data;
-    }
+    if (annRes && annRes.ok && Array.isArray(annRes.data)) state.announcements = annRes.data;
+    if (schRes && schRes.ok && Array.isArray(schRes.data)) state.schedules = schRes.data;
     if (tmRes && tmRes.ok && Array.isArray(tmRes.data)) {
       state.teams = tmRes.data;
       state.teamsById = {};
@@ -325,7 +303,7 @@
     }
 
     if (isAdminPage) {
-      mountAdminPanels();
+      mountAdminPanels(forceRender);
       translateNativeAdminUiToEnglish();
     } else if (isTeamPage) {
       renderTeamCountdownBanner();
@@ -336,7 +314,7 @@
   }
 
   // =========================================================
-  // 4. STYLES (TICKER + COUNTDOWN + ADMIN PANELS)
+  // 4. STYLES
   // =========================================================
   function injectStyles() {
     let style = document.getElementById('rttAllStyles');
@@ -344,22 +322,14 @@
       style = document.createElement('style');
       style.id = 'rttAllStyles';
       style.textContent = `
-        body.rtt-has-ticker {
-          padding-bottom: 52px !important;
-        }
+        body.rtt-has-ticker { padding-bottom: 52px !important; }
         #rttTickerBar {
-          position: fixed !important;
-          left: 0 !important;
-          right: 0 !important;
-          bottom: 0 !important;
-          z-index: 99990 !important;
-          height: 44px;
+          position: fixed !important; left: 0 !important; right: 0 !important; bottom: 0 !important;
+          z-index: 99990 !important; height: 44px;
           background: linear-gradient(90deg, #0b1120 0%, #111827 50%, #0b1120 100%) !important;
           border-top: 2px solid #dc2626 !important;
           box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.35);
-          display: flex !important;
-          align-items: center;
-          overflow: hidden;
+          display: flex !important; align-items: center; overflow: hidden;
           font-family: 'Plus Jakarta Sans', 'Noto Sans Malayalam', system-ui, -apple-system, sans-serif;
           color: #ffffff;
         }
@@ -368,33 +338,19 @@
         #rttTickerBar.rtt-theme-green { border-top-color: #16a34a !important; }
 
         .rtt-badge-box {
-          flex-shrink: 0;
-          height: 100%;
-          padding: 0 15px 0 13px;
-          display: inline-flex;
-          align-items: center;
-          gap: 7px;
-          font-size: 11.5px;
-          font-weight: 900;
-          letter-spacing: 0.05em;
-          text-transform: uppercase;
-          color: #ffffff !important;
-          -webkit-text-fill-color: #ffffff !important;
+          flex-shrink: 0; height: 100%; padding: 0 15px 0 13px;
+          display: inline-flex; align-items: center; gap: 7px;
+          font-size: 11.5px; font-weight: 900; letter-spacing: 0.05em; text-transform: uppercase;
+          color: #ffffff !important; -webkit-text-fill-color: #ffffff !important;
           background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%);
-          position: relative;
-          z-index: 3;
-          box-shadow: 6px 0 16px rgba(0, 0, 0, 0.45);
+          position: relative; z-index: 3; box-shadow: 6px 0 16px rgba(0, 0, 0, 0.45);
         }
         .rtt-badge-box.blue { background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); }
         .rtt-badge-box.amber { background: linear-gradient(135deg, #d97706 0%, #b45309 100%); }
         .rtt-badge-box.green { background: linear-gradient(135deg, #16a34a 0%, #15803d 100%); }
 
         .rtt-live-dot {
-          width: 8px;
-          height: 8px;
-          border-radius: 999px;
-          background: #ffffff;
-          box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.9);
+          width: 8px; height: 8px; border-radius: 999px; background: #ffffff;
           animation: rttPulse 1.3s ease-in-out infinite !important;
         }
         @keyframes rttPulse {
@@ -402,332 +358,112 @@
           50% { transform: scale(1.35); opacity: 0.45; }
         }
 
-        .rtt-viewport {
-          flex: 1 1 auto;
-          min-width: 0;
-          height: 100%;
-          overflow: hidden;
-          display: flex;
-          align-items: center;
-          position: relative;
-        }
-        .rtt-track {
-          display: inline-flex;
-          align-items: center;
-          white-space: nowrap;
-          will-change: transform;
-          animation: rttMarquee var(--rtt-dur, 26s) linear infinite !important;
-        }
-        #rttTickerBar:hover .rtt-track,
-        #rttTickerBar:active .rtt-track {
-          animation-play-state: paused !important;
-        }
+        .rtt-viewport { flex: 1 1 auto; min-width: 0; height: 100%; overflow: hidden; display: flex; align-items: center; position: relative; }
+        .rtt-track { display: inline-flex; align-items: center; white-space: nowrap; will-change: transform; animation: rttMarquee var(--rtt-dur, 26s) linear infinite !important; }
+        #rttTickerBar:hover .rtt-track, #rttTickerBar:active .rtt-track { animation-play-state: paused !important; }
         @keyframes rttMarquee {
           0% { transform: translate3d(0, 0, 0); }
           100% { transform: translate3d(-50%, 0, 0); }
         }
 
         .rtt-item {
-          display: inline-flex;
-          align-items: center;
-          gap: 9px;
-          padding-right: 36px;
-          font-size: 13.5px;
-          font-weight: 700;
-          color: #f8fafc !important;
-          -webkit-text-fill-color: #f8fafc !important;
+          display: inline-flex; align-items: center; gap: 9px; padding-right: 36px;
+          font-size: 13.5px; font-weight: 700; color: #f8fafc !important; -webkit-text-fill-color: #f8fafc !important;
         }
         .rtt-item-tag {
-          display: inline-flex;
-          align-items: center;
-          padding: 2px 8px;
-          border-radius: 6px;
-          font-size: 10.5px;
-          font-weight: 900;
-          text-transform: uppercase;
-          letter-spacing: 0.03em;
-          color: #ffffff !important;
-          -webkit-text-fill-color: #ffffff !important;
-          background: #dc2626;
+          display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 6px;
+          font-size: 10.5px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.03em;
+          color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; background: #dc2626;
         }
         .rtt-item-tag.blue { background: #2563eb; }
         .rtt-item-tag.amber { background: #d97706; }
         .rtt-item-tag.green { background: #16a34a; }
-        .rtt-sep {
-          color: #facc15 !important;
-          -webkit-text-fill-color: #facc15 !important;
-          font-weight: 900;
-          margin-left: 16px;
-        }
+        .rtt-sep { color: #facc15 !important; -webkit-text-fill-color: #facc15 !important; font-weight: 900; margin-left: 16px; }
 
         .rtt-controls {
-          flex-shrink: 0;
-          height: 100%;
-          padding: 0 8px;
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          background: #0b1120;
-          border-left: 1px solid rgba(148, 163, 184, 0.22);
-          z-index: 3;
+          flex-shrink: 0; height: 100%; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px;
+          background: #0b1120; border-left: 1px solid rgba(148, 163, 184, 0.22); z-index: 3;
         }
         html body button.rtt-min-btn[type="button"] {
-          border: 1px solid rgba(255, 255, 255, 0.22) !important;
-          background: rgba(255, 255, 255, 0.08) !important;
-          color: #f8fafc !important;
-          -webkit-text-fill-color: #f8fafc !important;
-          width: 28px;
-          height: 28px;
-          border-radius: 8px;
-          font-size: 13px;
-          font-weight: 900;
-          cursor: pointer;
-          display: inline-flex;
-          align-items: center;
-          justify-content: center;
+          border: 1px solid rgba(255, 255, 255, 0.22) !important; background: rgba(255, 255, 255, 0.08) !important;
+          color: #f8fafc !important; -webkit-text-fill-color: #f8fafc !important;
+          width: 28px; height: 28px; border-radius: 8px; font-size: 13px; font-weight: 900;
+          cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
         }
 
         #rttTickerMiniPill {
-          position: fixed !important;
-          right: 14px !important;
-          bottom: 14px !important;
-          z-index: 99990 !important;
-          border: none !important;
-          border-radius: 999px !important;
-          padding: 9px 15px !important;
+          position: fixed !important; right: 14px !important; bottom: 14px !important; z-index: 99990 !important;
+          border: none !important; border-radius: 999px !important; padding: 9px 15px !important;
           background: linear-gradient(135deg, #dc2626, #991b1b) !important;
-          color: #ffffff !important;
-          -webkit-text-fill-color: #ffffff !important;
-          font-size: 12px !important;
-          font-weight: 900 !important;
-          cursor: pointer;
-          box-shadow: 0 10px 26px rgba(220, 38, 38, 0.45);
-          display: inline-flex;
-          align-items: center;
-          gap: 7px;
+          color: #ffffff !important; -webkit-text-fill-color: #ffffff !important;
+          font-size: 12px !important; font-weight: 900 !important; cursor: pointer;
+          box-shadow: 0 10px 26px rgba(220, 38, 38, 0.45); display: inline-flex; align-items: center; gap: 7px;
           font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
         }
 
         #rttTeamCountdownBar {
-          margin: 10px 0 14px;
-          padding: 11px 16px;
-          border-radius: 15px;
-          border: 1.5px solid #93c5fd;
-          background: linear-gradient(135deg, #eff6ff 0%, #eef2ff 100%);
-          color: #1e3a8a;
-          display: flex;
-          flex-wrap: wrap;
-          align-items: center;
-          justify-content: space-between;
-          gap: 10px;
+          margin: 10px 0 14px; padding: 11px 16px; border-radius: 15px; border: 1.5px solid #93c5fd;
+          background: linear-gradient(135deg, #eff6ff 0%, #eef2ff 100%); color: #1e3a8a;
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
           font-family: 'Plus Jakarta Sans', 'Noto Sans Malayalam', system-ui, sans-serif;
         }
-        #rttTeamCountdownBar.warn {
-          border-color: #f59e0b;
-          background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
-          color: #92400e;
-        }
-        #rttTeamCountdownBar.urgent {
-          border-color: #dc2626;
-          background: linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%);
-          color: #991b1b;
-        }
-        body.fest-dark #rttTeamCountdownBar {
-          background: rgba(30, 58, 138, 0.32);
-          border-color: #3b82f6;
-          color: #dbeafe;
-        }
-        body.fest-dark #rttTeamCountdownBar.urgent {
-          background: rgba(153, 27, 27, 0.38);
-          border-color: #ef4444;
-          color: #fecaca;
-        }
+        #rttTeamCountdownBar.warn { border-color: #f59e0b; background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); color: #92400e; }
+        #rttTeamCountdownBar.urgent { border-color: #dc2626; background: linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%); color: #991b1b; }
+        body.fest-dark #rttTeamCountdownBar { background: rgba(30, 58, 138, 0.32); border-color: #3b82f6; color: #dbeafe; }
+        body.fest-dark #rttTeamCountdownBar.urgent { background: rgba(153, 27, 27, 0.38); border-color: #ef4444; color: #fecaca; }
         .rtt-cd-clock {
-          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-          font-size: 16px;
-          font-weight: 900;
-          padding: 5px 12px;
-          border-radius: 10px;
-          background: #1e3a8a;
-          color: #ffffff;
-          letter-spacing: 0.04em;
-          white-space: nowrap;
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 16px; font-weight: 900;
+          padding: 5px 12px; border-radius: 10px; background: #1e3a8a; color: #ffffff; letter-spacing: 0.04em; white-space: nowrap;
         }
         #rttTeamCountdownBar.warn .rtt-cd-clock { background: #b45309; }
         #rttTeamCountdownBar.urgent .rtt-cd-clock { background: #dc2626; }
 
         .rtt-admin-card {
-          margin: 14px 0 18px;
-          padding: 18px 20px;
-          border-radius: 20px;
-          background: #ffffff;
-          border: 1.5px solid #e2e8f0;
-          box-shadow: 0 10px 28px -18px rgba(15, 23, 42, 0.16);
-          font-family: 'Plus Jakarta Sans', 'Noto Sans Malayalam', system-ui, sans-serif;
-          color: #0f172a;
+          margin: 14px 0 18px; padding: 18px 20px; border-radius: 20px; background: #ffffff;
+          border: 1.5px solid #e2e8f0; box-shadow: 0 10px 28px -18px rgba(15, 23, 42, 0.16);
+          font-family: 'Plus Jakarta Sans', 'Noto Sans Malayalam', system-ui, sans-serif; color: #0f172a;
         }
-        body.fest-dark .rtt-admin-card {
-          background: #0f172a;
-          border-color: #334155;
-          color: #f8fafc;
-        }
-        .rtt-card-title {
-          margin: 0;
-          font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
-          font-size: 17.5px;
-          font-weight: 900;
-          display: flex;
-          align-items: center;
-          gap: 8px;
-        }
-        .rtt-card-sub {
-          margin: 3px 0 14px;
-          font-size: 12px;
-          opacity: 0.76;
-          font-weight: 600;
-        }
-        .rtt-form-grid {
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-          gap: 10px;
-          margin-bottom: 12px;
-        }
-        .rtt-lbl {
-          display: block;
-          font-size: 11px;
-          font-weight: 800;
-          text-transform: uppercase;
-          letter-spacing: 0.03em;
-          opacity: 0.75;
-          margin-bottom: 4px;
-        }
+        body.fest-dark .rtt-admin-card { background: #0f172a; border-color: #334155; color: #f8fafc; }
+        .rtt-card-title { margin: 0; font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif; font-size: 17.5px; font-weight: 900; display: flex; align-items: center; gap: 8px; }
+        .rtt-card-sub { margin: 3px 0 14px; font-size: 12px; opacity: 0.76; font-weight: 600; }
+        .rtt-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 12px; }
+        .rtt-lbl { display: block; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.03em; opacity: 0.75; margin-bottom: 4px; }
         .rtt-inp, .rtt-sel {
-          width: 100% !important;
-          border: 1.5px solid #cbd5e1 !important;
-          border-radius: 10px !important;
-          padding: 8px 10px !important;
-          font-size: 12.5px !important;
-          font-weight: 700 !important;
-          background: #ffffff !important;
-          color: #0f172a !important;
-          outline: none;
-          box-sizing: border-box;
-          font-family: inherit;
+          width: 100% !important; border: 1.5px solid #cbd5e1 !important; border-radius: 10px !important;
+          padding: 8px 10px !important; font-size: 12.5px !important; font-weight: 700 !important;
+          background: #ffffff !important; color: #0f172a !important; outline: none; box-sizing: border-box; font-family: inherit;
         }
-        body.fest-dark .rtt-inp, body.fest-dark .rtt-sel {
-          background: #1e293b !important;
-          border-color: #475569 !important;
-          color: #f8fafc !important;
-        }
+        body.fest-dark .rtt-inp, body.fest-dark .rtt-sel { background: #1e293b !important; border-color: #475569 !important; color: #f8fafc !important; }
         .rtt-chk-row {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 12px;
-          align-items: center;
-          margin: 8px 0 12px;
-          padding: 9px 12px;
-          border-radius: 12px;
-          background: #f8fafc;
-          border: 1px solid #e2e8f0;
-          font-size: 12.5px;
-          font-weight: 800;
+          display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 8px 0 12px;
+          padding: 9px 12px; border-radius: 12px; background: #f8fafc; border: 1px solid #e2e8f0; font-size: 12.5px; font-weight: 800;
         }
         body.fest-dark .rtt-chk-row { background: #1e293b; border-color: #334155; }
-        .rtt-chk-row label {
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          cursor: pointer;
-        }
-        .rtt-btn-row {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 8px;
-          align-items: center;
-        }
+        .rtt-chk-row label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+        .rtt-btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
         html body button.rtt-btn[type="button"] {
-          border: 1px solid #cbd5e1 !important;
-          background: #ffffff !important;
-          color: #0f172a !important;
-          -webkit-text-fill-color: #0f172a !important;
-          padding: 8px 14px;
-          border-radius: 10px;
-          font-size: 12px;
-          font-weight: 800;
-          cursor: pointer;
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          white-space: nowrap;
+          border: 1px solid #cbd5e1 !important; background: #ffffff !important;
+          color: #0f172a !important; -webkit-text-fill-color: #0f172a !important;
+          padding: 8px 14px; border-radius: 10px; font-size: 12px; font-weight: 800;
+          cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
         }
-        body.fest-dark button.rtt-btn[type="button"] {
-          background: #1e293b !important;
-          border-color: #475569 !important;
-          color: #f8fafc !important;
-          -webkit-text-fill-color: #f8fafc !important;
-        }
-        html body button.rtt-btn.primary[type="button"] {
-          border: none !important;
-          background: linear-gradient(135deg, #4f46e5, #6d28d9) !important;
-          color: #ffffff !important;
-          -webkit-text-fill-color: #ffffff !important;
-        }
-        html body button.rtt-btn.success[type="button"] {
-          border: none !important;
-          background: linear-gradient(135deg, #059669, #047857) !important;
-          color: #ffffff !important;
-          -webkit-text-fill-color: #ffffff !important;
-        }
-        html body button.rtt-btn.danger[type="button"] {
-          border: none !important;
-          background: linear-gradient(135deg, #dc2626, #b91c1c) !important;
-          color: #ffffff !important;
-          -webkit-text-fill-color: #ffffff !important;
-        }
-        html body button.rtt-btn.mini[type="button"] {
-          padding: 4.5px 9px;
-          font-size: 11px;
-          border-radius: 8px;
-        }
+        body.fest-dark button.rtt-btn[type="button"] { background: #1e293b !important; border-color: #475569 !important; color: #f8fafc !important; -webkit-text-fill-color: #f8fafc !important; }
+        html body button.rtt-btn.primary[type="button"] { border: none !important; background: linear-gradient(135deg, #4f46e5, #6d28d9) !important; color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; }
+        html body button.rtt-btn.success[type="button"] { border: none !important; background: linear-gradient(135deg, #059669, #047857) !important; color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; }
+        html body button.rtt-btn.danger[type="button"] { border: none !important; background: linear-gradient(135deg, #dc2626, #b91c1c) !important; color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; }
+        html body button.rtt-btn.mini[type="button"] { padding: 4.5px 9px; font-size: 11px; border-radius: 8px; }
 
-        .rtt-list {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-          margin-top: 14px;
-        }
+        .rtt-list { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
         .rtt-row-item {
-          padding: 10px 13px;
-          border-radius: 13px;
-          border: 1.5px solid #e2e8f0;
-          background: #f8fafc;
-          display: flex;
-          flex-wrap: wrap;
-          align-items: center;
-          justify-content: space-between;
-          gap: 10px;
+          padding: 10px 13px; border-radius: 13px; border: 1.5px solid #e2e8f0; background: #f8fafc;
+          display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
         }
-        .rtt-row-item.active-timer {
-          border-color: #93c5fd;
-          background: #eff6ff;
-        }
-        .rtt-row-item.closed-timer {
-          border-color: #cbd5e1;
-          opacity: 0.78;
-        }
+        .rtt-row-item.active-timer { border-color: #93c5fd; background: #eff6ff; }
+        .rtt-row-item.closed-timer { border-color: #cbd5e1; opacity: 0.78; }
         body.fest-dark .rtt-row-item { background: #1e293b; border-color: #334155; }
         body.fest-dark .rtt-row-item.active-timer { background: rgba(37, 99, 235, 0.18); border-color: #60a5fa; }
 
-        .rtt-pill {
-          display: inline-flex;
-          align-items: center;
-          gap: 4px;
-          padding: 2.5px 9px;
-          border-radius: 999px;
-          font-size: 10.5px;
-          font-weight: 900;
-          white-space: nowrap;
-        }
+        .rtt-pill { display: inline-flex; align-items: center; gap: 4px; padding: 2.5px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 900; white-space: nowrap; }
         .rtt-pill.red { background: #fee2e2; color: #b91c1c; }
         .rtt-pill.blue { background: #dbeafe; color: #1d4ed8; }
         .rtt-pill.amber { background: #fef3c7; color: #92400e; }
@@ -735,41 +471,20 @@
         .rtt-pill.slate { background: #e2e8f0; color: #334155; }
 
         html body button#rttQuickNewsBtn[type="button"] {
-          border: none !important;
-          background: linear-gradient(135deg, #dc2626, #b91c1c) !important;
-          color: #ffffff !important;
-          -webkit-text-fill-color: #ffffff !important;
-          padding: 6.5px 13px;
-          border-radius: 999px;
-          font-size: 12px;
-          font-weight: 900;
-          cursor: pointer;
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          white-space: nowrap;
+          border: none !important; background: linear-gradient(135deg, #dc2626, #b91c1c) !important;
+          color: #ffffff !important; -webkit-text-fill-color: #ffffff !important;
+          padding: 6.5px 13px; border-radius: 999px; font-size: 12px; font-weight: 900;
+          cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
         }
 
         #rttNewsModalWrap {
-          position: fixed !important;
-          inset: 0 !important;
-          z-index: 2147483600 !important;
-          background: rgba(2, 6, 23, 0.76) !important;
-          backdrop-filter: blur(6px) !important;
-          display: flex !important;
-          align-items: center !important;
-          justify-content: center !important;
-          padding: 14px !important;
+          position: fixed !important; inset: 0 !important; z-index: 2147483600 !important;
+          background: rgba(2, 6, 23, 0.76) !important; backdrop-filter: blur(6px) !important;
+          display: flex !important; align-items: center !important; justify-content: center !important; padding: 14px !important;
         }
         .rtt-news-modal {
-          width: 100%;
-          max-width: 780px;
-          max-height: 90vh;
-          overflow-y: auto;
-          background: #ffffff;
-          border-radius: 22px;
-          padding: 18px 20px;
-          box-shadow: 0 28px 70px rgba(0, 0, 0, 0.5);
+          width: 100%; max-width: 780px; max-height: 90vh; overflow-y: auto;
+          background: #ffffff; border-radius: 22px; padding: 18px 20px; box-shadow: 0 28px 70px rgba(0, 0, 0, 0.5);
         }
         body.fest-dark .rtt-news-modal { background: #0f172a; border: 1px solid #334155; color: #f8fafc; }
 
@@ -783,7 +498,7 @@
   }
 
   // =========================================================
-  // 5. BOTTOM BREAKING NEWS TICKER RENDERER (TEAM & PUBLIC PORTALS)
+  // 5. BOTTOM BREAKING NEWS TICKER RENDERER (TEAM & PUBLIC)
   // =========================================================
   function getVisibleAnnouncementsForPortal() {
     const portalKey = isTeamPage ? 'team' : 'public';
@@ -970,15 +685,18 @@
         /Portal\s+Access:/i.test(el.textContent || '') &&
         (el.textContent || '').length < 280
       );
-      if (accessBar && accessBar.parentElement) {
-        accessBar.insertAdjacentElement('afterend', bar);
-      } else {
-        const mainEl = document.querySelector('main') || document.body;
-        mainEl.insertBefore(bar, mainEl.firstChild);
-      }
+      if (accessBar && accessBar.parentElement) accessBar.insertAdjacentElement('afterend', bar);
+      else (document.querySelector('main') || document.body).insertBefore(bar, (document.querySelector('main') || document.body).firstChild);
     }
 
     const urgency = msLeft <= 5 * 60 * 1000 ? 'urgent' : (msLeft <= 30 * 60 * 1000 ? 'warn' : '');
+    const scSig = `${sc.id}_${sc.close_at}_${sc.note}_${urgency}`;
+    if (bar.dataset.rttCdSig === scSig) {
+      const clk = document.getElementById('rttTeamClockTxt');
+      if (clk) clk.textContent = formatCountdown(msLeft);
+      return;
+    }
+    bar.dataset.rttCdSig = scSig;
     bar.className = urgency;
     bar.innerHTML = `
       <div>
@@ -996,11 +714,21 @@
   }
 
   // =========================================================
-  // 7. ADMIN PANEL UI: AUTO-CLOSE TIMER CARD (IN "2. Teams & Pin") — 100% ENGLISH
+  // 7. ADMIN PANEL UI: AUTO-CLOSE TIMER CARD (SIGNATURE-GUARDED!)
   // =========================================================
-  function renderAdminTimerCard(host) {
+  function renderAdminTimerCard(host, force = false) {
     if (!host) return;
     const wingSchedules = state.schedules.filter(s => String(s.wing || 'Arts').toLowerCase() === activeWing.toLowerCase());
+    const sig = JSON.stringify([
+      activeWing,
+      state.teams.map(t => [t.id, t.name, t.code]),
+      wingSchedules.map(s => [s.id, s.team_id, s.close_at, s.is_active, s.auto_closed, s.note, s.lock_stage, s.lock_non_stage, s.lock_sports, s.lock_students])
+    ]);
+
+    if (!force && state.lastTimerRenderSig === sig && host.children.length > 0) return;
+    if (!force && host.contains(document.activeElement)) return;
+    state.lastTimerRenderSig = sig;
+
     const activeList = wingSchedules.filter(s => s.is_active && !s.auto_closed);
     const closedList = wingSchedules.filter(s => s.auto_closed).slice(-5).reverse();
 
@@ -1204,7 +932,7 @@
       if (openTeamsFirst && typeof window.loadTeams === 'function') {
         try { window.loadTeams(); } catch (_) {}
       }
-      await refreshAllData(true);
+      await refreshAllData(true, true);
     }
 
     host.querySelector('#rttOpenAndStartBtn').onclick = () => saveSchedule(true);
@@ -1218,16 +946,26 @@
         });
         pingAllPortals('schedule_deleted', false);
         notify('Timer removed.');
-        await refreshAllData(true);
+        await refreshAllData(true, true);
       };
     });
   }
 
   // =========================================================
-  // 8. ADMIN PANEL UI: BREAKING NEWS TICKER MANAGER — 100% ENGLISH
+  // 8. ADMIN PANEL UI: BREAKING NEWS MANAGER (SIGNATURE-GUARDED!)
   // =========================================================
-  function renderBreakingNewsManager(host, isModal = false) {
+  function renderBreakingNewsManager(host, isModal = false, force = false) {
     if (!host) return;
+    if (!isModal) {
+      const sig = JSON.stringify([
+        state.editingAnnId,
+        state.announcements.map(a => [a.id, a.badge_text, a.badge_style, a.message, a.target_portal, a.wing, a.is_active, a.expires_at])
+      ]);
+      if (!force && state.lastNewsRenderSig === sig && host.children.length > 0) return;
+      if (!force && host.contains(document.activeElement)) return;
+      state.lastNewsRenderSig = sig;
+    }
+
     const editing = state.editingAnnId
       ? state.announcements.find(a => String(a.id) === String(state.editingAnnId))
       : null;
@@ -1351,7 +1089,7 @@
 
     host.querySelector('#rttCancelEditAnnBtn')?.addEventListener('click', () => {
       state.editingAnnId = null;
-      renderBreakingNewsManager(host, isModal);
+      renderBreakingNewsManager(host, isModal, true);
     });
 
     host.querySelector('#rttPublishAnnBtn').onclick = async () => {
@@ -1388,8 +1126,8 @@
       state.editingAnnId = null;
       pingAllPortals('announcement_updated', false);
       notify('✅ Breaking news ticker updated live!');
-      await refreshAllData(true);
-      if (isModal) renderBreakingNewsManager(host, true);
+      await refreshAllData(true, true);
+      if (isModal) renderBreakingNewsManager(host, true, true);
     };
 
     host.querySelectorAll('[data-rtt-toggle-ann]').forEach(btn => {
@@ -1402,15 +1140,15 @@
         });
         pingAllPortals('announcement_toggled', false);
         notify(nextActive ? '✅ Notification is now live!' : '⏸️ Notification paused.');
-        await refreshAllData(true);
-        if (isModal) renderBreakingNewsManager(host, true);
+        await refreshAllData(true, true);
+        if (isModal) renderBreakingNewsManager(host, true, true);
       };
     });
 
     host.querySelectorAll('[data-rtt-edit-ann]').forEach(btn => {
       btn.onclick = () => {
         state.editingAnnId = btn.dataset.rttEditAnn;
-        renderBreakingNewsManager(host, isModal);
+        renderBreakingNewsManager(host, isModal, true);
       };
     });
 
@@ -1424,8 +1162,8 @@
         if (state.editingAnnId === btn.dataset.rttDelAnn) state.editingAnnId = null;
         pingAllPortals('announcement_deleted', false);
         notify('🗑️ Notification deleted.');
-        await refreshAllData(true);
-        if (isModal) renderBreakingNewsManager(host, true);
+        await refreshAllData(true, true);
+        if (isModal) renderBreakingNewsManager(host, true, true);
       };
     });
   }
@@ -1441,10 +1179,10 @@
       if (e.target === wrap) { state.editingAnnId = null; wrap.remove(); }
     });
     document.body.appendChild(wrap);
-    renderBreakingNewsManager(box, true);
+    renderBreakingNewsManager(box, true, true);
   }
 
-  function mountAdminPanels() {
+  function mountAdminPanels(force = false) {
     if (!isAdminPage) return;
     injectStyles();
 
@@ -1456,7 +1194,7 @@
         timerHost.id = 'rttAdminTimerHost';
         secTeams.insertBefore(timerHost, secTeams.firstChild);
       }
-      renderAdminTimerCard(timerHost);
+      renderAdminTimerCard(timerHost, force);
     }
 
     const secFest =
@@ -1471,7 +1209,7 @@
         newsHost.id = 'rttAdminNewsHost';
         secFest.appendChild(newsHost);
       }
-      renderBreakingNewsManager(newsHost, false);
+      renderBreakingNewsManager(newsHost, false, force);
     }
 
     const wingBar = document.getElementById('festWingSwitcherBar');
@@ -1485,12 +1223,13 @@
         wingBar.appendChild(qBtn);
       }
       const liveCnt = state.announcements.filter(a => a.is_active && (!a.expires_at || Date.parse(a.expires_at) > serverNowMs())).length;
-      qBtn.textContent = `📢 Breaking News${liveCnt > 0 ? ` (${liveCnt})` : ''}`;
+      const desiredTxt = `📢 Breaking News${liveCnt > 0 ? ` (${liveCnt})` : ''}`;
+      if (qBtn.textContent !== desiredTxt) qBtn.textContent = desiredTxt;
     }
   }
 
   // =========================================================
-  // 9. 1-SECOND LIVE CLOCK TICKER (COUNTDOWNS & EXACT AUTO-CLOSE)
+  // 9. 1-SECOND LIVE CLOCK TICKER
   // =========================================================
   function startOneSecondTick() {
     setInterval(() => {
@@ -1500,21 +1239,22 @@
         const sc = getActiveScheduleForTeam();
         if (sc) {
           const left = Date.parse(sc.close_at) - now;
-          if (left <= 0) {
-            runServerAutoCloseCheck(true);
-          } else {
+          if (left <= 0) runServerAutoCloseCheck(true);
+          else {
             const clk = document.getElementById('rttTeamClockTxt');
             if (clk) clk.textContent = formatCountdown(left);
             else renderTeamCountdownBanner();
           }
         }
-        const hasExpiredAnn = state.announcements.some(a => a.is_active && a.expires_at && Date.parse(a.expires_at) <= now);
-        if (hasExpiredAnn) renderBottomTicker();
+        if (state.announcements.some(a => a.is_active && a.expires_at && Date.parse(a.expires_at) <= now)) {
+          renderBottomTicker();
+        }
       }
 
       if (isPublicPage) {
-        const hasExpiredAnn = state.announcements.some(a => a.is_active && a.expires_at && Date.parse(a.expires_at) <= now);
-        if (hasExpiredAnn) renderBottomTicker();
+        if (state.announcements.some(a => a.is_active && a.expires_at && Date.parse(a.expires_at) <= now)) {
+          renderBottomTicker();
+        }
       }
 
       if (isAdminPage) {
@@ -1545,34 +1285,27 @@
 
     if (isAdminPage) {
       translateNativeAdminUiToEnglish();
-      setTimeout(translateNativeAdminUiToEnglish, 600);
-      setTimeout(translateNativeAdminUiToEnglish, 1800);
+      setTimeout(translateNativeAdminUiToEnglish, 700);
+      setTimeout(translateNativeAdminUiToEnglish, 2000);
 
-      // Re-apply English labels whenever Admin switches tabs or updates the registration table
       document.addEventListener('click', e => {
         const btn = e.target && e.target.closest('button');
         if (!btn) return;
-        setTimeout(translateNativeAdminUiToEnglish, 120);
-        setTimeout(translateNativeAdminUiToEnglish, 450);
+        if (btn.closest('aside, nav, [id*="sidebar" i]')) {
+          setTimeout(translateNativeAdminUiToEnglish, 180);
+        }
       }, true);
-
-      let mlObsTimer = null;
-      const mlObs = new MutationObserver(() => {
-        if (typeof window.__aspShouldYield === 'function' && window.__aspShouldYield()) return;
-        clearTimeout(mlObsTimer);
-        mlObsTimer = setTimeout(translateNativeAdminUiToEnglish, 250);
-      });
-      if (document.body) mlObs.observe(document.body, { childList: true, subtree: true });
     }
 
-    setTimeout(() => { connectBroadcastChannels(); refreshAllData(false); }, 1200);
+    setTimeout(() => { connectBroadcastChannels(); refreshAllData(false); }, 1400);
 
+    // Lightweight background sync — signature guards ensure ZERO DOM flicker if unchanged!
     setInterval(() => {
-      if (!document.hidden) refreshAllData(false);
-    }, 15000);
+      if (!document.hidden) refreshAllData(false, false);
+    }, 20000);
 
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') refreshAllData(false);
+      if (document.visibilityState === 'visible') refreshAllData(false, false);
     });
 
     window.addEventListener('fp:team-detected', () => {
